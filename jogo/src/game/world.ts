@@ -255,6 +255,21 @@ function buildObstacles(): Obstacle[] {
     return best;
   };
   frontierHouses.forEach(([x, y, w, h], i) => add({ kind: "house", x, y, w, h, r: Math.max(w, h) / 2, seed: 1200 + i }));
+  // Marcos arquitetônicos para quebrar a repetição de floresta e ruínas.
+  const shrines = [
+    { x: 8400, y: 1320, seed: 7100 },
+    { x: 8450, y: 2780, seed: 7200 },
+    { x: 2500, y: 5600, seed: 7300 },
+    { x: 7000, y: 5200, seed: 7400 },
+  ];
+  shrines.forEach(({ x, y, seed }) => {
+    add({ kind: "altar", x, y, r: 42, seed });
+    add({ kind: "pillar", x: x - 105, y: y - 70, r: 25, seed: seed + 1 });
+    add({ kind: "pillar", x: x + 105, y: y - 70, r: 25, seed: seed + 2 });
+    add({ kind: "pillar", x: x - 105, y: y + 70, r: 25, seed: seed + 3 });
+    add({ kind: "pillar", x: x + 105, y: y + 70, r: 25, seed: seed + 4 });
+    add({ kind: "statue", x: x + 165, y, r: 30, seed: seed + 5 });
+  });
   for (let i = 0; i < 1120; i++) {
     const x = 4480 + frontier() * (WORLD_W - 4560);
     const y = 80 + frontier() * (WORLD_H - 160);
