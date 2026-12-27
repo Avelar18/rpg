@@ -75,6 +75,8 @@ export interface Enemy {
   timer: number;
   attackCd: number;
   flash: number;
+  kx: number; // velocidade de empurrão do golpe (decai com atrito)
+  ky: number;
   walkPhase: number;
   power: number;
   // chefão
@@ -189,6 +191,8 @@ export class Game {
   private drops: Drop[] = [];
   private nextId = 1;
   private shake = 0;
+  private hitStop = 0; // congelamento curtíssimo ao acertar (peso do golpe)
+  private impacts: { x: number; y: number; crit: boolean; kill: boolean; life: number }[] = [];
   private time = 0;
   private regionName = "";
   private bossIntroDone = false;
@@ -244,6 +248,8 @@ export class Game {
       timer: Math.random() * 2,
       attackCd: 0,
       flash: 0,
+      kx: 0,
+      ky: 0,
       walkPhase: Math.random() * 6,
       power,
       summonStage: 0,
@@ -439,6 +445,8 @@ export class Game {
       walkPhase: this.walkPhase,
       iframes: Math.max(0, this.iframes),
       shake: this.shake,
+      impacts: this.impacts,
+      trail: this.trail,
       time: this.time,
       projectiles: this.projectiles,
       particles: this.particles,
@@ -475,6 +483,14 @@ export class Game {
   update(dt: number) {
     if (this.paused || this.dead) return;
     dt = Math.min(dt, 0.05);
+    // Hit-stop: o mundo quase congela por milissegundos no impacto e volta
+    // sozinho — é o que dá peso ao golpe sem travar a resposta do controle.
+    if (this.hitStop > 0) {
+      this.hitStop = Math.max(0, this.hitStop - dt);
+      dt *= 0.1;
+    }
+    for (const im of this.impacts) im.life -= dt;
+    this.impacts = this.impacts.filter((im) => im.life > 0);
     this.time += dt;
     this.updatePlayer(dt);
     this.updateEnemies(dt);
@@ -486,8 +502,9 @@ export class Game {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.vy += p.gravity * dt;
-      p.vx *= 0.92;
-      p.vy *= 0.92;
+      const drag = Math.pow(0.92, dt * 60); // atrito igual em 30/60/120 Hz
+      p.vx *= drag;
+      p.vy *= drag;
     }
     this.particles = this.particles.filter((p) => p.life > 0);
     for (const f of this.floaters) {
@@ -564,6 +581,8 @@ export class Game {
     if (this.queuedDash) {
       this.queuedDash = false;
       if (this.dashCd <= 0 && this.dashTimer <= 0) {
+        // Dash cancela a recuperação do golpe: fluidez hack-and-slash.
+        if (this.swingHitDone) this.swingTimer = 0;
         const dx = moving ? this.moveX : Math.cos(this.angle);
         const dy = moving ? this.moveY : Math.sin(this.angle);
         const m = Math.hypot(dx, dy) || 1;
@@ -582,7 +601,9 @@ export class Game {
       if (this.energy >= 50 && this.specialTimer <= 0) {
         this.energy -= 50;
         this.specialTimer = 0.45;
-        this.shake = Math.max(this.shake, 5);
+        this.swingTimer = 0;
+        this.shake = Math.max(this.shake, 7);
+        this.impacts.push({ x: this.px, y: this.py, crit: true, kill: false, life: 0.4 });
         this.onEvent({ type: "sound", name: "special" });
         this.ring(this.px, this.py, "#a78bfa");
         for (const e of this.enemies) {
@@ -632,10 +653,22 @@ export class Game {
         this.swingCd = this.swingStep === 2 ? 0.46 : 0.32;
         this.swingHitDone = false;
         this.onEvent({ type: "sound", name: "swing" });
-        // pequeno avanço no golpe
-        const lunge = this.swingStep === 2 ? 30 : 22;
-        this.px += Math.cos(this.angle) * lunge;
-        this.py += Math.sin(this.angle) * lunge;
+        // Rastro da lâmina: partículas douradas varrendo o arco do golpe,
+        // alternando o sentido a cada estágio do combo.
+        const sweepDir = this.swingStep === 1 ? -1 : 1;
+        for (let i = 0; i < 12 && this.particles.length < 420; i++) {
+          const a = this.angle + sweepDir * (-0.85 + (i / 11) * 1.7);
+          const r = 74 + Math.random() * 34;
+          this.particles.push({
+            x: this.px + Math.cos(a) * r, y: this.py + Math.sin(a) * r - 14,
+            vx: Math.cos(a + sweepDir * Math.PI / 2) * 260, vy: Math.sin(a + sweepDir * Math.PI / 2) * 260,
+            life: 0.2, maxLife: 0.2, size: 3.4, color: this.swingStep === 2 ? "#f3d97b" : "#fff3cf", gravity: 0,
+          });
+        }
+        // pequeno avanço no golpe (impulso, sem teleporte/atravessar parede)
+        const lunge = this.swingStep === 2 ? 300 : 215;
+        this.velocityX += Math.cos(this.angle) * lunge;
+        this.velocityY += Math.sin(this.angle) * lunge;
     }
     if (this.swingTimer > 0) {
       this.swingTimer -= dt;
@@ -672,7 +705,7 @@ export class Game {
         life: 0.32, maxLife: 0.32, size: 13, color: "rgba(167,139,250,0.5)", gravity: 0,
       });
     } else {
-      const slow = this.swingTimer > 0 ? 0.72 : 1;
+      const slow = this.swingTimer > 0 ? 0.86 : 1;
       const targetX = this.moveX * s.speed * slow;
       const targetY = this.moveY * s.speed * slow;
       const accelerating = Math.hypot(this.moveX, this.moveY) > 0.08;
@@ -748,16 +781,30 @@ export class Game {
     const crit = Math.random() < this.stats.critChance;
     const dmg = Math.round(raw * (crit ? 2 : 1) * (0.9 + Math.random() * 0.2));
     e.hp -= dmg;
-    e.flash = 0.14;
+    e.flash = 0.18;
     this.combo += 1;
     this.comboTimer = this.stats.comboWindow;
     this.energy = clamp(this.energy + 4, 0, 100);
-    const kb = e.kind === "chefao" || e.kind === "bruto" ? knock * 0.25 : knock;
-    e.x += Math.cos(angle) * kb * 0.06;
-    e.y += Math.sin(angle) * kb * 0.06;
-    this.floater(e.x + (Math.random() - 0.5) * 24, e.y - e.radius - 14, crit ? `${dmg}!` : `${dmg}`, crit ? "#fbbf24" : "#f5f0e1", crit ? 24 : 17);
-    this.burst(e.x, e.y, crit ? 16 : 9, "#b91c1c", 210);
-    this.burst(e.x, e.y - 10, crit ? 10 : 5, "#ffe9a8", 320); // faíscas da lâmina
+    if (this.combo === 10 || this.combo === 25 || this.combo === 50) {
+      this.floater(this.px, this.py - 78, `Combo x${this.combo}!`, "#f3d97b", 24);
+      this.ring(this.px, this.py, "#f3d97b");
+      this.energy = clamp(this.energy + 8, 0, 100);
+    }
+    // Empurrão com velocidade (desliza e para), não teleporte.
+    const kb = e.kind === "chefao" || e.kind === "bruto" ? knock * 0.3 : knock;
+    e.kx += Math.cos(angle) * kb * 1.9;
+    e.ky += Math.sin(angle) * kb * 1.9;
+    // Peso do golpe: hit-stop curto + tremor leve no crítico/finalizador.
+    const finisher = knock >= 300;
+    this.hitStop = Math.max(this.hitStop, crit ? 0.055 : finisher ? 0.04 : 0.022);
+    if (crit || finisher) this.shake = Math.max(this.shake, crit ? 4.5 : 3.5);
+    this.impacts.push({ x: e.x, y: e.y, crit, kill: e.hp <= 0, life: 0.32 });
+    if (this.impacts.length > 14) this.impacts.shift();
+    this.floater(e.x + (Math.random() - 0.5) * 24, e.y - e.radius - 14, crit ? `${dmg}!` : `${dmg}`, crit ? "#fbbf24" : "#f5f0e1", crit ? 26 : 17);
+    // Sangue e faíscas em cone na direção do golpe (leitura do impacto).
+    this.spray(e.x, e.y, angle, crit ? 18 : 10, "#b91c1c", 300, 0.85);
+    this.spray(e.x, e.y - 12, angle, crit ? 12 : 6, "#ffe9a8", 430, 0.55);
+    this.burst(e.x, e.y, 4, "#7f1d1d", 150);
     this.onEvent({ type: "sound", name: crit ? "crit" : "hit" });
     if (e.state === "idle" || e.state === "return") e.state = "chase";
     if (e.hp <= 0 && e.state !== "dead") this.killEnemy(e);
@@ -766,6 +813,8 @@ export class Game {
   private killEnemy(e: Enemy) {
     e.state = "dead";
     e.timer = 0.6;
+    this.hitStop = Math.max(this.hitStop, e.kind === "chefao" ? 0.12 : 0.065);
+    this.shake = Math.max(this.shake, e.kind === "chefao" ? 14 : 5);
     this.save.kills += 1;
     this.burst(e.x, e.y, e.kind === "chefao" ? 90 : 30, e.kind === "chefao" ? "#a78bfa" : "#7f1d1d", 300);
     this.burst(e.x, e.y, 18, "#9aa3b8", 140);
@@ -816,6 +865,7 @@ export class Game {
     this.hp -= dmg;
     this.iframes = 0.55;
     this.hurtFlash = 0.35;
+    this.hitStop = Math.max(this.hitStop, 0.04);
     this.shake = Math.max(this.shake, 7);
     this.combo = 0;
     this.floater(this.px, this.py - 50, `-${dmg}`, "#f87171", 20);
@@ -844,6 +894,15 @@ export class Game {
     for (const e of this.enemies) {
       e.flash -= dt;
       e.attackCd -= dt;
+      if (e.kx !== 0 || e.ky !== 0) {
+        e.x += e.kx * dt;
+        e.y += e.ky * dt;
+        const fric = Math.pow(0.0015, dt); // para em ~0,25 s
+        e.kx *= fric;
+        e.ky *= fric;
+        if (Math.hypot(e.kx, e.ky) < 6) { e.kx = 0; e.ky = 0; }
+        if (e.state !== "dead") this.collide(e, e.radius * 0.7);
+      }
       if (e.state === "dead") {
         e.timer -= dt;
         continue;
@@ -1119,6 +1178,18 @@ export class Game {
       });
     }
   }
+  /** Jato de partículas em cone (sangue/faíscas na direção do golpe). */
+  private spray(x: number, y: number, angle: number, n: number, color: string, speed: number, spread: number) {
+    for (let i = 0; i < n && this.particles.length < 420; i++) {
+      const a = angle + (Math.random() - 0.5) * 2 * spread;
+      const v = speed * (0.35 + Math.random() * 0.85);
+      this.particles.push({
+        x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 55,
+        life: 0.3 + Math.random() * 0.4, maxLife: 0.7,
+        size: 2 + Math.random() * 3.6, color, gravity: 330,
+      });
+    }
+  }
   private ring(x: number, y: number, color: string) {
     for (let i = 0; i < 36 && this.particles.length < 420; i++) {
       const a = (i / 36) * Math.PI * 2;
@@ -1240,6 +1311,18 @@ export class Game {
       }
       ctx.restore();
     }
+
+    // ondas de impacto (fallback 2D)
+    for (const im of this.impacts) {
+      const prog = 1 - clamp(im.life / 0.34, 0, 1);
+      ctx.globalAlpha = (1 - prog) * 0.8;
+      ctx.strokeStyle = im.kill ? "#a78bfa" : im.crit ? "#fbbf24" : "#f3d97b";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(im.x, im.y + 8, 14 + prog * (im.crit || im.kill ? 74 : 44), 6 + prog * 26, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
 
     // partículas
     for (const p of this.particles) {

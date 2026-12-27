@@ -56,6 +56,48 @@ const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
 
+// Textura radial suave compartilhada: partículas e cinzas redondas, sem
+// quadradinhos duros (uma textura só, custo zero por quadro).
+let softDotTex: THREE.Texture | null = null;
+function softDot(): THREE.Texture {
+  if (softDotTex) return softDotTex;
+  const c = document.createElement("canvas");
+  c.width = 64; c.height = 64;
+  const g = c.getContext("2d") as CanvasRenderingContext2D;
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, "rgba(255,255,255,1)");
+  grad.addColorStop(0.45, "rgba(255,255,255,0.65)");
+  grad.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  softDotTex = new THREE.CanvasTexture(c);
+  return softDotTex;
+}
+
+// Fita de lâmina: crescente com gradiente (núcleo branco -> borda dourada/
+// violeta), alpha que nasce e morre nas pontas do arco. Um draw call.
+function slashRibbonMaterial(core: number, edge: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uOpacity: { value: 0 },
+      uCore: { value: new THREE.Color(core) },
+      uEdge: { value: new THREE.Color(edge) },
+    },
+    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `
+      varying vec2 vUv; uniform float uOpacity; uniform vec3 uCore; uniform vec3 uEdge;
+      void main(){
+        float along = sin(vUv.x * 3.14159);          // pontas do arco somem
+        float across = pow(1.0 - vUv.y, 1.6);        // fio externo mais forte
+        float a = along * (0.25 + 0.75 * across) * uOpacity;
+        vec3 col = mix(uEdge, uCore, across);
+        gl_FragColor = vec4(col, a);
+      }`,
+  });
+}
+
 interface Rig {
   root: THREE.Group;
   hips?: THREE.Object3D;
@@ -132,6 +174,15 @@ export class Renderer3D {
   private dropPool: THREE.Group[] = [];
   private particlePoints: THREE.Points | null = null;
   private slashArc: THREE.Mesh | null = null;
+  private slashEcho: THREE.Mesh | null = null;
+  private impactRings: { mesh: THREE.Mesh; life: number; max: number; crit: boolean }[] = [];
+  private impactLight: THREE.PointLight | null = null;
+  private seenImpacts = new WeakSet<object>();
+  private dashGhosts: THREE.Mesh[] = [];
+  private cullTimer = 0;
+  private torchTimer = 0;
+  private sortedTorches: typeof TORCHES = [];
+  private qualityCap = 2;
   private floaters: { sprite: THREE.Sprite; text: string }[] = [];
   private chunkCulling: { objects: THREE.Object3D[]; cx: number; cz: number }[] = [];
   private fpsAcc = 0;
@@ -158,6 +209,7 @@ export class Renderer3D {
     const cores = navigator.hardwareConcurrency || 4;
     if (software) this.quality = 0;
     else if (mobile && (memory <= 6 || cores <= 8)) this.quality = 1;
+    this.qualityCap = this.quality;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !software && this.quality > 0, powerPreference: "high-performance" });
     this.renderer.shadowMap.enabled = this.quality > 0;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -189,7 +241,7 @@ export class Renderer3D {
     this.sun.shadow.normalBias = 0.03;
     this.scene.add(this.sun, this.sun.target);
     // Preenchimento frio violeta do eclipse, sem sombra.
-    const fill = new THREE.DirectionalLight(0x9b91df, 0.34);
+    const fill = new THREE.DirectionalLight(0x9b83ef, 0.5);
     fill.position.set(30, 40, 20);
     this.scene.add(fill);
     for (let i = 0; i < 3; i++) {
@@ -1332,7 +1384,7 @@ export class Renderer3D {
     geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     this.ash = new THREE.Points(
       geo,
-      new THREE.PointsMaterial({ color: 0xcac2b2, size: 0.09, transparent: true, opacity: 0.75, depthWrite: false }),
+      new THREE.PointsMaterial({ color: 0xcac2b2, size: 0.11, map: softDot(), transparent: true, opacity: 0.75, depthWrite: false }),
     );
     this.ash.frustumCulled = false;
     this.scene.add(this.ash);
@@ -1372,21 +1424,55 @@ export class Renderer3D {
     pgeo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(900 * 3), 3));
     this.particlePoints = new THREE.Points(
       pgeo,
-      new THREE.PointsMaterial({ size: 0.16, vertexColors: true, transparent: true, opacity: 0.95, depthWrite: false }),
+      new THREE.PointsMaterial({ size: 0.2, map: softDot(), vertexColors: true, transparent: true, opacity: 0.95, depthWrite: false }),
     );
     this.particlePoints.frustumCulled = false;
     this.scene.add(this.particlePoints);
 
-    // Arco de lâmina translúcido: leitura visual clara do alcance e do timing do combo.
-    const slashMaterial = new THREE.MeshBasicMaterial({
-      color: 0xf3d97b, transparent: true, opacity: 0.72,
-      depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-    });
-    this.slashArc = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.055, 7, 36, Math.PI * 1.18), slashMaterial);
-    this.slashArc.rotation.x = -Math.PI / 2;
+    // Rastro da lâmina: fita crescente com gradiente + eco atrasado, varrendo
+    // o arco do golpe (sentido alterna por estágio do combo). 2 draw calls.
+    const arcGeo = new THREE.RingGeometry(0.95, 2.05, 48, 1, 0, Math.PI * 1.15);
+    arcGeo.rotateZ(-Math.PI * 0.575); // arco centrado no +X local
+    this.slashArc = new THREE.Mesh(arcGeo, slashRibbonMaterial(0xffffff, 0xf3d97b));
+    this.slashArc.rotation.order = "YXZ";
     this.slashArc.visible = false;
-    this.slashArc.renderOrder = 5;
-    this.scene.add(this.slashArc);
+    this.slashArc.renderOrder = 6;
+    this.slashEcho = new THREE.Mesh(arcGeo, slashRibbonMaterial(0xffe9a8, 0x8b5cf6));
+    this.slashEcho.rotation.order = "YXZ";
+    this.slashEcho.visible = false;
+    this.slashEcho.renderOrder = 5;
+    this.scene.add(this.slashArc, this.slashEcho);
+
+    // Ondas de impacto no chão (pool): anel que expande e some no acerto,
+    // crítico e morte; uma luz pontual reaproveitada pisca no impacto.
+    const ringGeo = new THREE.RingGeometry(0.82, 1, 40);
+    ringGeo.rotateX(-Math.PI / 2);
+    for (let i = 0; i < 8; i++) {
+      const mesh = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({
+        color: 0xf3d97b, transparent: true, opacity: 0, depthWrite: false,
+        blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+      }));
+      mesh.visible = false;
+      mesh.renderOrder = 4;
+      mesh.position.y = 0.06;
+      this.scene.add(mesh);
+      this.impactRings.push({ mesh, life: 0, max: 0.35, crit: false });
+    }
+    this.impactLight = new THREE.PointLight(0xffe9a8, 0, 9, 1.9);
+    this.scene.add(this.impactLight);
+
+    // Fantasmas do dash: silhuetas translúcidas nos pontos do rastro.
+    const ghostGeo = new THREE.CapsuleGeometry(0.34, 1.05, 3, 10);
+    for (let i = 0; i < 10; i++) {
+      const ghost = new THREE.Mesh(ghostGeo, new THREE.MeshBasicMaterial({
+        color: 0x8b5cf6, transparent: true, opacity: 0, depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }));
+      ghost.visible = false;
+      ghost.renderOrder = 3;
+      this.scene.add(ghost);
+      this.dashGhosts.push(ghost);
+    }
     // Textos flutuantes (dano, ouro) como sprites.
     for (let i = 0; i < 24; i++) {
       const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false }));
@@ -1524,12 +1610,23 @@ export class Renderer3D {
         this.sun.shadow.map?.dispose();
         this.sun.shadow.map = null;
         this.resize(this.width, this.height);
+      } else if (fps > 56 && this.quality < this.qualityCap) {
+        // Recupera qualidade quando o aparelho aguenta (sem passar do teto inicial).
+        this.quality += 1;
+        this.sunShadowQuality();
+        this.sun.shadow.map?.dispose();
+        this.sun.shadow.map = null;
+        this.resize(this.width, this.height);
       }
     }
 
-    for (const chunk of this.chunkCulling) {
-      const visible = Math.hypot(chunk.cx - px, chunk.cz - pz) < 76;
-      for (const o of chunk.objects) o.visible = visible;
+    this.cullTimer -= dt;
+    if (this.cullTimer <= 0) {
+      this.cullTimer = 0.22;
+      for (const chunk of this.chunkCulling) {
+        const visible = Math.hypot(chunk.cx - px, chunk.cz - pz) < 76;
+        for (const o of chunk.objects) o.visible = visible;
+      }
     }
     if (this.marta) this.marta.root.visible = Math.hypot(wx(NPCS.marta.x) - px, wz(NPCS.marta.y) - pz) < 62;
     if (this.trader) this.trader.root.visible = Math.hypot(wx(NPCS.mercador.x) - px, wz(NPCS.mercador.y) - pz) < 62;
@@ -1564,19 +1661,67 @@ export class Renderer3D {
     });
     this.setFlash(kael, clamp(view.hurtFlash / 0.35, 0, 1) * 0.8, 0xb91c1c);
 
-    if (this.slashArc) {
+    if (this.slashArc && this.slashEcho) {
       const specialActive = view.specialTimer > 0;
       const attackActive = view.swingTimer > 0;
-      this.slashArc.visible = specialActive || attackActive;
-      if (this.slashArc.visible) {
+      const show = specialActive || attackActive;
+      this.slashArc.visible = show;
+      this.slashEcho.visible = show;
+      if (show) {
         const progress = specialActive ? 1 - view.specialTimer / 0.45 : 1 - view.swingTimer / 0.26;
-        this.slashArc.position.set(px + Math.cos(game.angle) * 0.72, 0.92, pz + Math.sin(game.angle) * 0.72);
-        this.slashArc.rotation.set(-Math.PI / 2, -game.angle + progress * (specialActive ? Math.PI * 2 : 1.25), 0);
-        const size = specialActive ? 1.75 : view.swingStep === 2 ? 1.45 : 1.08;
-        this.slashArc.scale.setScalar(size * (0.82 + Math.sin(progress * Math.PI) * 0.24));
-        (this.slashArc.material as THREE.MeshBasicMaterial).opacity = (specialActive ? 0.5 : 0.78) * (0.4 + Math.sin(progress * Math.PI) * 0.6);
+        const dir = view.swingStep === 1 && !specialActive ? -1 : 1;
+        const sweep = specialActive ? progress * Math.PI * 4 : dir * (progress - 0.5) * 2.1;
+        const size = specialActive ? 1.9 : view.swingStep === 2 ? 1.5 : 1.12;
+        const fade = Math.sin(clamp(progress, 0, 1) * Math.PI);
+        for (const [mesh, lag, op] of [[this.slashArc, 0, 0.95], [this.slashEcho, 0.32, 0.45]] as const) {
+          mesh.position.set(px, 1.02, pz);
+          mesh.rotation.y = -game.angle - (sweep - dir * lag * (specialActive ? 2.2 : 1));
+          mesh.rotation.x = -Math.PI / 2 + 0.22; // leve inclinação, lâmina "corta" o ar
+          mesh.scale.setScalar(size * (0.86 + fade * 0.2) * (lag ? 0.92 : 1));
+          const mat = mesh.material as THREE.ShaderMaterial;
+          (mat.uniforms.uOpacity as { value: number }).value = op * (0.25 + fade * 0.75);
+          (mat.uniforms.uEdge as { value: THREE.Color }).value.setHex(specialActive ? 0x8b5cf6 : 0xf3d97b);
+        }
       }
     }
+
+    // Impactos novos do motor -> onda no chão + clarão de luz.
+    for (const im of view.impacts) {
+      if (this.seenImpacts.has(im)) continue;
+      this.seenImpacts.add(im);
+      const ring = this.impactRings.find((r) => r.life <= 0) ?? this.impactRings[0];
+      if (ring) {
+        ring.life = ring.max = im.kill ? 0.5 : 0.34;
+        ring.crit = im.crit || im.kill;
+        ring.mesh.position.set(wx(im.x), 0.06, wz(im.y));
+        (ring.mesh.material as THREE.MeshBasicMaterial).color.setHex(im.kill ? 0xa78bfa : im.crit ? 0xfbbf24 : 0xf3d97b);
+        ring.mesh.visible = true;
+      }
+      if (this.impactLight) {
+        this.impactLight.position.set(wx(im.x), 1.3, wz(im.y));
+        this.impactLight.color.setHex(im.kill ? 0xa78bfa : 0xffe9a8);
+        this.impactLight.intensity = im.kill ? 26 : im.crit ? 18 : 9;
+      }
+    }
+    for (const ring of this.impactRings) {
+      if (ring.life <= 0) { ring.mesh.visible = false; continue; }
+      ring.life -= dt;
+      const p = 1 - clamp(ring.life / ring.max, 0, 1);
+      const r = (ring.crit ? 3.1 : 1.9) * easeOut(p) + 0.3;
+      ring.mesh.scale.set(r, 1, r);
+      (ring.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - p) * 0.75;
+    }
+    if (this.impactLight) this.impactLight.intensity = Math.max(0, this.impactLight.intensity - dt * 130);
+
+    // Fantasmas do dash a partir do rastro do motor.
+    this.dashGhosts.forEach((ghost, i) => {
+      const tr = view.trail[i];
+      ghost.visible = !!tr;
+      if (!tr) return;
+      ghost.position.set(wx(tr.x), 0.95, wz(tr.y));
+      ghost.rotation.y = -tr.angle;
+      (ghost.material as THREE.MeshBasicMaterial).opacity = clamp(tr.life / 0.28, 0, 1) * 0.34;
+    });
 
     // --- NPCs
     if (this.marta) {
@@ -1644,6 +1789,9 @@ export class Renderer3D {
       if (e.state === "dead") rig.deadT = Math.min(1, rig.deadT + dt * 2.2);
       else rig.deadT = 0;
       rig.root.position.set(ex, -Math.max(0, rig.deadT - 0.55) * 0.9, ez);
+      // Amassamento no impacto (squash): o corpo "absorve" o golpe.
+      const squash = e.flash > 0 ? clamp(e.flash / 0.18, 0, 1) : 0;
+      rig.root.scale.set(1 + squash * 0.13, 1 - squash * 0.16, 1 + squash * 0.13);
       const eFacing = Math.atan2(Math.cos(e.angle), Math.sin(e.angle));
       rig.root.rotation.y = this.faceAngle(rig, eFacing, dt, 10);
       rig.root.rotation.x = -easeOut(rig.deadT) * Math.PI * 0.47;
@@ -1777,14 +1925,20 @@ export class Renderer3D {
         mat.needsUpdate = true;
       }
       entry.sprite.position.set(wx(f.x), 2.5 + (1.1 - clamp(f.life, 0, 1.1)) * 0.7, wz(f.y));
-      const s = clamp(f.size / 17, 0.75, 1.5);
+      const pop = 1 + Math.max(0, f.life - 0.8) * 2.4; // nasce grande, assenta
+      const s = clamp(f.size / 17, 0.75, 1.5) * pop;
       entry.sprite.scale.set(2.3 * s, 0.72 * s, 1);
     });
 
     // --- Luzes e clima
-    const sortedTorches = [...TORCHES]
-      .sort((a, b) => Math.hypot(a.x - game.px, a.y - game.py) - Math.hypot(b.x - game.px, b.y - game.py))
-      .slice(0, this.torchLights.length);
+    this.torchTimer -= dt;
+    if (this.torchTimer <= 0) {
+      this.torchTimer = 0.3; // ordenar tochas 3x/s basta; poupa CPU no celular
+      this.sortedTorches = [...TORCHES]
+        .sort((a, b) => Math.hypot(a.x - game.px, a.y - game.py) - Math.hypot(b.x - game.px, b.y - game.py))
+        .slice(0, this.torchLights.length);
+    }
+    const sortedTorches = this.sortedTorches;
     this.torchLights.forEach((light, i) => {
       const torch = sortedTorches[i];
       if (!torch) return;
@@ -1829,7 +1983,8 @@ export class Renderer3D {
     const portrait = this.height > this.width;
     const camH = portrait ? 15.8 : 11.6;
     const camD = portrait ? 10.2 : 8.1;
-    const desired = new THREE.Vector3(px, 1.1, pz);
+    const lookAhead = view.dashTimer > 0 ? 1.6 : 0.8;
+    const desired = new THREE.Vector3(px + game.moveX * lookAhead, 1.1, pz + game.moveY * lookAhead);
     if (!this.camInit) {
       this.camTarget.copy(desired);
       this.camInit = true;
@@ -1841,7 +1996,7 @@ export class Renderer3D {
     const shakeY = (Math.random() - 0.5) * shakeAmt;
     this.camera.position.set(this.camTarget.x + shakeX, camH + shakeY, this.camTarget.z + camD);
     this.camera.lookAt(this.camTarget.x, 0.9, this.camTarget.z - 2.2);
-    const targetFov = view.dashTimer > 0 ? 51 : moveAmt > 0.75 ? 45.5 : 44;
+    const targetFov = view.dashTimer > 0 ? 51 : view.specialTimer > 0 ? 48 : moveAmt > 0.75 ? 45.5 : 44;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = lerp(this.camera.fov, targetFov, Math.min(1, dt * 9));
       this.camera.updateProjectionMatrix();
