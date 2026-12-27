@@ -285,7 +285,7 @@ export class Renderer3D {
     material.onBeforeCompile = (shader) => {
       shader.vertexShader = shader.vertexShader.replace(
         "#include <common>",
-        "#include <common>\\nvarying vec3 vValdrisWorldPosition;",
+        "#include <common>\nvarying vec3 vValdrisWorldPosition;",
       );
       shader.vertexShader = shader.vertexShader.replace(
         "#include <project_vertex>",
@@ -1250,7 +1250,7 @@ export class Renderer3D {
       this.grassTimeUniform = shader.uniforms.uValdrisWindTime as { value: number };
       shader.vertexShader = shader.vertexShader.replace(
         "#include <common>",
-        "#include <common>\\nuniform float uValdrisWindTime;",
+        "#include <common>\nuniform float uValdrisWindTime;",
       );
       shader.vertexShader = shader.vertexShader.replace(
         "#include <begin_vertex>",
