@@ -158,8 +158,12 @@ export class Renderer3D {
     this.scene.fog = new THREE.FogExp2(0x1a1e2e, 0.0105);
     this.scene.background = new THREE.Color(0x11141f);
 
+    // Gera o mapa de ambiente uma vez e libera o gerador temporário.
+    // A textura resultante continua pertencendo à cena e ilumina os materiais PBR.
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const environment = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    this.scene.environment = environment.texture;
+    pmrem.dispose();
 
     const hemi = new THREE.HemisphereLight(0x7d8fd0, 0x33241a, 1.1);
     this.scene.add(hemi);
@@ -205,7 +209,15 @@ export class Renderer3D {
             o.receiveShadow = true;
             const mats = Array.isArray(o.material) ? o.material : [o.material];
             for (const m of mats) {
-              if (m instanceof THREE.MeshStandardMaterial) m.envMapIntensity = 0.45;
+              if (m instanceof THREE.MeshStandardMaterial) {
+                m.envMapIntensity = 0.55;
+                // Texturas com anisotropia moderada ficam mais nítidas em ângulos rasantes.
+                const maps = [m.map, m.normalMap, m.roughnessMap, m.metalnessMap, m.aoMap, m.emissiveMap];
+                const maxAnisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+                for (const texture of maps) {
+                  if (texture) texture.anisotropy = maxAnisotropy;
+                }
+              }
             }
           }
         });
