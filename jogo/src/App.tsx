@@ -117,8 +117,21 @@ export function App() {
     pendingSaveRef.current = snapshot;
     window.clearTimeout(persistTimerRef.current);
     persistTimerRef.current = window.setTimeout(() => {
-      if (pendingSaveRef.current) saveMutateRef.current(pendingSaveRef.current);
-    }, 500);
+      const pending = pendingSaveRef.current;
+      if (pending) {
+        pendingSaveRef.current = null;
+        saveMutateRef.current(pending);
+      }
+    }, 350);
+  }, []);
+
+  const flushPersist = useCallback(() => {
+    window.clearTimeout(persistTimerRef.current);
+    const pending = pendingSaveRef.current;
+    if (pending) {
+      pendingSaveRef.current = null;
+      saveMutateRef.current(pending);
+    }
   }, []);
 
   const showToast = useCallback((text: string) => {
@@ -242,6 +255,7 @@ export function App() {
   useEffect(() => {
     if (screen !== "game") return;
     let raf = 0;
+    let cancelled = false;
     let last = performance.now();
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
@@ -279,6 +293,11 @@ export function App() {
           renderer
             .init()
             .then(() => {
+              if (cancelled) {
+                renderer.dispose();
+                if (rendererRef.current === renderer) rendererRef.current = null;
+                return;
+              }
               rendererStateRef.current = "ready";
               setRendererUi("ready");
               const g = gameRef.current;
@@ -289,6 +308,11 @@ export function App() {
               rendererPausedRef.current = false;
             })
             .catch(() => {
+              if (cancelled) {
+                renderer.dispose();
+                if (rendererRef.current === renderer) rendererRef.current = null;
+                return;
+              }
               rendererStateRef.current = "failed";
               setRendererUi("failed");
               const g = gameRef.current;
@@ -333,9 +357,14 @@ export function App() {
     };
     raf = requestAnimationFrame(loop);
     return () => {
+      cancelled = true;
       cancelAnimationFrame(raf);
-      rendererRef.current?.dispose();
-      rendererRef.current = null;
+      // Se os GLBs ainda estão carregando, o próprio then/catch descarta o
+      // renderer ao terminar. Descartar no meio do init deixa recursos órfãos.
+      if (rendererStateRef.current !== "loading") {
+        rendererRef.current?.dispose();
+        rendererRef.current = null;
+      }
       rendererStateRef.current = "idle";
       lastSizeRef.current = { w: 0, h: 0 };
     };
@@ -354,6 +383,38 @@ export function App() {
     }, 130);
     return () => window.clearInterval(id);
   }, [screen]);
+
+  // Evita movimento preso e pausa a simulação quando o jogador troca de app/aba.
+  useEffect(() => {
+    const stopInput = () => {
+      keysRef.current.clear();
+      joyRef.current = null;
+      setJoyKnob(null);
+      gameRef.current?.setMove(0, 0);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        stopInput();
+        if (gameRef.current && !gameRef.current.paused) {
+          gameRef.current.paused = true;
+          setPaused(true);
+          persist(gameRef.current.save);
+          window.clearTimeout(persistTimerRef.current);
+          const pending = pendingSaveRef.current;
+          if (pending) {
+            pendingSaveRef.current = null;
+            saveMutateRef.current(pending);
+          }
+        }
+      }
+    };
+    window.addEventListener("blur", stopInput);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("blur", stopInput);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [persist]);
 
   // teclado
   useEffect(() => {
@@ -496,6 +557,7 @@ export function App() {
   const backToMenu = () => {
     const game = gameRef.current;
     if (game) persist(game.save);
+    flushPersist();
     setPaused(false);
     setDefeated(false);
     setVictory(false);
