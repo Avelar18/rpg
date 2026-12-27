@@ -104,7 +104,17 @@ export function App() {
   saveMutateRef.current = saveMutation.mutate;
 
   const persist = useCallback((state: SaveState) => {
-    pendingSaveRef.current = structuredClone(state);
+    const snapshot = structuredClone(state);
+    const activeGame = gameRef.current;
+    // A posição em SaveState era atualizada apenas a cada 6 s. Sincronize no
+    // momento de qualquer salvamento para não fazer o jogador voltar no mapa.
+    if (activeGame && activeGame.save === state) {
+      snapshot.x = Math.round(activeGame.px);
+      snapshot.y = Math.round(activeGame.py);
+      state.x = snapshot.x;
+      state.y = snapshot.y;
+    }
+    pendingSaveRef.current = snapshot;
     window.clearTimeout(persistTimerRef.current);
     persistTimerRef.current = window.setTimeout(() => {
       if (pendingSaveRef.current) saveMutateRef.current(pendingSaveRef.current);
