@@ -130,14 +130,14 @@ export interface Upgrade {
 
 export const UPGRADES: Upgrade[] = [
   { id: "dano", name: "Lâmina Afiada", desc: "+18% de dano da espada", icon: "sword" },
-  { id: "vida", name: "Coração de Ferro", desc: "+30 de vida máxima e cura 40%", icon: "coin" },
-  { id: "velocidade", name: "Passos do Exílio", desc: "+10% de velocidade de movimento", icon: "dash" },
+  { id: "vida", name: "Coração de Ferro", desc: "+30 de vida máxima e cura 40%", icon: "heart" },
+  { id: "velocidade", name: "Passos do Exílio", desc: "+10% de velocidade de movimento", icon: "fog" },
   { id: "dash", name: "Sombra Veloz", desc: "Dash recarrega 28% mais rápido", icon: "dash" },
   { id: "especial", name: "Fúria do Eclipse", desc: "+35% de dano do ataque especial", icon: "eclipse" },
-  { id: "critico", name: "Olho do Carrasco", desc: "+13% de chance de crítico (dano dobrado)", icon: "interact" },
-  { id: "energia", name: "Alma Faminta", desc: "Energia regenera bem mais rápido", icon: "sunrise" },
+  { id: "critico", name: "Olho do Carrasco", desc: "+13% de chance de crítico (dano dobrado)", icon: "target" },
+  { id: "energia", name: "Alma Faminta", desc: "Energia regenera bem mais rápido", icon: "flame" },
   { id: "pocao", name: "Elixir Forte", desc: "Poções curam +30 e ganhe 1 poção", icon: "potion" },
-  { id: "armadura", name: "Placas Negras", desc: "Recebe 12% menos dano", icon: "key" },
+  { id: "armadura", name: "Placas Negras", desc: "Recebe 12% menos dano", icon: "shield" },
   { id: "combo", name: "Dança da Guerra", desc: "O combo demora mais para cair", icon: "sword" },
 ];
 
