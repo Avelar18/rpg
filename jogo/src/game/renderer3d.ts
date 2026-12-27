@@ -174,8 +174,7 @@ export class Renderer3D {
     const hemi = new THREE.HemisphereLight(0x7d8fd0, 0x33241a, 1.1);
     this.scene.add(hemi);
     this.sun = new THREE.DirectionalLight(0xffb37a, 2.5);
-    this.sun.castShadow = this.quality > 0;
-    this.sun.shadow.mapSize.set(1024, 1024);
+    this.sunShadowQuality();
     const sc = this.sun.shadow.camera;
     sc.left = -27; sc.right = 27; sc.top = 27; sc.bottom = -27;
     sc.near = 1; sc.far = 120;
