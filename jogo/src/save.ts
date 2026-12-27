@@ -9,6 +9,7 @@ export interface SaveState {
   xp: number;
   gold: number;
   potions: number;
+  materials: { madeira: number; pedra: number; essencia: number };
   upgrades: Record<string, number>;
   choices: {
     altar?: "sangue" | "misericordia";
@@ -72,6 +73,11 @@ function normalizeSave(value: unknown): SaveState | null {
     xp: Math.floor(finite(value.xp, 0, 0, 10_000_000)),
     gold: Math.floor(finite(value.gold, 0, 0, 10_000_000)),
     potions: Math.floor(finite(value.potions, 0, 0, 20)),
+    materials: {
+      madeira: isRecord(value.materials) ? Math.floor(finite(value.materials.madeira, 0, 0, 9999)) : 0,
+      pedra: isRecord(value.materials) ? Math.floor(finite(value.materials.pedra, 0, 0, 9999)) : 0,
+      essencia: isRecord(value.materials) ? Math.floor(finite(value.materials.essencia, 0, 0, 9999)) : 0,
+    },
     upgrades,
     choices,
     chests,
