@@ -138,3 +138,7 @@ button:focus-visible { outline: 2px solid #f3d97b; outline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+.btn-combat svg { width: 1.35em; height: 1.35em; flex: 0 0 auto; }
+.game-controls { gap: clamp(8px, 2vw, 24px); }
+@media (max-height: 500px) and (orientation: landscape) { .game-root .game-controls { padding-left: 12px; padding-right: 12px; } .game-root .minimap { width: 96px; height: 68px; } }
