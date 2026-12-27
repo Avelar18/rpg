@@ -772,13 +772,13 @@ export class Renderer3D {
       this.scene.add(sign);
       for (const side of [-1, 1]) {
         const bench = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.18, 0.38), timber);
-        bench.position.set(wx(town.x + side * 5.2), 0.42, wz(town.y + 2.8));
+        bench.position.set(wx(town.x + side * 5.2 * 40), 0.42, wz(town.y + 2.8 * 40));
         bench.castShadow = true;
         this.scene.add(bench);
         const supportA = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.42, 0.12), stone);
         const supportB = supportA.clone();
-        supportA.position.set(wx(town.x + side * 5.55), 0.21, wz(town.y + 2.8));
-        supportB.position.set(wx(town.x + side * 4.85), 0.21, wz(town.y + 2.8));
+        supportA.position.set(wx(town.x + side * 5.55 * 40), 0.21, wz(town.y + 2.8 * 40));
+        supportB.position.set(wx(town.x + side * 4.85 * 40), 0.21, wz(town.y + 2.8 * 40));
         this.scene.add(supportA, supportB);
       }
       const plazaLight = new THREE.PointLight(town.tint, 7, 15, 2);
