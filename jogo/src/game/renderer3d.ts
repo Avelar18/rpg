@@ -288,8 +288,17 @@ export class Renderer3D {
         "#include <common>\\nvarying vec3 vValdrisWorldPosition;",
       );
       shader.vertexShader = shader.vertexShader.replace(
-        "#include <worldpos_vertex>",
-        "#include <worldpos_vertex>\\nvValdrisWorldPosition = worldPosition.xyz;",
+        "#include <project_vertex>",
+        `#include <project_vertex>
+         vec4 valdrisWorldPosition = vec4(transformed, 1.0);
+         #ifdef USE_BATCHING
+           valdrisWorldPosition = batchingMatrix * valdrisWorldPosition;
+         #endif
+         #ifdef USE_INSTANCING
+           valdrisWorldPosition = instanceMatrix * valdrisWorldPosition;
+         #endif
+         valdrisWorldPosition = modelMatrix * valdrisWorldPosition;
+         vValdrisWorldPosition = valdrisWorldPosition.xyz;`,
       );
       shader.fragmentShader = shader.fragmentShader.replace(
         "#include <common>",
