@@ -401,12 +401,13 @@ export function App() {
         game.paused = true;
         setPaused(true);
         persist(game.save);
-        window.clearTimeout(persistTimerRef.current);
-        const pending = pendingSaveRef.current;
-        if (pending) {
-          pendingSaveRef.current = null;
-          saveMutateRef.current(pending);
-        }
+      }
+      // Flush também quando a partida já estava pausada ou no menu.
+      window.clearTimeout(persistTimerRef.current);
+      const pending = pendingSaveRef.current;
+      if (pending) {
+        pendingSaveRef.current = null;
+        saveMutateRef.current(pending);
       }
     };
     const onVisibility = () => {
