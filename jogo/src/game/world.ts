@@ -245,6 +245,14 @@ function buildObstacles(): Obstacle[] {
     else if (roll < 0.93) add({ kind: "rock", x, y, r: 18 + frontier() * 30, seed: 2500 + i });
     else add({ kind: "tomb", x, y, r: 15, seed: 3800 + i });
   }
+  for (let i = 0; i < 460; i++) {
+    const x = 80 + frontier() * 4200;
+    const y = 3300 + frontier() * 3750;
+    const roll = frontier();
+    if (roll < 0.68) add({ kind: "tree", x, y, r: 20 + frontier() * 15, seed: 5000 + i });
+    else if (roll < 0.92) add({ kind: "rock", x, y, r: 18 + frontier() * 28, seed: 5500 + i });
+    else add({ kind: "tomb", x, y, r: 15, seed: 6000 + i });
+  }
   for (let i = 0; i < 28; i++) {
     const x = 4700 + frontier() * 5000;
     const y = 120 + frontier() * 6900;
