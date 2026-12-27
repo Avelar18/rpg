@@ -357,10 +357,16 @@ export class Game {
       this.save.chests.push(chest.id);
       this.save.gold += chest.gold;
       this.save.potions = Math.min(20, this.save.potions + chest.potions);
+      const wood = Math.max(1, Math.round(chest.gold / 100));
+      const stone = Math.max(1, Math.round(chest.gold / 115));
+      const essence = Math.max(0, Math.floor(chest.potions / 2));
+      this.save.materials.madeira = Math.min(9999, this.save.materials.madeira + wood);
+      this.save.materials.pedra = Math.min(9999, this.save.materials.pedra + stone);
+      this.save.materials.essencia = Math.min(9999, this.save.materials.essencia + essence);
       this.burst(chest.x, chest.y, 30, "#f3d97b", 190);
-      this.floater(chest.x, chest.y - 40, `+${chest.gold} ouro${chest.potions ? ` · +${chest.potions} poção` : ""}`, "#f3d97b", 20);
+      this.floater(chest.x, chest.y - 40, `+${chest.gold} ouro · +${wood} madeira · +${stone} pedra`, "#f3d97b", 20);
       this.onEvent({ type: "sound", name: "chest" });
-      this.onEvent({ type: "toast", text: `${chest.label}: +${chest.gold} de ouro${chest.potions ? ` e ${chest.potions} poção(ões)` : ""}.` });
+      this.onEvent({ type: "toast", text: `${chest.label}: +${chest.gold} ouro, +${wood} madeira, +${stone} pedra${essence ? ` e +${essence} essência` : ""}.` });
       this.onEvent({ type: "save" });
       return true;
     }
