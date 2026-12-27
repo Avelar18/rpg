@@ -2,10 +2,10 @@
 // Vila em Ruínas (sudoeste) · Cemitério (sudeste) · Floresta Morta (noroeste)
 // Catedral do Eclipse (nordeste, com portão e chefão).
 
-export const WORLD_W = 3600;
-export const WORLD_H = 2600;
+export const WORLD_W = 4400;
+export const WORLD_H = 3200;
 
-export type RegionId = "vila" | "cemiterio" | "floresta" | "catedral" | "estrada";
+export type RegionId = "vila" | "cemiterio" | "floresta" | "catedral" | "estrada" | "charco" | "planalto";
 
 export interface Region {
   id: RegionId;
@@ -23,6 +23,8 @@ export const REGIONS: Region[] = [
   { id: "catedral", name: "Catedral do Eclipse", x: 2000, y: 0, w: 1600, h: 1400, ground: "#232836", groundAlt: "#1a1f2c" },
   { id: "vila", name: "Vila em Ruínas", x: 0, y: 1400, w: 1700, h: 1200, ground: "#26262f", groundAlt: "#1d1d24" },
   { id: "cemiterio", name: "Cemitério dos Sem-Nome", x: 1700, y: 1400, w: 1900, h: 1200, ground: "#202a2e", groundAlt: "#182023" },
+  { id: "charco", name: "Charco das Lamentações", x: 3600, y: 0, w: 800, h: 3200, ground: "#202b29", groundAlt: "#172321" },
+  { id: "planalto", name: "Planalto dos Exilados", x: 0, y: 2600, w: 3600, h: 600, ground: "#302b29", groundAlt: "#211f20" },
 ];
 
 // Poças grandes em pontos-chave: superfície lisa (rugosidade ~0) que espelha
@@ -37,6 +39,10 @@ export const PUDDLES: { x: number; y: number; rx: number; ry: number }[] = [
   { x: 2608, y: 1036, rx: 84, ry: 29 }, // pátio da catedral
   { x: 3124, y: 724, rx: 78, ry: 27 }, // nave da catedral
   { x: 1560, y: 1968, rx: 80, ry: 28 }, // estrada sul entre vila e cemitério
+  { x: 3890, y: 1740, rx: 105, ry: 38 },
+  { x: 4070, y: 980, rx: 82, ry: 30 },
+  { x: 2450, y: 2910, rx: 112, ry: 36 },
+  { x: 1180, y: 2790, rx: 78, ry: 28 },
 ];
 
 export function regionAt(x: number, y: number): Region {
@@ -85,6 +91,14 @@ export const PATHS: { x: number; y: number }[][] = [
     { x: 650, y: 2100 },
     { x: 760, y: 1960 },
     { x: 840, y: 1880 },
+  ],
+  // Cemitério -> Charco das Lamentações, trilha de tábuas e pedra.
+  [
+    { x: 3300, y: 1900 }, { x: 3650, y: 1840 }, { x: 3920, y: 1600 }, { x: 4140, y: 1240 },
+  ],
+  // Vila -> Planalto dos Exilados, estrada de altitude.
+  [
+    { x: 650, y: 2280 }, { x: 900, y: 2580 }, { x: 1450, y: 2800 }, { x: 2200, y: 2900 }, { x: 3000, y: 2860 },
   ],
 ];
 
@@ -165,6 +179,25 @@ function buildObstacles(): Obstacle[] {
   }
   add({ kind: "cage", x: 1520, y: 500, r: 40, seed: 7 });
 
+  // ---- Novas fronteiras: charco e planalto (exploração sem corredores vazios).
+  const hamlet = [[3860, 2260, 190, 145], [4160, 2520, 210, 155], [3820, 820, 170, 140]] as const;
+  hamlet.forEach(([x, y, w, h], i) => add({ kind: "house", x, y, w, h, r: Math.max(w, h) / 2, seed: 500 + i }));
+  for (let i = 0; i < 95; i++) {
+    const x = 3650 + rnd() * 680;
+    const y = 100 + rnd() * 3000;
+    if (Math.abs(x - (3650 + (y - 1800) * 0.42)) < 105) continue;
+    add({ kind: i % 5 === 0 ? "rock" : "tree", x, y, r: 18 + rnd() * 22, seed: 600 + i });
+  }
+  for (let i = 0; i < 55; i++) {
+    const x = 80 + rnd() * 3400;
+    const y = 2660 + rnd() * 480;
+    if (Math.abs(y - (2580 + (x - 900) * 0.12)) < 95) continue;
+    add({ kind: i % 4 === 0 ? "rock" : "tree", x, y, r: 18 + rnd() * 24, seed: 800 + i });
+  }
+  for (let i = 0; i < 16; i++) {
+    add({ kind: "tomb", x: 3720 + rnd() * 580, y: 260 + rnd() * 2780, r: 15, seed: 900 + i });
+  }
+
   // ---- Catedral: muros do pátio com portão sul, pilares e altar
   // Muro sul (y=1280) com abertura do portão em x 2760..2940
   add({ kind: "wall", x: 2380, y: 1280, r: 380, w: 760, h: 44, seed: 1 });
@@ -216,6 +249,9 @@ export const TORCHES: { x: number; y: number }[] = [
   { x: 3280, y: 470 },
   { x: 2760, y: 340 },
   { x: 2940, y: 340 },
+  { x: 3710, y: 1940 }, { x: 4010, y: 1600 }, { x: 4200, y: 1120 },
+  { x: 3820, y: 560 }, { x: 4100, y: 2680 }, { x: 2840, y: 2820 },
+  { x: 2120, y: 2940 }, { x: 1320, y: 2750 },
 ];
 
 export interface ChestDef {
@@ -234,6 +270,8 @@ export const CHESTS: ChestDef[] = [
   { id: "bau-trilha", x: 1780, y: 1180, gold: 80, potions: 0, label: "Baú do peregrino" },
   { id: "bau-estrada", x: 1750, y: 1560, gold: 60, potions: 1, label: "Baú da estrada sul" },
   { id: "bau-catedral", x: 2240, y: 260, gold: 180, potions: 2, label: "Baú do sacristão" },
+  { id: "bau-charco", x: 4140, y: 2860, gold: 145, potions: 2, label: "Baú do barqueiro perdido" },
+  { id: "bau-planalto", x: 3100, y: 2860, gold: 160, potions: 1, label: "Baú do sentinela exilado" },
 ];
 
 export type EnemyKind = "cultista" | "arqueiro" | "bruto" | "chefao";
@@ -282,6 +320,17 @@ export const ENEMY_SPAWNS: EnemySpawn[] = [
   { kind: "cultista", x: 3200, y: 950, power: 1.4 },
   { kind: "arqueiro", x: 2850, y: 820, power: 1.4 },
   { kind: "chefao", x: 2850, y: 470, power: 1 },
+  // Charco das Lamentações: inimigos de patrulha e emboscada.
+  { kind: "cultista", x: 3820, y: 1320, power: 1.35 },
+  { kind: "arqueiro", x: 4050, y: 1840, power: 1.4 },
+  { kind: "bruto", x: 4160, y: 2700, power: 1.5 },
+  { kind: "cultista", x: 3740, y: 2380, power: 1.35 },
+  { kind: "arqueiro", x: 4210, y: 680, power: 1.45 },
+  // Planalto dos Exilados: área de maior risco e recompensa.
+  { kind: "bruto", x: 2700, y: 3000, power: 1.55 },
+  { kind: "cultista", x: 1980, y: 2810, power: 1.45 },
+  { kind: "arqueiro", x: 1160, y: 3000, power: 1.45 },
+  { kind: "cultista", x: 520, y: 2780, power: 1.4 },
 ];
 
 export const NPCS = {
