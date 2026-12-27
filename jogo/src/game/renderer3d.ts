@@ -158,8 +158,10 @@ export class Renderer3D {
     this.scene.fog = new THREE.FogExp2(0x1a1e2e, 0.0105);
     this.scene.background = new THREE.Color(0x11141f);
 
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    if (this.quality > 0) {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    }
 
     const hemi = new THREE.HemisphereLight(0x7d8fd0, 0x33241a, 1.1);
     this.scene.add(hemi);
@@ -227,7 +229,7 @@ export class Renderer3D {
   resize(w: number, h: number) {
     this.width = w;
     this.height = h;
-    const dprCap = this.quality === 2 ? 1.75 : this.quality === 1 ? 1.35 : 1;
+    const dprCap = this.quality === 2 ? 1.75 : this.quality === 1 ? 1.35 : 0.75;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / Math.max(1, h);
@@ -342,6 +344,9 @@ export class Renderer3D {
       }
       g.globalAlpha = 1;
     }
+    // Véu frio para o chão não ficar preto demais sob o eclipse.
+    g.fillStyle = "rgba(84,96,138,0.20)";
+    g.fillRect(0, 0, W, H);
     // Lajes da catedral.
     g.strokeStyle = "rgba(10,12,20,0.55)";
     g.lineWidth = 2;
@@ -403,7 +408,7 @@ export class Renderer3D {
     tex.anisotropy = 4;
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(WORLD_W * S, WORLD_H * S),
-      new THREE.MeshStandardMaterial({ map: tex, bumpMap: tex, bumpScale: 0.6, roughness: 0.96, metalness: 0 }),
+      new THREE.MeshStandardMaterial({ map: tex, bumpMap: this.quality > 0 ? tex : null, bumpScale: 0.6, roughness: 0.96, metalness: 0 }),
     );
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
@@ -878,6 +883,7 @@ export class Renderer3D {
       new THREE.PointsMaterial({ color: 0xcac2b2, size: 0.09, transparent: true, opacity: 0.75, depthWrite: false }),
     );
     this.ash.frustumCulled = false;
+    this.ash.visible = this.quality > 0;
     this.scene.add(this.ash);
 
     // Pool de projéteis (orbes do eclipse / virotes).
@@ -1063,7 +1069,7 @@ export class Renderer3D {
     }
 
     for (const chunk of this.chunkCulling) {
-      const visible = Math.hypot(chunk.cx - px, chunk.cz - pz) < 64;
+      const visible = Math.hypot(chunk.cx - px, chunk.cz - pz) < (this.quality === 0 ? 46 : 64);
       for (const o of chunk.objects) o.visible = visible;
     }
     if (this.marta) this.marta.root.visible = Math.hypot(wx(NPCS.marta.x) - px, wz(NPCS.marta.y) - pz) < 62;
@@ -1306,7 +1312,7 @@ export class Renderer3D {
       if (!torch) return;
       light.position.set(wx(torch.x), 3.4, wz(torch.y));
       const d = Math.hypot(torch.x - game.px, torch.y - game.py) * S;
-      light.intensity = d > 26 ? 0 : 30 + Math.sin(t * 11 + i * 2.4) * 5 + Math.sin(t * 23 + i) * 3;
+      light.intensity = this.quality === 0 || d > 26 ? 0 : 30 + Math.sin(t * 11 + i * 2.4) * 5 + Math.sin(t * 23 + i) * 3;
     });
     for (const m of this.flameMats) m.emissiveIntensity = 2.1 + Math.sin(t * 12) * 0.45;
     for (const m of this.altarMats) m.emissiveIntensity = 1.5 + Math.sin(t * 2.3) * 0.65;
