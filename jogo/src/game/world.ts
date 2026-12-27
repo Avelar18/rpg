@@ -287,23 +287,32 @@ export const OBSTACLES: Obstacle[] = buildObstacles();
 // Grade espacial de colisão: consultas locais evitam varrer todo o mapa em cada frame.
 const OBSTACLE_CELL = 420;
 const obstacleGrid = new Map<string, Obstacle[]>();
+// Insere a AABB completa: estruturas grandes atravessam várias células.
 for (const obstacle of OBSTACLES) {
-  const key = Math.floor(obstacle.x / OBSTACLE_CELL) + "," + Math.floor(obstacle.y / OBSTACLE_CELL);
-  const cell = obstacleGrid.get(key) ?? [];
-  cell.push(obstacle);
-  obstacleGrid.set(key, cell);
+  const halfW = obstacle.w ? obstacle.w / 2 : obstacle.r;
+  const halfH = obstacle.h ? obstacle.h / 2 : obstacle.r;
+  const minX = Math.floor((obstacle.x - halfW) / OBSTACLE_CELL);
+  const maxX = Math.floor((obstacle.x + halfW) / OBSTACLE_CELL);
+  const minY = Math.floor((obstacle.y - halfH) / OBSTACLE_CELL);
+  const maxY = Math.floor((obstacle.y + halfH) / OBSTACLE_CELL);
+  for (let cx = minX; cx <= maxX; cx++) for (let cy = minY; cy <= maxY; cy++) {
+    const key = cx + "," + cy;
+    const cell = obstacleGrid.get(key) ?? [];
+    cell.push(obstacle);
+    obstacleGrid.set(key, cell);
+  }
 }
 export function obstaclesNear(x: number, y: number, range = 420): Obstacle[] {
   const minX = Math.floor((x - range) / OBSTACLE_CELL);
   const maxX = Math.floor((x + range) / OBSTACLE_CELL);
   const minY = Math.floor((y - range) / OBSTACLE_CELL);
   const maxY = Math.floor((y + range) / OBSTACLE_CELL);
-  const found: Obstacle[] = [];
+  const found = new Set<Obstacle>();
   for (let cx = minX; cx <= maxX; cx++) for (let cy = minY; cy <= maxY; cy++) {
     const cell = obstacleGrid.get(cx + "," + cy);
-    if (cell) found.push(...cell);
+    if (cell) for (const obstacle of cell) found.add(obstacle);
   }
-  return found;
+  return [...found];
 }
 
 // Portão da catedral (colisão some quando aberto).
