@@ -115,7 +115,7 @@ export const PATHS: { x: number; y: number }[][] = [
   [{ x: 4200, y: 2450 }, { x: 5000, y: 2850 }, { x: 6100, y: 2700 }, { x: 7300, y: 3000 }, { x: 8600, y: 2600 }, { x: 9500, y: 2200 }],
   [{ x: 900, y: 3100 }, { x: 1250, y: 3900 }, { x: 2100, y: 4700 }, { x: 3100, y: 5200 }, { x: 3900, y: 6100 }],
   [{ x: 3900, y: 6100 }, { x: 4800, y: 6600 }, { x: 6200, y: 6350 }, { x: 7600, y: 6800 }, { x: 9100, y: 6400 }],
-  [{ x: 5600, y: 980 }, { x: 5900, y: 2100 }, { x: 6500, y: 3400 }, { x: 7200, y: 4600 }, { x: 7600, y: 6800 }],
+  [{ x: 5600, y: 980 }, { x: 5900, y: 2100 }, { x: 6500, y: 3400 }, { x: 7200, y: 4600 }, { x: 7600, y: 6800 }],\n  [{ x: 900, y: 3100 }, { x: 1350, y: 3900 }, { x: 1850, y: 4550 }, { x: 2240, y: 4920 }, { x: 2850, y: 5750 }],\n  [{ x: 5600, y: 980 }, { x: 6300, y: 820 }, { x: 7040, y: 760 }, { x: 7900, y: 720 }],\n  [{ x: 6500, y: 5200 }, { x: 7050, y: 5480 }, { x: 7660, y: 5660 }, { x: 8500, y: 6100 }],
 ];
 
 export interface Obstacle {
@@ -244,6 +244,22 @@ function buildObstacles(): Obstacle[] {
     [7600, 3900, 250, 190], [9100, 6100, 230, 170], [6500, 6700, 220, 160],
   ] as const;
   const frontierRoutes = PATHS.slice(7);
+  // Três novos núcleos urbanos: praça central, casas em anel e caminhos de acesso.
+  // Os centros ficam livres para circulação; as patrulhas ocupam as aproximações.
+  const settlements = [
+    { x: 2240, y: 4920, seed: 8100, houses: [[-250,-130,190,150],[-80,-260,210,165],[150,-230,185,150],[280,-40,205,160],[180,190,190,150],[-80,260,210,160],[-280,100,185,145]] },
+    { x: 7040, y: 760, seed: 8200, houses: [[-260,-130,200,155],[-80,-270,220,170],[180,-230,190,150],[300,0,210,165],[170,220,195,155],[-100,270,210,160],[-300,90,190,150]] },
+    { x: 7660, y: 5660, seed: 8300, houses: [[-270,-140,205,160],[-90,-280,220,170],[170,-250,190,150],[310,-30,210,165],[190,210,200,155],[-70,280,210,160],[-300,100,190,150]] },
+  ] as const;
+  settlements.forEach((town) => {
+    town.houses.forEach(([dx, dy, w, h], i) => {
+      add({ kind: "house", x: town.x + dx, y: town.y + dy, w, h, r: Math.max(w, h) / 2, seed: town.seed + i });
+    });
+    add({ kind: "statue", x: town.x, y: town.y, r: 38, seed: town.seed + 20 });
+    add({ kind: "pillar", x: town.x - 95, y: town.y - 35, r: 18, seed: town.seed + 21 });
+    add({ kind: "pillar", x: town.x + 95, y: town.y - 35, r: 18, seed: town.seed + 22 });
+  });
+
   const routeDistance = (x: number, y: number, path: { x: number; y: number }[]) => {
     let best = Infinity;
     for (let j = 1; j < path.length; j++) {
@@ -270,7 +286,7 @@ function buildObstacles(): Obstacle[] {
     add({ kind: "pillar", x: x + 105, y: y + 70, r: 25, seed: seed + 4 });
     add({ kind: "statue", x: x + 165, y, r: 30, seed: seed + 5 });
   });
-    const reserved: [number, number, number][] = [
+    const reserved: [number, number, number][] = [\n      [2240, 4920, 390], [7040, 760, 390], [7660, 5660, 390],
       [5400, 720, 230], [8400, 1320, 270], [8450, 2780, 270],
       [2500, 5600, 270], [7000, 5200, 270],
       ...frontierHouses.map(([hx, hy]) => [hx, hy, 190] as [number, number, number]),
@@ -366,7 +382,7 @@ export const TORCHES: { x: number; y: number }[] = [
   { x: 2120, y: 2940 }, { x: 1320, y: 2750 },
   { x: 5200, y: 650 }, { x: 6900, y: 1100 }, { x: 8500, y: 2300 },
   { x: 900, y: 4300 }, { x: 2600, y: 5700 }, { x: 5200, y: 5200 },
-  { x: 7600, y: 3900 }, { x: 9100, y: 6100 }, { x: 6500, y: 6700 },
+  { x: 7600, y: 3900 }, { x: 9100, y: 6100 }, { x: 6500, y: 6700 },\n  { x: 1990, y: 4790 }, { x: 2240, y: 4920 }, { x: 2480, y: 5050 },\n  { x: 6790, y: 650 }, { x: 7040, y: 760 }, { x: 7300, y: 880 },\n  { x: 7410, y: 5500 }, { x: 7660, y: 5660 }, { x: 7910, y: 5810 },
 ];
 
 export interface ChestDef {
@@ -478,7 +494,7 @@ export const ENEMY_SPAWNS: EnemySpawn[] = [
   { kind: "arqueiro", x: 9300, y: 5700, power: 1.8 },
   { kind: "bruto", x: 6700, y: 6350, power: 1.85 },
   { kind: "cultista", x: 4800, y: 6400, power: 1.65 },
-  { kind: "arqueiro", x: 8200, y: 6750, power: 1.9 },
+  { kind: "arqueiro", x: 8200, y: 6750, power: 1.9 },\n  // Patrulhas nas estradas e fronteiras; as praças permanecem como zonas seguras.\n  { kind: "cultista", x: 1750, y: 4520, power: 1.55 },\n  { kind: "arqueiro", x: 2680, y: 4650, power: 1.6 },\n  { kind: "bruto", x: 3050, y: 5200, power: 1.75 },\n  { kind: "cultista", x: 6500, y: 500, power: 1.6 },\n  { kind: "arqueiro", x: 7500, y: 520, power: 1.7 },\n  { kind: "bruto", x: 8100, y: 1050, power: 1.8 },\n  { kind: "cultista", x: 7100, y: 5300, power: 1.7 },\n  { kind: "arqueiro", x: 8200, y: 5480, power: 1.8 },\n  { kind: "bruto", x: 8700, y: 6200, power: 1.9 },
 ];
 
 export const NPCS = {
