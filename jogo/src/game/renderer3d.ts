@@ -341,6 +341,7 @@ export class Renderer3D {
         }
       }
     });
+    this.bloom?.dispose();
     this.composer?.dispose();
     this.composer = null;
     this.bloom = null;
