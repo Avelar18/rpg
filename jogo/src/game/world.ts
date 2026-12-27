@@ -47,6 +47,13 @@ export const PUDDLES: { x: number; y: number; rx: number; ry: number }[] = [
   { x: 4070, y: 980, rx: 82, ry: 30 },
   { x: 2450, y: 2910, rx: 112, ry: 36 },
   { x: 1180, y: 2790, rx: 78, ry: 28 },
+  { x: 5480, y: 520, rx: 150, ry: 54 },
+  { x: 8400, y: 1750, rx: 185, ry: 62 },
+  { x: 7050, y: 2900, rx: 140, ry: 48 },
+  { x: 1150, y: 4900, rx: 190, ry: 70 },
+  { x: 3450, y: 6550, rx: 170, ry: 60 },
+  { x: 6500, y: 5200, rx: 210, ry: 72 },
+  { x: 9000, y: 6450, rx: 175, ry: 64 },
 ];
 
 export function regionAt(x: number, y: number): Region {
