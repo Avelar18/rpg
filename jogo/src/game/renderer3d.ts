@@ -9,6 +9,10 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { Reflector } from "three/addons/objects/Reflector.js";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import type { Enemy, Game } from "./engine";
 import { OBJECTIVES } from "./data";
 import {
@@ -144,6 +148,8 @@ const ENEMY_HEIGHT: Record<Enemy["kind"], number> = {
 
 export class Renderer3D {
   private renderer: THREE.WebGLRenderer;
+  private composer: EffectComposer | null = null;
+  private bloom: UnrealBloomPass | null = null;
   private environmentTarget: THREE.WebGLRenderTarget | null = null;
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
@@ -218,6 +224,15 @@ export class Renderer3D {
     this.renderer.toneMappingExposure = 1.12;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 400);
+    // Bloom discreto nos realces emissivos: runas, eclipse, tochas e efeitos.
+    // Mantido em resolução adaptativa e desligado automaticamente no perfil mínimo.
+    if (this.quality > 0) {
+      this.composer = new EffectComposer(this.renderer);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), this.quality === 2 ? 0.2 : 0.11, 0.32, 0.86);
+      this.composer.addPass(this.bloom);
+      this.composer.addPass(new OutputPass());
+    }
     this.scene.fog = new THREE.FogExp2(0x252a3a, 0.0059);
     this.scene.background = new THREE.Color(0x11141f);
 
@@ -326,6 +341,9 @@ export class Renderer3D {
         }
       }
     });
+    this.composer?.dispose();
+    this.composer = null;
+    this.bloom = null;
     if (this.environmentTarget) this.environmentTarget.dispose();
     else if (this.scene.environment) textures.add(this.scene.environment);
     for (const texture of textures) texture.dispose();
@@ -342,8 +360,13 @@ export class Renderer3D {
     this.width = w;
     this.height = h;
     const dprCap = this.quality === 2 ? 1.5 : this.quality === 1 ? 1.15 : 0.8;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, dprCap);
+    this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(w, h, false);
+    if (this.composer) {
+      this.composer.setPixelRatio(pixelRatio);
+      this.composer.setSize(w, h);
+    }
     this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
   }
@@ -1606,6 +1629,7 @@ export class Renderer3D {
       this.fpsN = 0;
       if (fps < 34 && this.quality > 0) {
         this.quality -= 1;
+        if (this.bloom) this.bloom.strength = this.quality === 2 ? 0.2 : 0.11;
         this.sunShadowQuality();
         this.sun.shadow.map?.dispose();
         this.sun.shadow.map = null;
@@ -1613,6 +1637,7 @@ export class Renderer3D {
       } else if (fps > 56 && this.quality < this.qualityCap) {
         // Recupera qualidade quando o aparelho aguenta (sem passar do teto inicial).
         this.quality += 1;
+        if (this.bloom) this.bloom.strength = this.quality === 2 ? 0.2 : 0.11;
         this.sunShadowQuality();
         this.sun.shadow.map?.dispose();
         this.sun.shadow.map = null;
@@ -2002,6 +2027,7 @@ export class Renderer3D {
       this.camera.updateProjectionMatrix();
     }
 
-    this.renderer.render(this.scene, this.camera);
+    if (this.composer && this.quality > 0) this.composer.render();
+    else this.renderer.render(this.scene, this.camera);
   }
 }
