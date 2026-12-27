@@ -533,12 +533,34 @@ export class Renderer3D {
   private makeGroundDetailMaps() {
     const size = this.quality === 2 ? 384 : 256;
     const noise = new Float32Array(size * size);
-    let seed = 9137;
-    const random = () => {
-      seed = (seed * 1664525 + 1013904223) >>> 0;
-      return seed / 4294967296;
+    const seed = 9137;
+    const hashGrid = (x: number, y: number, scale: number) => {
+      const gx = ((x % scale) + scale) % scale;
+      const gy = ((y % scale) + scale) % scale;
+      let n = Math.imul(gx + seed, 374761393) ^ Math.imul(gy + seed, 668265263);
+      n = Math.imul(n ^ (n >>> 13), 1274126177);
+      return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
     };
-    for (let i = 0; i < noise.length; i++) noise[i] = random();
+    const smoothNoise = (u: number, v: number, scale: number) => {
+      const x = u * scale, y = v * scale;
+      const ix = Math.floor(x), iy = Math.floor(y);
+      const fx0 = x - ix, fy0 = y - iy;
+      const fx = fx0 * fx0 * (3 - 2 * fx0);
+      const fy = fy0 * fy0 * (3 - 2 * fy0);
+      const a = hashGrid(ix, iy, scale);
+      const b = hashGrid(ix + 1, iy, scale);
+      const c = hashGrid(ix, iy + 1, scale);
+      const d = hashGrid(ix + 1, iy + 1, scale);
+      return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
+    };
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const u = x / size, v = y / size;
+      noise[y * size + x] =
+        smoothNoise(u, v, 6) * 0.48 +
+        smoothNoise(u, v, 18) * 0.29 +
+        smoothNoise(u, v, 54) * 0.16 +
+        smoothNoise(u, v, 162) * 0.07;
+    }
     const normalCanvas = document.createElement("canvas");
     const roughCanvas = document.createElement("canvas");
     normalCanvas.width = normalCanvas.height = roughCanvas.width = roughCanvas.height = size;
