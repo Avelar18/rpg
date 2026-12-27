@@ -147,8 +147,14 @@ export class Renderer3D {
     } catch {
       software = false;
     }
+    // Perfil inicial considera aparelhos móveis modestos, não apenas WebGL por software.
+    const nav = navigator as Navigator & { deviceMemory?: number };
+    const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    const memory = nav.deviceMemory ?? 4;
+    const cores = navigator.hardwareConcurrency || 4;
     if (software) this.quality = 0;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !software, powerPreference: "high-performance" });
+    else if (mobile && (memory <= 4 || cores <= 6)) this.quality = 1;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !software && this.quality > 0, powerPreference: "high-performance" });
     this.renderer.shadowMap.enabled = this.quality > 0;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -213,7 +219,8 @@ export class Renderer3D {
                 m.envMapIntensity = 0.55;
                 // Texturas com anisotropia moderada ficam mais nítidas em ângulos rasantes.
                 const maps = [m.map, m.normalMap, m.roughnessMap, m.metalnessMap, m.aoMap, m.emissiveMap];
-                const maxAnisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+                const qualityCap = this.quality === 2 ? 8 : this.quality === 1 ? 4 : 2;
+                const maxAnisotropy = Math.min(qualityCap, this.renderer.capabilities.getMaxAnisotropy());
                 for (const texture of maps) {
                   if (texture) texture.anisotropy = maxAnisotropy;
                 }
@@ -231,8 +238,39 @@ export class Renderer3D {
     this.buildEffects();
   }
 
+  private sunShadowQuality() {
+    this.sun.shadow.mapSize.set(this.quality === 2 ? 1536 : 512, this.quality === 2 ? 1536 : 512);
+    this.sun.shadow.radius = this.quality === 2 ? 4 : 2;
+    this.sun.castShadow = this.quality > 0;
+  }
+
   dispose() {
+    if (this.disposed) return;
     this.disposed = true;
+    const geometries = new Set<THREE.BufferGeometry>();
+    const materials = new Set<THREE.Material>();
+    const textures = new Set<THREE.Texture>();
+    this.scene.traverse((object) => {
+      const renderable = object as THREE.Object3D & {
+        geometry?: THREE.BufferGeometry;
+        material?: THREE.Material | THREE.Material[];
+      };
+      if (renderable.geometry) geometries.add(renderable.geometry);
+      if (renderable.material) {
+        const list = Array.isArray(renderable.material) ? renderable.material : [renderable.material];
+        for (const material of list) {
+          materials.add(material);
+          for (const value of Object.values(material)) {
+            if (value instanceof THREE.Texture) textures.add(value);
+          }
+        }
+      }
+    });
+    if (this.scene.environment) textures.add(this.scene.environment);
+    for (const texture of textures) texture.dispose();
+    for (const material of materials) material.dispose();
+    for (const geometry of geometries) geometry.dispose();
+    this.renderer.renderLists.dispose();
     this.renderer.dispose();
   }
 
@@ -1064,12 +1102,9 @@ export class Renderer3D {
       this.fpsN = 0;
       if (fps < 27 && this.quality > 0) {
         this.quality -= 1;
-        if (this.quality === 0) this.sun.castShadow = false;
-        else {
-          this.sun.shadow.mapSize.set(512, 512);
-          this.sun.shadow.map?.dispose();
-          this.sun.shadow.map = null;
-        }
+        this.sunShadowQuality();
+        this.sun.shadow.map?.dispose();
+        this.sun.shadow.map = null;
         this.resize(this.width, this.height);
       }
     }
