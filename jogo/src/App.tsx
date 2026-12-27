@@ -858,7 +858,7 @@ export function App() {
                       : { left: "50%", top: "50%" }
                   }
                 >
-                  ⚔️
+                  <Glyph name="sword" />
                 </div>
               </div>
 
@@ -873,7 +873,7 @@ export function App() {
                       gameRef.current?.queuePotion();
                     }}
                   >
-                    🧪
+                    <Glyph name="potion" />
                     <span className="text-[11px] leading-none">{snap?.potions ?? 0}</span>
                   </button>
                   <button
@@ -894,7 +894,7 @@ export function App() {
                     gameRef.current?.queueDash();
                   }}
                 >
-                  💨
+                  <Glyph name="dash" />
                   <span className="text-[10px] tracking-wider">DASH</span>
                 </button>
                 <div className="flex flex-col items-center gap-2.5">
@@ -907,7 +907,7 @@ export function App() {
                       gameRef.current?.queueSpecial();
                     }}
                   >
-                    🌑
+                    <Glyph name="eclipse" />
                     <span className="text-[10px] tracking-wider">ESPECIAL</span>
                   </button>
                   <button
@@ -919,7 +919,7 @@ export function App() {
                       gameRef.current?.queueAttack();
                     }}
                   >
-                    ⚔️
+                    <Glyph name="sword" />
                     <span className="text-[11px] tracking-wider">ATACAR</span>
                   </button>
                 </div>
@@ -1004,7 +1004,7 @@ export function App() {
         <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/75 px-4">
           <div className="fade-up w-full max-w-md text-center">
             <p className="text-5xl" aria-hidden>
-              🌅
+              <Glyph name="sunrise" className="mx-auto" />
             </p>
             <p className="font-display mt-2 text-4xl text-[#f3d97b]">Capítulo 1 concluído</p>
             <p className="mt-3 text-[#e8e0cc] italic">
