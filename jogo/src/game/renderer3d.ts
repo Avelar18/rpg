@@ -183,6 +183,8 @@ export class Renderer3D {
   private slashEcho: THREE.Mesh | null = null;
   private impactRings: { mesh: THREE.Mesh; life: number; max: number; crit: boolean }[] = [];
   private impactLight: THREE.PointLight | null = null;
+  private playerFill: THREE.PointLight | null = null;
+  private dashAura: THREE.Mesh | null = null;
   private seenImpacts = new WeakSet<object>();
   private dashGhosts: THREE.Mesh[] = [];
   private cullTimer = 0;
@@ -256,6 +258,9 @@ export class Renderer3D {
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 0.03;
     this.scene.add(this.sun, this.sun.target);
+    // Recorte frio e discreto no protagonista: separa a silhueta do cenário sem luz chapada.
+    this.playerFill = new THREE.PointLight(0x9b9fe8, 1.15, 5.8, 2);
+    this.scene.add(this.playerFill);
     // Preenchimento frio violeta do eclipse, sem sombra.
     const fill = new THREE.DirectionalLight(0x9b83ef, 0.5);
     fill.position.set(30, 40, 20);
@@ -1600,6 +1605,21 @@ export class Renderer3D {
     this.impactLight = new THREE.PointLight(0xffe9a8, 0, 9, 1.9);
     this.scene.add(this.impactLight);
 
+    // Halo de energia rente ao chão: acompanha dash e ataque especial, sem cobrir o personagem.
+    const aura = new THREE.Mesh(
+      new THREE.RingGeometry(0.72, 1.12, 48),
+      new THREE.MeshBasicMaterial({
+        color: 0x9b83ef, transparent: true, opacity: 0,
+        depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+      }),
+    );
+    aura.rotation.x = -Math.PI / 2;
+    aura.position.y = 0.075;
+    aura.visible = false;
+    aura.renderOrder = 2;
+    this.dashAura = aura;
+    this.scene.add(aura);
+
     // Fantasmas do dash: silhuetas translúcidas nos pontos do rastro.
     const ghostGeo = new THREE.CapsuleGeometry(0.34, 1.05, 3, 10);
     for (let i = 0; i < 10; i++) {
@@ -1789,6 +1809,26 @@ export class Renderer3D {
     else kael.deadT = 0;
     kael.root.rotation.x = -easeOut(kael.deadT) * Math.PI * 0.47;
     kael.root.position.set(px, -Math.max(0, kael.deadT - 0.75) * 0.6, pz);
+    if (this.playerFill) {
+      this.playerFill.position.set(px - 0.9, 1.55, pz + 0.65);
+      this.playerFill.intensity = game.dead ? 0.25 : 1.15 + (view.specialTimer > 0 ? 0.9 : 0) + (view.hurtFlash > 0 ? 0.55 : 0);
+      if (view.hurtFlash > 0) this.playerFill.color.setHex(0xff7777);
+      else this.playerFill.color.setHex(view.specialTimer > 0 ? 0xb79aff : 0x9b9fe8);
+    }
+    if (this.dashAura) {
+      const activeAura = view.dashTimer > 0 || view.specialTimer > 0;
+      this.dashAura.visible = activeAura;
+      if (activeAura) {
+        const pulse = 1 + Math.sin(t * 24) * 0.08;
+        const scale = (view.specialTimer > 0 ? 2.35 : 1.7) * pulse;
+        this.dashAura.position.set(px, 0.075, pz);
+        this.dashAura.scale.setScalar(scale);
+        this.dashAura.rotation.z = t * (view.specialTimer > 0 ? 2.2 : 1.35);
+        const auraMat = this.dashAura.material as THREE.MeshBasicMaterial;
+        auraMat.color.setHex(view.specialTimer > 0 ? 0xb69aff : 0x8b9cff);
+        auraMat.opacity = view.specialTimer > 0 ? 0.34 : 0.24;
+      }
+    }
     kael.root.visible = game.dead || view.iframes <= 0 || Math.floor(t * 16) % 2 === 0;
     this.pose(kael, {
       walk: view.walkPhase,
