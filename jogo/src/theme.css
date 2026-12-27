@@ -109,3 +109,32 @@ html, body {
 /* Safe-area do navegador (versão web standalone) */
 .pt-safe { padding-top: env(safe-area-inset-top, 0px); }
 .pb-safe { padding-bottom: env(safe-area-inset-bottom, 0px); }
+
+/* Direção de arte e layout final: leitura limpa em tela horizontal. */
+html, body, #root { width: 100%; height: 100%; min-height: 100%; margin: 0; }
+body { overflow: hidden; touch-action: manipulation; }
+button { -webkit-tap-highlight-color: transparent; }
+button:focus-visible { outline: 2px solid #f3d97b; outline-offset: 3px; }
+.game-root { isolation: isolate; }
+.game-root canvas { display: block; }
+.hud-stat { display: inline-flex; align-items: center; gap: 5px; }
+.hud-stat svg { width: 15px; height: 15px; color: #e4c76b; }
+.upgrade-glyph { width: 34px; height: 34px; flex: 0 0 auto; color: #e8c65c; }
+.rotate-glyph { width: 58px; height: 58px; color: #e8c65c; stroke-width: 1.25; }
+.orientation-gate { backdrop-filter: blur(10px); }
+@media (orientation: landscape) {
+  .game-root .orientation-gate { display: none; }
+  .game-root .btn-combat { transform: scale(.92); transform-origin: bottom right; }
+  .game-root .game-controls { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+}
+@media (orientation: portrait) {
+  .game-root .orientation-gate { display: flex; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .game-root .btn-combat { min-width: 44px; min-height: 44px; }
+  .game-root .hud-stat { font-size: 12px; }
+  .game-root .minimap { width: 96px; height: 68px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
