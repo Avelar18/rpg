@@ -504,7 +504,7 @@ export function App() {
       setDialogue({
         title: "Ivar, o andarilho",
         pages: [{ speaker: "Ivar", text: "As estradas estão cheias de gente faminta e lâminas quebradas. Tenho alguns frascos que ainda não foram tocados pela corrupção. Trinta e cinco moedas cada." }],
-        choices: [{ id: "pocao", title: "Comprar poção · 35 de ouro", desc: "Adiciona uma poção de cura à mochila." }, { id: "sair", title: "Deixar para depois", desc: "Guardar suas moedas." }],
+        choices: [{ id: "pocao", title: "Comprar poção · 35 de ouro", desc: "Adiciona uma poção de cura à mochila." }, { id: "amolar", title: "Forjar lâmina · 5 pedras + 2 essências", desc: "Consome materiais e aumenta permanentemente o dano da espada." }, { id: "sair", title: "Deixar para depois", desc: "Guardar seus recursos." }],
         onChoice: (id) => {
           if (id === "pocao") {
             if (game.save.gold >= 35 && game.save.potions < 20) {
@@ -514,6 +514,14 @@ export function App() {
               showToast("Poção adicionada à mochila.");
             } else if (game.save.potions >= 20) showToast("Sua mochila já está cheia de poções.");
             else showToast("Você precisa de mais 35 moedas.");
+          } else if (id === "amolar") {
+            if (game.save.materials.pedra >= 5 && game.save.materials.essencia >= 2) {
+              game.save.materials.pedra -= 5;
+              game.save.materials.essencia -= 2;
+              game.applyUpgrade("dano");
+              persist(game.save);
+              showToast("A lâmina foi reforjada. Dano aumentado permanentemente.");
+            } else showToast("Materiais insuficientes: são necessárias 5 pedras e 2 essências.");
           }
           game.paused = false;
         },
