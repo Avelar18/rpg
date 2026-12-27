@@ -197,6 +197,7 @@ export class Renderer3D {
   private width = 1;
   private height = 1;
   private disposed = false;
+  private grassTimeUniform: { value: number } | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     let software = false;
@@ -266,6 +267,67 @@ export class Renderer3D {
     }
   }
 
+  /**
+   * Detalhe procedural em espaço de mundo para materiais GLB sem UVs/texturas.
+   * O ruído triplanar evita esticar padrões em cilindros, pedras e peças orgânicas.
+   */
+  private applyProceduralSurface(material: THREE.MeshStandardMaterial) {
+    if (material.userData.valdrisSurfaceApplied) return;
+    const name = material.name.toLowerCase();
+    const emissive = material.emissiveIntensity > 0.25 || /vitral|cristal|chama|glow|emissive/.test(name);
+    if (emissive) return;
+    const style = /pedra|stone|rocha|rock|reboco|muro|osso|bone/.test(name) ? "stone"
+      : /madeira|wood|casca|bark|musgo|moss|corda/.test(name) ? "organic"
+      : /ferro|metal|aco|aço|prata|ouro|iron|steel/.test(name) ? "metal"
+      : /couro|leather|tecido|tunica|túnica|capa|cloth|vestido|avental/.test(name) ? "fabric"
+      : "surface";
+    const strength = style === "stone" ? 0.105 : style === "organic" ? 0.13 : style === "metal" ? 0.035 : style === "fabric" ? 0.045 : 0.055;
+    material.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader.replace(
+        "#include <common>",
+        "#include <common>\\nvarying vec3 vValdrisWorldPosition;",
+      );
+      shader.vertexShader = shader.vertexShader.replace(
+        "#include <worldpos_vertex>",
+        "#include <worldpos_vertex>\\nvValdrisWorldPosition = worldPosition.xyz;",
+      );
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <common>",
+        `#include <common>
+         varying vec3 vValdrisWorldPosition;
+         float valdrisHash(vec3 p) {
+           p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
+           p *= 17.0;
+           return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+         }
+         float valdrisNoise(vec3 p) {
+           vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+           return mix(mix(mix(valdrisHash(i), valdrisHash(i + vec3(1,0,0)), f.x),
+                           mix(valdrisHash(i + vec3(0,1,0)), valdrisHash(i + vec3(1,1,0)), f.x), f.y),
+                      mix(mix(valdrisHash(i + vec3(0,0,1)), valdrisHash(i + vec3(1,0,1)), f.x),
+                           mix(valdrisHash(i + vec3(0,1,1)), valdrisHash(i + vec3(1,1,1)), f.x), f.y), f.z);
+         }`,
+      );
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>
+         vec3 valdrisP = vValdrisWorldPosition * ${style === "organic" ? "vec3(2.2, 8.0, 2.2)" : "vec3(3.4)"};
+         float valdrisBroad = valdrisNoise(valdrisP);
+         float valdrisFine = valdrisNoise(valdrisP * 3.7);
+         float valdrisGrain = (valdrisBroad - 0.5) * ${strength.toFixed(3)} + (valdrisFine - 0.5) * ${(strength * 0.42).toFixed(3)};
+         diffuseColor.rgb *= 1.0 + valdrisGrain;`,
+      );
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <roughnessmap_fragment>",
+        `#include <roughnessmap_fragment>
+         roughnessFactor = clamp(roughnessFactor + (valdrisBroad - 0.5) * ${style === "metal" ? "0.08" : "0.16"}, 0.04, 1.0);`,
+      );
+    };
+    material.customProgramCacheKey = () => `valdris-surface-${style}-${strength}`;
+    material.userData.valdrisSurfaceApplied = true;
+    material.needsUpdate = true;
+  }
+
   async init(): Promise<void> {
     const loader = new GLTFLoader();
     const urls: Record<string, string> = {
@@ -289,6 +351,7 @@ export class Renderer3D {
             const mats = Array.isArray(o.material) ? o.material : [o.material];
             for (const m of mats) {
               if (m instanceof THREE.MeshStandardMaterial) {
+                this.applyProceduralSurface(m);
                 m.envMapIntensity = 0.55;
                 // Texturas com anisotropia moderada ficam mais nítidas em ângulos rasantes.
                 const maps = [m.map, m.normalMap, m.roughnessMap, m.metalnessMap, m.aoMap, m.emissiveMap];
@@ -1173,6 +1236,27 @@ export class Renderer3D {
     const geometry = new THREE.ConeGeometry(0.055, 0.42, 4, 1);
     geometry.translate(0, 0.21, 0);
     const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, vertexColors: false });
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.uValdrisWindTime = { value: 0 };
+      this.grassTimeUniform = shader.uniforms.uValdrisWindTime as { value: number };
+      shader.vertexShader = shader.vertexShader.replace(
+        "#include <common>",
+        "#include <common>\\nuniform float uValdrisWindTime;",
+      );
+      shader.vertexShader = shader.vertexShader.replace(
+        "#include <begin_vertex>",
+        `#include <begin_vertex>
+         #ifdef USE_INSTANCING
+           vec3 valdrisWindOrigin = (instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+         #else
+           vec3 valdrisWindOrigin = position;
+         #endif
+         float valdrisWind = sin(valdrisWindOrigin.x * 0.72 + valdrisWindOrigin.z * 0.54 + uValdrisWindTime * 1.65);
+         transformed.x += valdrisWind * 0.075 * clamp(position.y * 2.2, 0.0, 1.0);
+         transformed.z += cos(valdrisWindOrigin.z * 0.61 - uValdrisWindTime * 1.2) * 0.035 * clamp(position.y * 2.2, 0.0, 1.0);`,
+      );
+    };
+    material.customProgramCacheKey = () => "valdris-grass-wind-v1";
     const matrix = new THREE.Matrix4();
     const quaternion = new THREE.Quaternion();
     const euler = new THREE.Euler();
@@ -1617,6 +1701,7 @@ export class Renderer3D {
     dt = Math.min(dt, 0.05);
     this.clock += dt;
     const t = this.clock;
+    if (this.grassTimeUniform) this.grassTimeUniform.value = t;
     const view = game.viewState();
     const px = wx(game.px);
     const pz = wz(game.py);
