@@ -158,7 +158,7 @@ export class Renderer3D {
     else if (mobile && (memory <= 4 || cores <= 6)) this.quality = 1;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !software && this.quality > 0, powerPreference: "high-performance" });
     this.renderer.shadowMap.enabled = this.quality > 0;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;\n    this.renderer.info.autoReset = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.18;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -286,7 +286,7 @@ export class Renderer3D {
   resize(w: number, h: number) {
     this.width = w;
     this.height = h;
-    const dprCap = this.quality === 2 ? 1.75 : this.quality === 1 ? 1.35 : 0.75;
+    const dprCap = this.quality === 2 ? 1.5 : this.quality === 1 ? 1.15 : 0.8;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / Math.max(1, h);
@@ -1276,7 +1276,7 @@ export class Renderer3D {
       const fps = this.fpsN / this.fpsAcc;
       this.fpsAcc = 0;
       this.fpsN = 0;
-      if (fps < 27 && this.quality > 0) {
+      if (fps < 34 && this.quality > 0) {
         this.quality -= 1;
         this.sunShadowQuality();
         this.sun.shadow.map?.dispose();
