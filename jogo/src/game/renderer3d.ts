@@ -1,6 +1,6 @@
 // Apresentação 3D de "Cinzas de Valdris" (Three.js + modelos GLB aprovados).
 // A lógica continua 100% no motor (engine.ts): aqui só desenhamos o estado —
-// mundo aberto com as 4 regiões, animação procedural por rotação dos nós
+// mundo aberto com dez zonas, animação procedural por rotação dos nós
 // nomeados, iluminação de eclipse com sombras, névoa, cinzas e tochas.
 // Performance no celular: instancing em blocos (frustum culling por bloco),
 // pool de luzes, qualidade adaptativa (pixel ratio/sombras) e culling por
@@ -48,7 +48,7 @@ import bauUrl from "../../../modelos3d/ambientes/bau_loot.glb";
 import altarUrl from "../../../modelos3d/ambientes/altar_coracao.glb";
 import rochasUrl from "../../../modelos3d/ambientes/rochas.glb";
 
-// 40 unidades do mapa = 1 metro (Kael tem ~1,82 m; o mundo, 90 × 65 m).
+// 40 unidades do mapa = 1 metro (Kael tem ~1,82 m; o mundo, 246 × 179 m).
 const S = 1 / 40;
 const wx = (x: number) => (x - WORLD_W / 2) * S;
 const wz = (y: number) => (y - WORLD_H / 2) * S;
