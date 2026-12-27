@@ -585,74 +585,98 @@ export class Renderer3D {
   }
 
   // Mapas PBR gerados localmente: sem downloads, licenças ou dependências.
-  private makeGroundDetailMaps() {
-    const size = this.quality === 2 ? 384 : 256;
-    const noise = new Float32Array(size * size);
-    const seed = 9137;
-    const hashGrid = (x: number, y: number, scale: number) => {
-      const gx = ((x % scale) + scale) % scale;
-      const gy = ((y % scale) + scale) % scale;
-      let n = Math.imul(gx + seed, 374761393) ^ Math.imul(gy + seed, 668265263);
+  /**
+   * Gera mapas PBR alinhados ao atlas real do terreno.
+   * A altura deriva do albedo do próprio bioma + microgrão determinístico,
+   * evitando um normal genérico repetido sobre neve, lama e pedra.
+   */
+  private makeGroundDetailMaps(albedoCanvas: HTMLCanvasElement) {
+    const width = this.quality === 2 ? 1536 : this.quality === 1 ? 1152 : 768;
+    const height = Math.max(1, Math.round(width * albedoCanvas.height / albedoCanvas.width));
+    const source = document.createElement("canvas");
+    source.width = width;
+    source.height = height;
+    const sourceCtx = source.getContext("2d", { willReadFrequently: true }) as CanvasRenderingContext2D;
+    sourceCtx.drawImage(albedoCanvas, 0, 0, width, height);
+    const sourcePixels = sourceCtx.getImageData(0, 0, width, height).data;
+    const normalCanvas = document.createElement("canvas");
+    const roughCanvas = document.createElement("canvas");
+    const bumpCanvas = document.createElement("canvas");
+    for (const canvas of [normalCanvas, roughCanvas, bumpCanvas]) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    const ng = normalCanvas.getContext("2d") as CanvasRenderingContext2D;
+    const rg = roughCanvas.getContext("2d") as CanvasRenderingContext2D;
+    const bg = bumpCanvas.getContext("2d") as CanvasRenderingContext2D;
+    const normal = ng.createImageData(width, height);
+    const rough = rg.createImageData(width, height);
+    const bump = bg.createImageData(width, height);
+    const heightField = new Float32Array(width * height);
+    const hash = (x: number, y: number) => {
+      let n = Math.imul(x + 9137, 374761393) ^ Math.imul(y + 4271, 668265263);
       n = Math.imul(n ^ (n >>> 13), 1274126177);
       return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
     };
-    const smoothNoise = (u: number, v: number, scale: number) => {
-      const x = u * scale, y = v * scale;
-      const ix = Math.floor(x), iy = Math.floor(y);
-      const fx0 = x - ix, fy0 = y - iy;
-      const fx = fx0 * fx0 * (3 - 2 * fx0);
-      const fy = fy0 * fy0 * (3 - 2 * fy0);
-      const a = hashGrid(ix, iy, scale);
-      const b = hashGrid(ix + 1, iy, scale);
-      const c = hashGrid(ix, iy + 1, scale);
-      const d = hashGrid(ix + 1, iy + 1, scale);
-      return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
-    };
-    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-      const u = x / size, v = y / size;
-      noise[y * size + x] =
-        smoothNoise(u, v, 6) * 0.48 +
-        smoothNoise(u, v, 18) * 0.29 +
-        smoothNoise(u, v, 54) * 0.16 +
-        smoothNoise(u, v, 162) * 0.07;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = y * width + x;
+        const p = i * 4;
+        const r = sourcePixels[p] as number;
+        const g = sourcePixels[p + 1] as number;
+        const b = sourcePixels[p + 2] as number;
+        const luminance = (r * 0.2126 + g * 0.7152 + b * 0.0722) / 255;
+        const grain = hash(x, y);
+        const fine = hash(x * 3 + 19, y * 3 + 7);
+        // O albedo contribui com relevo amplo; grão fino impede aspecto plástico.
+        heightField[i] = luminance * 0.34 + grain * 0.42 + fine * 0.24;
+        // Neve e gelo: ligeiramente menos ásperos; húmus/vegetação: mais rugosos.
+        const isCold = b > r * 1.06 && b > g * 0.98;
+        const isOrganic = g > r * 1.08 && g > b * 0.82;
+        const baseRoughness = isCold ? 184 : isOrganic ? 238 : 218;
+        const roughValue = clamp(baseRoughness + (grain - 0.5) * 42 + (fine - 0.5) * 18, 128, 250);
+        rough.data[p] = roughValue;
+        rough.data[p + 1] = roughValue;
+        rough.data[p + 2] = roughValue;
+        rough.data[p + 3] = 255;
+        const bumpValue = Math.round(clamp(heightField[i] * 255, 0, 255));
+        bump.data[p] = bumpValue;
+        bump.data[p + 1] = bumpValue;
+        bump.data[p + 2] = bumpValue;
+        bump.data[p + 3] = 255;
+      }
     }
-    const normalCanvas = document.createElement("canvas");
-    const roughCanvas = document.createElement("canvas");
-    normalCanvas.width = normalCanvas.height = roughCanvas.width = roughCanvas.height = size;
-    const ng = normalCanvas.getContext("2d") as CanvasRenderingContext2D;
-    const rg = roughCanvas.getContext("2d") as CanvasRenderingContext2D;
-    const normalImage = ng.createImageData(size, size);
-    const roughImage = rg.createImageData(size, size);
-    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-      const i = y * size + x;
-      const left = noise[y * size + ((x + size - 1) % size)] as number;
-      const right = noise[y * size + ((x + 1) % size)] as number;
-      const up = noise[((y + size - 1) % size) * size + x] as number;
-      const down = noise[((y + 1) % size) * size + x] as number;
-      const nx = clamp((left - right) * 1.8, -0.7, 0.7);
-      const ny = clamp((up - down) * 1.8, -0.7, 0.7);
-      const nz = Math.sqrt(Math.max(0.05, 1 - nx * nx - ny * ny));
-      const ni = i * 4;
-      normalImage.data[ni] = Math.round((nx * 0.5 + 0.5) * 255);
-      normalImage.data[ni + 1] = Math.round((ny * 0.5 + 0.5) * 255);
-      normalImage.data[ni + 2] = Math.round((nz * 0.5 + 0.5) * 255);
-      normalImage.data[ni + 3] = 255;
-      const rough = 158 + Math.round((noise[i] as number) * 92);
-      roughImage.data[ni] = rough;
-      roughImage.data[ni + 1] = rough;
-      roughImage.data[ni + 2] = rough;
-      roughImage.data[ni + 3] = 255;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = y * width + x;
+        const p = i * 4;
+        const left = heightField[y * width + Math.max(0, x - 1)] as number;
+        const right = heightField[y * width + Math.min(width - 1, x + 1)] as number;
+        const up = heightField[Math.max(0, y - 1) * width + x] as number;
+        const down = heightField[Math.min(height - 1, y + 1) * width + x] as number;
+        const nx = clamp((left - right) * 3.4, -0.72, 0.72);
+        const ny = clamp((up - down) * 3.4, -0.72, 0.72);
+        const nz = Math.sqrt(Math.max(0.08, 1 - nx * nx - ny * ny));
+        normal.data[p] = Math.round((nx * 0.5 + 0.5) * 255);
+        normal.data[p + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+        normal.data[p + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+        normal.data[p + 3] = 255;
+      }
     }
-    ng.putImageData(normalImage, 0, 0);
-    rg.putImageData(roughImage, 0, 0);
-    const normal = new THREE.CanvasTexture(normalCanvas);
-    const roughness = new THREE.CanvasTexture(roughCanvas);
-    for (const texture of [normal, roughness]) {
-      texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-      texture.repeat.set(10, 8);
+    ng.putImageData(normal, 0, 0);
+    rg.putImageData(rough, 0, 0);
+    bg.putImageData(bump, 0, 0);
+    const normalTexture = new THREE.CanvasTexture(normalCanvas);
+    const roughnessTexture = new THREE.CanvasTexture(roughCanvas);
+    const bumpTexture = new THREE.CanvasTexture(bumpCanvas);
+    for (const texture of [normalTexture, roughnessTexture, bumpTexture]) {
+      texture.colorSpace = THREE.NoColorSpace;
       texture.anisotropy = Math.min(this.quality === 2 ? 8 : 4, this.renderer.capabilities.getMaxAnisotropy());
+      texture.generateMipmaps = true;
+      texture.minFilter = THREE.LinearMipmapLinearFilter;
+      texture.magFilter = THREE.LinearFilter;
     }
-    return { normal, roughness };
+    return { normal: normalTexture, roughness: roughnessTexture, bump: bumpTexture };
   }
 
   // ---- chão com textura procedural (regiões, estradas, ruído) -------------
@@ -893,13 +917,17 @@ export class Renderer3D {
     g.restore();
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
-    const detail = this.makeGroundDetailMaps();
+    tex.anisotropy = Math.min(this.quality === 2 ? 12 : 6, this.renderer.capabilities.getMaxAnisotropy());
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    const detail = this.makeGroundDetailMaps(c);
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(WORLD_W * S, WORLD_H * S),
       new THREE.MeshStandardMaterial({
-        map: tex, normalMap: detail.normal, normalScale: new THREE.Vector2(0.46, 0.46),
-        roughnessMap: detail.roughness, roughness: 0.94, metalness: 0,
+        map: tex, normalMap: detail.normal, normalScale: new THREE.Vector2(0.72, 0.72),
+        roughnessMap: detail.roughness, bumpMap: detail.bump, bumpScale: 0.028,
+        roughness: 0.92, metalness: 0,
       }),
     );
     ground.rotation.x = -Math.PI / 2;
