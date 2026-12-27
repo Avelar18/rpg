@@ -628,7 +628,6 @@ export class Game {
         const lunge = this.swingStep === 2 ? 30 : 22;
         this.px += Math.cos(this.angle) * lunge;
         this.py += Math.sin(this.angle) * lunge;
-      }
     }
     if (this.swingTimer > 0) {
       this.swingTimer -= dt;
