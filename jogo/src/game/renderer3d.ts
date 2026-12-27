@@ -485,7 +485,7 @@ export class Renderer3D {
     }
     // Ruído procedural fino (cinzas, pedrinhas, musgo).
     const rnd = mulberry32(20261227);
-    for (let i = 0; i < 26000; i++) {
+    for (let i = 0; i < 130000; i++) {
       const x = rnd() * W;
       const y = rnd() * H;
       const v = rnd();
@@ -704,19 +704,41 @@ export class Renderer3D {
     this.addInstanced("arvoreC", trees[2] ?? [], true);
     this.addInstanced("rochas", rocks, true);
 
-    // Oclusão de contato estilizada sob copas e troncos: barata e estável no mobile.
+    // Sombras de contato em InstancedMesh por chunk: uma chamada por bloco,
+    // em vez de milhares de sprites individuais no mundo expandido.
     const contactTexture = this.glowTexture("rgba(3,4,9,0.62)", "rgba(3,4,9,0)");
-    const contactMaterial = new THREE.SpriteMaterial({
+    const contactMaterial = new THREE.MeshBasicMaterial({
       map: contactTexture, transparent: true, opacity: 0.72, depthWrite: false,
-      color: 0x777b8d,
+      color: 0x777b8d, side: THREE.DoubleSide,
     });
+    const contactGeo = new THREE.PlaneGeometry(1, 1);
+    const contactChunks = new Map<string, Placement[]>();
     for (const group of trees) for (const tree of group) {
-      const contact = new THREE.Sprite(contactMaterial);
-      contact.position.set(wx(tree.x), 0.035, wz(tree.y));
-      const radius = 1.9 * Math.max(tree.sx, tree.sz);
-      contact.scale.set(radius * 2.2, radius * 1.65, 1);
-      contact.renderOrder = 1;
-      this.scene.add(contact);
+      const key = Math.floor(wx(tree.x) / 30) + "," + Math.floor(wz(tree.y) / 30);
+      const list = contactChunks.get(key) ?? [];
+      list.push(tree);
+      contactChunks.set(key, list);
+    }
+    const contactMatrix = new THREE.Matrix4();
+    const contactQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
+    for (const [key, entries] of contactChunks) {
+      const shadows = new THREE.InstancedMesh(contactGeo, contactMaterial, entries.length);
+      let cx = 0, cz = 0;
+      entries.forEach((tree, index) => {
+        const radius = 1.9 * Math.max(tree.sx, tree.sz);
+        contactMatrix.compose(
+          new THREE.Vector3(wx(tree.x), 0.035, wz(tree.y)),
+          contactQuat,
+          new THREE.Vector3(radius * 2.2, radius * 1.65, 1),
+        );
+        shadows.setMatrixAt(index, contactMatrix);
+        cx += wx(tree.x);
+        cz += wz(tree.y);
+      });
+      shadows.instanceMatrix.needsUpdate = true;
+      shadows.renderOrder = 1;
+      this.scene.add(shadows);
+      this.chunkCulling.push({ objects: [shadows], cx: cx / entries.length, cz: cz / entries.length });
     }
 
     // Feixes atmosféricos do eclipse. Geometria transparente, sem pós-processamento caro.
@@ -866,13 +888,13 @@ export class Renderer3D {
       (o.kind === "house" || o.kind === "wall" || o.kind === "mausoleum" || o.kind === "forge") &&
       Math.hypot(x - o.x, y - o.y) < (o.r + 65),
     );
-    for (let i = 0; i < 1500; i++) {
+    for (let i = 0; i < 7500; i++) {
       const x = 45 + rnd() * (WORLD_W - 90);
       const y = 45 + rnd() * (WORLD_H - 90);
       if (nearPath(x, y) || nearStructure(x, y)) continue;
       const key = String(Math.floor(wx(x) / 24)) + "," + String(Math.floor(wz(y) / 24));
       const list = chunks.get(key) ?? [];
-      const region = x > 3600 ? 0x789078 : y > 2600 ? 0x9a8060 : y < 1400 && x < 2000 ? 0x667d62 : 0x7b7866;
+      const region = x >= 4400 && y < 1800 ? 0xa8b8bf : x >= 4400 && y < 3200 ? 0x8d806e : y >= 3200 && x < 4400 ? 0x71818b : x >= 4400 ? 0x81728f : x > 3600 ? 0x789078 : y > 2600 ? 0x9a8060 : y < 1400 && x < 2000 ? 0x667d62 : 0x7b7866;
       list.push({ x, y, rot: rnd() * Math.PI * 2, scale: 0.65 + rnd() * 0.85, tint: region });
       chunks.set(key, list);
     }
@@ -1287,7 +1309,7 @@ export class Renderer3D {
     }
 
     for (const chunk of this.chunkCulling) {
-      const visible = Math.hypot(chunk.cx - px, chunk.cz - pz) < 64;
+      const visible = Math.hypot(chunk.cx - px, chunk.cz - pz) < 76;
       for (const o of chunk.objects) o.visible = visible;
     }
     if (this.marta) this.marta.root.visible = Math.hypot(wx(NPCS.marta.x) - px, wz(NPCS.marta.y) - pz) < 62;
@@ -1301,7 +1323,7 @@ export class Renderer3D {
     const facing = Math.atan2(Math.cos(game.angle), Math.sin(game.angle));
     let spin = 0;
     if (view.specialTimer > 0) spin = easeOut(1 - view.specialTimer / 0.45) * Math.PI * 4;
-    else if (view.swingTimer > 0 && view.swingStep === 2) spin = easeOut(1 - view.swingTimer / 0.22) * Math.PI * 2;
+    else if (view.swingTimer > 0 && view.swingStep === 2) spin = easeOut(1 - view.swingTimer / 0.26) * Math.PI * 2;
     kael.root.rotation.order = "YXZ";
     kael.root.rotation.y = this.faceAngle(kael, facing, dt, 16) + spin;
     if (game.dead) kael.deadT = Math.min(1, kael.deadT + dt * 1.6);
@@ -1312,7 +1334,7 @@ export class Renderer3D {
     this.pose(kael, {
       walk: view.walkPhase,
       moveAmt,
-      attackP: view.swingTimer > 0 ? 1 - view.swingTimer / 0.22 : view.specialTimer > 0 ? 1 - view.specialTimer / 0.45 : -1,
+      attackP: view.swingTimer > 0 ? 1 - view.swingTimer / 0.26 : view.specialTimer > 0 ? 1 - view.specialTimer / 0.45 : -1,
       attackStep: view.specialTimer > 0 ? 1 : view.swingStep,
       windup: 0,
       hurt: clamp(view.hurtFlash / 0.35, 0, 1),
