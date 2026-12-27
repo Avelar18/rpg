@@ -1,0 +1,296 @@
+// Mapa do mundo aberto do Capítulo 1: 4 regiões ligadas num mapa só.
+// Vila em Ruínas (sudoeste) · Cemitério (sudeste) · Floresta Morta (noroeste)
+// Catedral do Eclipse (nordeste, com portão e chefão).
+
+export const WORLD_W = 3600;
+export const WORLD_H = 2600;
+
+export type RegionId = "vila" | "cemiterio" | "floresta" | "catedral" | "estrada";
+
+export interface Region {
+  id: RegionId;
+  name: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  ground: string;
+  groundAlt: string;
+}
+
+export const REGIONS: Region[] = [
+  { id: "floresta", name: "Floresta Morta", x: 0, y: 0, w: 2000, h: 1400, ground: "#1d2820", groundAlt: "#151f17" },
+  { id: "catedral", name: "Catedral do Eclipse", x: 2000, y: 0, w: 1600, h: 1400, ground: "#232836", groundAlt: "#1a1f2c" },
+  { id: "vila", name: "Vila em Ruínas", x: 0, y: 1400, w: 1700, h: 1200, ground: "#26262f", groundAlt: "#1d1d24" },
+  { id: "cemiterio", name: "Cemitério dos Sem-Nome", x: 1700, y: 1400, w: 1900, h: 1200, ground: "#202a2e", groundAlt: "#182023" },
+];
+
+// Poças grandes em pontos-chave: superfície lisa (rugosidade ~0) que espelha
+// o céu do eclipse, as chamas das tochas e quem passa ao lado (reflexo planar).
+export const PUDDLES: { x: number; y: number; rx: number; ry: number }[] = [
+  { x: 2648, y: 1486, rx: 92, ry: 32 }, // diante do portão da catedral (oeste)
+  { x: 3072, y: 1408, rx: 80, ry: 28 }, // diante do portão (leste)
+  { x: 1036, y: 1018, rx: 94, ry: 33 }, // floresta morta, perto da tocha da trilha
+  { x: 724, y: 1226, rx: 76, ry: 27 }, // floresta, descida para a vila
+  { x: 486, y: 2196, rx: 88, ry: 30 }, // praça da vila
+  { x: 2486, y: 2164, rx: 92, ry: 32 }, // cemitério, estrada sul
+  { x: 2608, y: 1036, rx: 84, ry: 29 }, // pátio da catedral
+  { x: 3124, y: 724, rx: 78, ry: 27 }, // nave da catedral
+  { x: 1560, y: 1968, rx: 80, ry: 28 }, // estrada sul entre vila e cemitério
+];
+
+export function regionAt(x: number, y: number): Region {
+  for (const r of REGIONS) {
+    if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return r;
+  }
+  return REGIONS[0] as Region;
+}
+
+// Caminhos de terra/pedra ligando as regiões (polilinhas desenhadas no chão).
+export const PATHS: { x: number; y: number }[][] = [
+  // Vila -> Cemitério (estrada sul)
+  [
+    { x: 650, y: 2280 },
+    { x: 900, y: 2100 },
+    { x: 1400, y: 2060 },
+    { x: 2000, y: 2060 },
+    { x: 2600, y: 2020 },
+    { x: 3050, y: 1900 },
+  ],
+  // Vila -> Floresta (trilha norte)
+  [
+    { x: 700, y: 1950 },
+    { x: 720, y: 1500 },
+    { x: 800, y: 1050 },
+    { x: 950, y: 700 },
+    { x: 1300, y: 580 },
+    { x: 1520, y: 540 },
+  ],
+  // Floresta -> Catedral (estrada do eclipse)
+  [
+    { x: 1520, y: 540 },
+    { x: 1900, y: 620 },
+    { x: 2300, y: 760 },
+    { x: 2650, y: 1000 },
+    { x: 2850, y: 1280 },
+  ],
+  // Cemitério -> Portão da catedral
+  [
+    { x: 2850, y: 2020 },
+    { x: 2850, y: 1650 },
+    { x: 2850, y: 1280 },
+  ],
+  // Praça da vila -> Marta
+  [
+    { x: 650, y: 2100 },
+    { x: 760, y: 1960 },
+    { x: 840, y: 1880 },
+  ],
+];
+
+export interface Obstacle {
+  kind: "house" | "tomb" | "tree" | "pillar" | "wall" | "rock" | "mausoleum" | "forge" | "cage" | "altar" | "statue";
+  x: number;
+  y: number;
+  r: number; // raio de colisão
+  w?: number; // para retângulos (house/wall/mausoleum)
+  h?: number;
+  seed: number;
+  label?: string;
+}
+
+// RNG determinístico para o mapa ser sempre o mesmo.
+export function mulberry32(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function buildObstacles(): Obstacle[] {
+  const rnd = mulberry32(20261227);
+  const obs: Obstacle[] = [];
+  const add = (o: Obstacle) => obs.push(o);
+
+  // ---- Vila em Ruínas: casas quebradas ao redor da praça
+  const houses: [number, number, number, number][] = [
+    [300, 1650, 210, 160],
+    [1050, 1620, 230, 170],
+    [250, 2050, 190, 150],
+    [1120, 2080, 240, 180],
+    [480, 2380, 220, 150],
+    [1300, 1820, 200, 160],
+    [150, 2380, 170, 140],
+  ];
+  houses.forEach(([x, y, w, h], i) =>
+    add({ kind: "house", x, y, r: Math.max(w, h) / 2, w, h, seed: i * 7 + 1 }),
+  );
+  // Forja da Marta + estátua da praça
+  add({ kind: "forge", x: 900, y: 1830, r: 46, seed: 3 });
+  add({ kind: "statue", x: 650, y: 2050, r: 34, seed: 5 });
+  // Pedras e escombros da vila
+  for (let i = 0; i < 16; i++) {
+    add({ kind: "rock", x: 180 + rnd() * 1400, y: 1500 + rnd() * 1000, r: 16 + rnd() * 22, seed: i });
+  }
+
+  // ---- Cemitério: lápides, mausoléu e árvores secas
+  add({ kind: "mausoleum", x: 3050, y: 1620, r: 130, w: 260, h: 170, seed: 9 });
+  for (let i = 0; i < 70; i++) {
+    const x = 1850 + rnd() * 1600;
+    const y = 1520 + rnd() * 980;
+    if (Math.abs(x - 2850) < 90) continue; // não bloquear a estrada
+    if (Math.hypot(x - 3050, y - 1720) < 200) continue; // clareira do mausoléu
+    add({ kind: "tomb", x, y, r: 15, seed: i * 3 });
+  }
+  for (let i = 0; i < 10; i++) {
+    add({ kind: "tree", x: 1900 + rnd() * 1500, y: 1550 + rnd() * 900, r: 20, seed: 40 + i });
+  }
+
+  // ---- Floresta Morta: muitas árvores mortas
+  for (let i = 0; i < 130; i++) {
+    const x = 120 + rnd() * 1800;
+    const y = 120 + rnd() * 1200;
+    // manter a trilha principal transitável
+    if (Math.abs(x - 800) < 70 && y > 600) continue;
+    if (Math.hypot(x - 1520, y - 540) < 170) continue; // clareira do prisioneiro
+    if (Math.hypot(x - 950, y - 700) < 130) continue;
+    add({ kind: "tree", x, y, r: 19 + rnd() * 8, seed: 100 + i });
+  }
+  for (let i = 0; i < 14; i++) {
+    add({ kind: "rock", x: 150 + rnd() * 1750, y: 150 + rnd() * 1150, r: 18 + rnd() * 26, seed: 200 + i });
+  }
+  add({ kind: "cage", x: 1520, y: 500, r: 40, seed: 7 });
+
+  // ---- Catedral: muros do pátio com portão sul, pilares e altar
+  // Muro sul (y=1280) com abertura do portão em x 2760..2940
+  add({ kind: "wall", x: 2380, y: 1280, r: 380, w: 760, h: 44, seed: 1 });
+  add({ kind: "wall", x: 3220, y: 1280, r: 280, w: 560, h: 44, seed: 2 });
+  // Muros laterais e fundo
+  add({ kind: "wall", x: 2000, y: 700, r: 580, w: 44, h: 1160, seed: 3 });
+  add({ kind: "wall", x: 3500, y: 700, r: 580, w: 44, h: 1160, seed: 4 });
+  add({ kind: "wall", x: 2750, y: 130, r: 750, w: 1500, h: 44, seed: 5 });
+  // Pilares da nave
+  for (const px of [2350, 3350]) {
+    for (const py of [380, 640, 900, 1120]) {
+      add({ kind: "pillar", x: px, y: py, r: 34, seed: px + py });
+    }
+  }
+  add({ kind: "altar", x: 2850, y: 300, r: 62, seed: 11 });
+  add({ kind: "statue", x: 2520, y: 320, r: 32, seed: 12 });
+  add({ kind: "statue", x: 3180, y: 320, r: 32, seed: 13 });
+  for (let i = 0; i < 10; i++) {
+    add({ kind: "rock", x: 2150 + rnd() * 1250, y: 250 + rnd() * 950, r: 15 + rnd() * 20, seed: 300 + i });
+  }
+
+  return obs;
+}
+
+export const OBSTACLES: Obstacle[] = buildObstacles();
+
+// Portão da catedral (colisão some quando aberto).
+export const GATE = { x: 2850, y: 1280, w: 180, h: 44 };
+
+// Tochas acesas pelo mundo (luz + partículas).
+export const TORCHES: { x: number; y: number }[] = [
+  { x: 590, y: 1980 },
+  { x: 720, y: 1980 },
+  { x: 880, y: 1920 },
+  { x: 650, y: 2220 },
+  { x: 1400, y: 1990 },
+  { x: 2050, y: 1990 },
+  { x: 2780, y: 1960 },
+  { x: 2960, y: 1830 },
+  { x: 3140, y: 1830 },
+  { x: 760, y: 1440 },
+  { x: 880, y: 980 },
+  { x: 1460, y: 600 },
+  { x: 1580, y: 600 },
+  { x: 2200, y: 700 },
+  { x: 2760, y: 1200 },
+  { x: 2940, y: 1200 },
+  { x: 2420, y: 470 },
+  { x: 3280, y: 470 },
+  { x: 2760, y: 340 },
+  { x: 2940, y: 340 },
+];
+
+export interface ChestDef {
+  id: string;
+  x: number;
+  y: number;
+  gold: number;
+  potions: number;
+  label: string;
+}
+
+export const CHESTS: ChestDef[] = [
+  { id: "bau-vila", x: 300, y: 1560, gold: 70, potions: 1, label: "Baú da casa caída" },
+  { id: "bau-cemiterio", x: 3380, y: 2400, gold: 110, potions: 1, label: "Baú do canto esquecido" },
+  { id: "bau-floresta", x: 300, y: 300, gold: 130, potions: 2, label: "Baú sob a árvore-mãe" },
+  { id: "bau-trilha", x: 1780, y: 1180, gold: 80, potions: 0, label: "Baú do peregrino" },
+  { id: "bau-estrada", x: 1750, y: 1560, gold: 60, potions: 1, label: "Baú da estrada sul" },
+  { id: "bau-catedral", x: 2240, y: 260, gold: 180, potions: 2, label: "Baú do sacristão" },
+];
+
+export type EnemyKind = "cultista" | "arqueiro" | "bruto" | "chefao";
+
+export interface EnemySpawn {
+  kind: EnemyKind;
+  x: number;
+  y: number;
+  // Multiplicador de força por região (catedral > floresta > cemitério > vila).
+  power: number;
+}
+
+export const ENEMY_SPAWNS: EnemySpawn[] = [
+  // Vila (início gentil)
+  { kind: "cultista", x: 1000, y: 1950, power: 0.85 },
+  { kind: "cultista", x: 420, y: 1880, power: 0.85 },
+  { kind: "cultista", x: 1250, y: 2250, power: 0.9 },
+  { kind: "arqueiro", x: 1350, y: 2000, power: 0.9 },
+  // Estrada sul
+  { kind: "cultista", x: 1650, y: 1980, power: 1 },
+  { kind: "cultista", x: 1750, y: 2140, power: 1 },
+  { kind: "arqueiro", x: 1900, y: 1950, power: 1 },
+  // Cemitério
+  { kind: "cultista", x: 2250, y: 1850, power: 1.05 },
+  { kind: "cultista", x: 2450, y: 2200, power: 1.05 },
+  { kind: "arqueiro", x: 2600, y: 1750, power: 1.05 },
+  { kind: "cultista", x: 3200, y: 2100, power: 1.1 },
+  { kind: "arqueiro", x: 3300, y: 1850, power: 1.1 },
+  { kind: "bruto", x: 3050, y: 1850, power: 1.1 }, // guarda a Chave de Osso
+  { kind: "cultista", x: 2900, y: 2350, power: 1.1 },
+  // Floresta morta
+  { kind: "cultista", x: 700, y: 1150, power: 1.15 },
+  { kind: "arqueiro", x: 1050, y: 900, power: 1.15 },
+  { kind: "cultista", x: 1150, y: 650, power: 1.2 },
+  { kind: "cultista", x: 450, y: 600, power: 1.2 },
+  { kind: "arqueiro", x: 500, y: 350, power: 1.25 },
+  { kind: "bruto", x: 1750, y: 850, power: 1.25 },
+  { kind: "cultista", x: 1650, y: 420, power: 1.25 },
+  // Estrada do eclipse / arredores da catedral
+  { kind: "cultista", x: 2150, y: 700, power: 1.3 },
+  { kind: "arqueiro", x: 2450, y: 900, power: 1.3 },
+  { kind: "cultista", x: 2620, y: 1120, power: 1.35 },
+  { kind: "arqueiro", x: 3080, y: 1120, power: 1.35 },
+  // Dentro da catedral
+  { kind: "cultista", x: 2500, y: 950, power: 1.4 },
+  { kind: "cultista", x: 3200, y: 950, power: 1.4 },
+  { kind: "arqueiro", x: 2850, y: 820, power: 1.4 },
+  { kind: "chefao", x: 2850, y: 470, power: 1 },
+];
+
+export const NPCS = {
+  marta: { x: 840, y: 1880, name: "Marta, a ferreira" },
+  prisioneiro: { x: 1520, y: 545, name: "Prisioneiro" },
+};
+
+export const KEY_POS = { x: 3050, y: 1745 };
+export const SPAWN = { x: 650, y: 2280 };
+// Renascimento após derrota: praça da vila (ou portão, se já aberto).
+export const RESPAWN_VILA = { x: 650, y: 2150 };
+export const RESPAWN_PORTAO = { x: 2850, y: 1400 };

@@ -1,0 +1,1116 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "./save";
+import type { SaveState } from "./save";
+import { Game, type GameEvent, type InteractTarget } from "./game/engine";
+import { Renderer3D } from "./game/renderer3d";
+import {
+  OBJECTIVES,
+  INTRO_PAGES,
+  ALTAR_CHOICES,
+  MARTA_PAGES,
+  MARTA_CHOICES,
+  PRISIONEIRO_PAGES,
+  PRISIONEIRO_CHOICES,
+  BOSS_INTRO_PAGES,
+  VICTORY_PAGES,
+  DEFEAT_LINES,
+  newSave,
+  rollUpgrades,
+  type StoryPage,
+  type Upgrade,
+} from "./game/data";
+import { REGIONS, WORLD_W, WORLD_H, RESPAWN_VILA, RESPAWN_PORTAO, NPCS } from "./game/world";
+import { playSound, setMuted } from "./game/sfx";
+import keyart from "./assets/keyart.webp";
+
+type Screen = "menu" | "story" | "game";
+type Snapshot = ReturnType<Game["snapshot"]>;
+
+interface Dialogue {
+  title: string;
+  pages: StoryPage[];
+  choices?: { id: string; title: string; desc: string }[];
+  onChoice?: (id: string) => void;
+  onDone?: () => void;
+}
+
+const STAGE_LABEL: Record<SaveState["stage"], string> = {
+  intro: "Capítulo 1 — início",
+  "falar-marta": "Capítulo 1 — Vila em Ruínas",
+  chave: "Capítulo 1 — Cemitério",
+  floresta: "Capítulo 1 — Floresta Morta",
+  portao: "Capítulo 1 — Portão da Catedral",
+  chefao: "Capítulo 1 — Malachar",
+  vitoria: "Capítulo 1 concluído",
+};
+
+export function App() {
+  const queryClient = useQueryClient();
+  const saveQuery = useQuery({ queryKey: ["save"], queryFn: () => api.getSave({}) });
+  const [screen, setScreen] = useState<Screen>("menu");
+  const [dialogue, setDialogue] = useState<Dialogue | null>(null);
+  const [levelUpChoices, setLevelUpChoices] = useState<Upgrade[] | null>(null);
+  const [defeated, setDefeated] = useState(false);
+  const [victory, setVictory] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
+  const [confirmNew, setConfirmNew] = useState(false);
+  const [mutedUi, setMutedUi] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [regionBanner, setRegionBanner] = useState<string | null>(null);
+  const [snap, setSnap] = useState<Snapshot | null>(null);
+  const [rendererUi, setRendererUi] = useState<"loading" | "ready" | "failed">("loading");
+  const [interact, setInteract] = useState<InteractTarget | null>(null);
+
+  const gameRef = useRef<Game | null>(null);
+  const rendererRef = useRef<Renderer3D | null>(null);
+  const rendererStateRef = useRef<"idle" | "loading" | "ready" | "failed">("idle");
+  const rendererPausedRef = useRef(false);
+  const lastSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
+  const overlayRef = useRef({ dialogue: false, levelUp: false, defeated: false, victory: false, paused: false });
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const minimapRef = useRef<HTMLCanvasElement | null>(null);
+  const keysRef = useRef<Set<string>>(new Set());
+  const joyRef = useRef<{ id: number; ox: number; oy: number; dx: number; dy: number } | null>(null);
+  const [joyKnob, setJoyKnob] = useState<{ x: number; y: number } | null>(null);
+  const levelQueueRef = useRef(0);
+  const toastTimerRef = useRef<number>(0);
+  const regionTimerRef = useRef<number>(0);
+  const persistTimerRef = useRef<number>(0);
+  const pendingSaveRef = useRef<SaveState | null>(null);
+
+  const saveMutation = useMutation({
+    mutationFn: (state: SaveState) => api.saveProgress({ state }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["save"] }),
+    onError: () => {},
+  });
+  const resetMutation = useMutation({
+    mutationFn: () => api.resetSave({}),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["save"] }),
+    onError: () => {},
+  });
+  overlayRef.current = {
+    dialogue: !!dialogue,
+    levelUp: !!levelUpChoices,
+    defeated,
+    victory,
+    paused,
+  };
+  const saveMutateRef = useRef(saveMutation.mutate);
+  saveMutateRef.current = saveMutation.mutate;
+
+  const persist = useCallback((state: SaveState) => {
+    pendingSaveRef.current = structuredClone(state);
+    window.clearTimeout(persistTimerRef.current);
+    persistTimerRef.current = window.setTimeout(() => {
+      if (pendingSaveRef.current) saveMutateRef.current(pendingSaveRef.current);
+    }, 500);
+  }, []);
+
+  const showToast = useCallback((text: string) => {
+    setToast(text);
+    window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 4200);
+  }, []);
+
+  const handleEvent = useCallback(
+    (e: GameEvent) => {
+      const game = gameRef.current;
+      switch (e.type) {
+        case "sound":
+          playSound(e.name);
+          break;
+        case "toast":
+          showToast(e.text);
+          break;
+        case "region":
+          setRegionBanner(e.name);
+          window.clearTimeout(regionTimerRef.current);
+          regionTimerRef.current = window.setTimeout(() => setRegionBanner(null), 2600);
+          break;
+        case "save":
+          if (game) persist(game.save);
+          break;
+        case "levelup":
+          levelQueueRef.current += 1;
+          if (game) {
+            game.paused = true;
+            persist(game.save);
+          }
+          setLevelUpChoices((cur) => cur ?? rollUpgrades());
+          break;
+        case "death":
+          window.setTimeout(() => setDefeated(true), 900);
+          break;
+        case "boss-intro":
+          if (game) game.paused = true;
+          setDialogue({
+            title: "Malachar, o Arauto do Eclipse",
+            pages: BOSS_INTRO_PAGES,
+            onDone: () => {
+              if (gameRef.current) gameRef.current.paused = false;
+            },
+          });
+          break;
+        case "boss-defeated":
+          if (game) persist(game.save);
+          window.setTimeout(() => {
+            if (gameRef.current) gameRef.current.paused = true;
+            setDialogue({
+              title: "O Coração de Cinzas",
+              pages: VICTORY_PAGES,
+              onDone: () => setVictory(true),
+            });
+          }, 1800);
+          break;
+      }
+    },
+    [persist, showToast],
+  );
+  const handleEventRef = useRef(handleEvent);
+  handleEventRef.current = handleEvent;
+
+  const startGame = useCallback((save: SaveState) => {
+    const game = new Game(structuredClone(save), (e) => handleEventRef.current(e));
+    gameRef.current = game;
+    setDefeated(false);
+    setVictory(false);
+    setPaused(false);
+    setDialogue(null);
+    setLevelUpChoices(null);
+    levelQueueRef.current = 0;
+    setSnap(game.snapshot());
+    setScreen("game");
+  }, []);
+
+  const beginIntro = useCallback(() => {
+    const save = newSave();
+    setScreen("story");
+    setDialogue({
+      title: "Capítulo 1 — O Eclipse",
+      pages: INTRO_PAGES,
+      choices: ALTAR_CHOICES.map((c) => ({ id: c.id, title: c.title, desc: c.desc })),
+      onChoice: (id) => {
+        save.choices.altar = id as "sangue" | "misericordia";
+        if (id === "misericordia") save.potions += 1;
+        save.stage = "falar-marta";
+        persist(save);
+        startGame(save);
+        showToast("Objetivo: fale com Marta, a ferreira, na vila. Siga o marcador dourado.");
+      },
+    });
+  }, [persist, startGame, showToast]);
+
+  const newGame = useCallback(() => {
+    setConfirmNew(false);
+    resetMutation.mutate();
+    beginIntro();
+  }, [beginIntro, resetMutation]);
+
+  const continueGame = useCallback(() => {
+    const save = saveQuery.data?.save;
+    if (!save) return;
+    if (save.stage === "intro") {
+      beginIntro();
+      return;
+    }
+    if (save.stage === "vitoria") {
+      startGame(save);
+      setVictory(true);
+      if (gameRef.current) gameRef.current.paused = true;
+      return;
+    }
+    startGame(save);
+    showToast(`Objetivo: ${OBJECTIVES[save.stage].title}`);
+  }, [saveQuery.data, beginIntro, startGame, showToast]);
+
+  // ---- loop do jogo --------------------------------------------------------
+  useEffect(() => {
+    if (screen !== "game") return;
+    let raf = 0;
+    let last = performance.now();
+    const loop = (now: number) => {
+      raf = requestAnimationFrame(loop);
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      const game = gameRef.current;
+      const canvas = canvasRef.current;
+      if (!game || !canvas) return;
+      // movimento pelo teclado
+      const keys = keysRef.current;
+      let kx = 0;
+      let ky = 0;
+      if (keys.has("a") || keys.has("arrowleft")) kx -= 1;
+      if (keys.has("d") || keys.has("arrowright")) kx += 1;
+      if (keys.has("w") || keys.has("arrowup")) ky -= 1;
+      if (keys.has("s") || keys.has("arrowdown")) ky += 1;
+      if (kx !== 0 || ky !== 0) {
+        game.setMove(kx, ky);
+      } else if (joyRef.current) {
+        game.setMove(joyRef.current.dx, joyRef.current.dy);
+      } else {
+        game.setMove(0, 0);
+      }
+      // Renderizador 3D (Three.js + GLBs). Se o WebGL falhar, volta ao 2D.
+      if (rendererStateRef.current === "idle") {
+        rendererStateRef.current = "loading";
+        setRendererUi("loading");
+        if (!game.paused) {
+          game.paused = true;
+          rendererPausedRef.current = true;
+        }
+        try {
+          const renderer = new Renderer3D(canvas);
+          rendererRef.current = renderer;
+          renderer
+            .init()
+            .then(() => {
+              rendererStateRef.current = "ready";
+              setRendererUi("ready");
+              const g = gameRef.current;
+              const ov = overlayRef.current;
+              if (g && rendererPausedRef.current && !ov.dialogue && !ov.levelUp && !ov.defeated && !ov.victory && !ov.paused) {
+                g.paused = false;
+              }
+              rendererPausedRef.current = false;
+            })
+            .catch(() => {
+              rendererStateRef.current = "failed";
+              setRendererUi("failed");
+              const g = gameRef.current;
+              if (g && rendererPausedRef.current) g.paused = false;
+              rendererPausedRef.current = false;
+            });
+        } catch {
+          rendererStateRef.current = "failed";
+          setRendererUi("failed");
+          if (rendererPausedRef.current) game.paused = false;
+          rendererPausedRef.current = false;
+        }
+      }
+      game.update(dt);
+      const parent = canvas.parentElement;
+      if (parent) {
+        const w = parent.clientWidth;
+        const h = parent.clientHeight;
+        if (rendererStateRef.current === "ready" && rendererRef.current) {
+          if (lastSizeRef.current.w !== w || lastSizeRef.current.h !== h) {
+            lastSizeRef.current = { w, h };
+            canvas.style.width = `${w}px`;
+            canvas.style.height = `${h}px`;
+            rendererRef.current.resize(w, h);
+          }
+          rendererRef.current.render(game, dt);
+        } else if (rendererStateRef.current === "failed") {
+          const dpr = Math.min(2, window.devicePixelRatio || 1);
+          if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+            canvas.width = Math.round(w * dpr);
+            canvas.height = Math.round(h * dpr);
+            canvas.style.width = `${w}px`;
+            canvas.style.height = `${h}px`;
+          }
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            game.draw(ctx, w, h);
+          }
+        }
+      }
+    };
+    raf = requestAnimationFrame(loop);
+    return () => {
+      cancelAnimationFrame(raf);
+      rendererRef.current?.dispose();
+      rendererRef.current = null;
+      rendererStateRef.current = "idle";
+      lastSizeRef.current = { w: 0, h: 0 };
+    };
+  }, [screen]);
+
+  // HUD + minimapa (atualização periódica, sem travar o jogo)
+  useEffect(() => {
+    if (screen !== "game") return;
+    const id = window.setInterval(() => {
+      const game = gameRef.current;
+      if (!game) return;
+      const s = game.snapshot();
+      setSnap(s);
+      setInteract(game.interactTarget());
+      drawMinimap(minimapRef.current, s);
+    }, 130);
+    return () => window.clearInterval(id);
+  }, [screen]);
+
+  // teclado
+  useEffect(() => {
+    const down = (ev: KeyboardEvent) => {
+      const key = ev.key.toLowerCase();
+      if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(key)) ev.preventDefault();
+      if (ev.repeat) return;
+      keysRef.current.add(key === " " ? "space" : key);
+      const game = gameRef.current;
+      if (screen !== "game" || !game) return;
+      if (key === "j" || key === "z") game.queueAttack();
+      if (key === " " || key === "shift") game.queueDash();
+      if (key === "k" || key === "x") game.queueSpecial();
+      if (key === "q" || key === "h") game.queuePotion();
+      if (key === "e" || key === "f") doInteractRef.current();
+      if (key === "escape" || key === "p") togglePauseRef.current();
+    };
+    const up = (ev: KeyboardEvent) => {
+      const key = ev.key.toLowerCase();
+      keysRef.current.delete(key === " " ? "space" : key);
+    };
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+    };
+  }, [screen]);
+
+  const togglePause = useCallback(() => {
+    const game = gameRef.current;
+    if (!game || dialogue || levelUpChoices || defeated || victory) return;
+    setPaused((p) => {
+      game.paused = !p;
+      if (!p) persist(game.save);
+      return !p;
+    });
+  }, [dialogue, levelUpChoices, defeated, victory, persist]);
+  const togglePauseRef = useRef(togglePause);
+  togglePauseRef.current = togglePause;
+
+  const doInteract = useCallback(() => {
+    const game = gameRef.current;
+    if (!game || game.paused) return;
+    const target = game.interactTarget();
+    if (!target) return;
+    if (target.kind === "marta") {
+      game.paused = true;
+      if (!game.save.choices.marta) {
+        setDialogue({
+          title: "Marta, a ferreira",
+          pages: MARTA_PAGES,
+          choices: MARTA_CHOICES.map((c) => ({ id: c.id, title: c.title, desc: c.desc })),
+          onChoice: (id) => {
+            game.save.choices.marta = id as "lamina" | "armadura";
+            game.refreshStats(0);
+            game.afterMarta();
+            game.paused = false;
+            persist(game.save);
+            showToast(
+              game.save.hasKey
+                ? "Objetivo: atravesse a floresta morta, ao norte."
+                : "Objetivo: pegue a Chave de Osso no cemitério, a leste.",
+            );
+          },
+        });
+      } else {
+        setDialogue({
+          title: "Marta, a ferreira",
+          pages: [
+            {
+              speaker: "Marta",
+              text: "Senta, come alguma coisa e deixa eu olhar essa lâmina. Pronto — vida restaurada. E Kael… volta inteiro, ouviu?",
+            },
+          ],
+          onDone: () => {
+            game.hp = game.stats.maxHp;
+            game.paused = false;
+            playSound("potion");
+            showToast("Vida restaurada na forja da Marta.");
+          },
+        });
+      }
+      return;
+    }
+    if (target.kind === "prisioneiro") {
+      game.paused = true;
+      setDialogue({
+        title: "O prisioneiro da floresta",
+        pages: PRISIONEIRO_PAGES,
+        choices: PRISIONEIRO_CHOICES.map((c) => ({ id: c.id, title: c.title, desc: c.desc })),
+        onChoice: (id) => {
+          const libertou = id === "libertar";
+          game.save.choices.prisioneiro = libertou ? "libertar" : "deixar";
+          if (libertou) {
+            game.save.potions = Math.min(20, game.save.potions + 2);
+            game.save.gold += 60;
+          } else {
+            game.save.gold += 120;
+          }
+          game.refreshStats(0);
+          game.afterPrisioneiro(libertou);
+          game.paused = false;
+          persist(game.save);
+          if (!libertou) showToast("Você segue viagem. Os gritos ficam para trás… +120 de ouro.");
+        },
+      });
+      return;
+    }
+    game.doInteract(target);
+    setInteract(game.interactTarget());
+  }, [persist, showToast]);
+  const doInteractRef = useRef(doInteract);
+  doInteractRef.current = doInteract;
+
+  const chooseUpgrade = (u: Upgrade) => {
+    const game = gameRef.current;
+    if (!game) return;
+    game.applyUpgrade(u.id);
+    levelQueueRef.current = Math.max(0, levelQueueRef.current - 1);
+    if (levelQueueRef.current > 0) {
+      setLevelUpChoices(rollUpgrades());
+    } else {
+      setLevelUpChoices(null);
+      game.paused = false;
+    }
+    persist(game.save);
+  };
+
+  const retry = () => {
+    const game = gameRef.current;
+    if (!game) return;
+    setDefeated(false);
+    const spot = game.save.gateOpen ? RESPAWN_PORTAO : RESPAWN_VILA;
+    game.respawn(spot.x, spot.y);
+    game.paused = false;
+    showToast(game.save.gateOpen ? "Você desperta diante do portão da catedral." : "Você desperta na praça da vila.");
+  };
+
+  const backToMenu = () => {
+    const game = gameRef.current;
+    if (game) persist(game.save);
+    setPaused(false);
+    setDefeated(false);
+    setVictory(false);
+    setDialogue(null);
+    setScreen("menu");
+    queryClient.invalidateQueries({ queryKey: ["save"] });
+  };
+
+  const toggleMute = () => {
+    setMutedUi((m) => {
+      setMuted(!m);
+      return !m;
+    });
+  };
+
+  // joystick virtual
+  const joyStart = (ev: React.PointerEvent<HTMLDivElement>) => {
+    const rect = ev.currentTarget.getBoundingClientRect();
+    joyRef.current = { id: ev.pointerId, ox: ev.clientX, oy: ev.clientY, dx: 0, dy: 0 };
+    setJoyKnob({ x: ev.clientX - rect.left, y: ev.clientY - rect.top });
+    ev.currentTarget.setPointerCapture(ev.pointerId);
+  };
+  const joyMove = (ev: React.PointerEvent<HTMLDivElement>) => {
+    const joy = joyRef.current;
+    if (!joy || joy.id !== ev.pointerId) return;
+    const rect = ev.currentTarget.getBoundingClientRect();
+    let dx = (ev.clientX - joy.ox) / 46;
+    let dy = (ev.clientY - joy.oy) / 46;
+    const m = Math.hypot(dx, dy);
+    if (m > 1) {
+      dx /= m;
+      dy /= m;
+    }
+    joy.dx = dx;
+    joy.dy = dy;
+    setJoyKnob({ x: joy.ox - rect.left + dx * 42, y: joy.oy - rect.top + dy * 42 });
+  };
+  const joyEnd = (ev: React.PointerEvent<HTMLDivElement>) => {
+    if (joyRef.current?.id !== ev.pointerId) return;
+    joyRef.current = null;
+    setJoyKnob(null);
+    gameRef.current?.setMove(0, 0);
+  };
+
+  const saved = saveQuery.data?.save ?? null;
+  const objective = snap ? OBJECTIVES[snap.stage] : null;
+
+  return (
+    <div className="font-body fixed inset-0 overflow-hidden bg-[var(--bg)] text-[var(--text)] select-none">
+      
+
+      {screen === "menu" && (
+        <div className="absolute inset-0">
+          <img
+            src={keyart}
+            alt="Kael, cavaleiro de capa vermelha, diante da catedral em ruínas sob o eclipse"
+            className="absolute inset-0 h-full w-full object-cover object-[50%_30%]"
+          />
+          <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-transparent to-black/85" />
+          <div className="relative flex h-full flex-col items-center px-5 pt-safe pb-safe">
+            <div className="fade-up mt-8 text-center sm:mt-12">
+              <p className="font-title text-xs tracking-[0.35em] text-[#c9a227]">FANTASIA SOMBRIA · HACK AND SLASH</p>
+              <h1 className="font-display mt-2 text-4xl leading-tight text-[#e8e0cc] drop-shadow-[0_4px_18px_rgba(0,0,0,0.9)] sm:text-6xl">
+                Cinzas de Valdris
+              </h1>
+              <p className="mx-auto mt-3 max-w-md text-base text-[#cdd3e4] italic drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
+                O sol morreu há sete anos. Um cavaleiro exilado atravessa a vila, o cemitério e a floresta morta para
+                arrancar o Coração de Cinzas do Arauto do Eclipse — e trazer a irmã de volta.
+              </p>
+            </div>
+            <div className="mt-auto mb-6 flex w-full max-w-sm flex-col gap-3">
+              {saved && saved.stage !== "intro" ? (
+                <button type="button" onClick={continueGame} className="btn-gothic btn-gothic-primary rounded-md px-5 py-4 text-left">
+                  <span className="block text-lg font-bold">Continuar</span>
+                  <span className="block text-sm tracking-normal text-[#cdd3e4] normal-case">
+                    {STAGE_LABEL[saved.stage]} · Nível {saved.level} · {saved.gold} de ouro
+                  </span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => (saved && saved.stage !== "intro" ? setConfirmNew(true) : newGame())}
+                className={`btn-gothic rounded-md px-5 py-4 text-left ${saved && saved.stage !== "intro" ? "" : "btn-gothic-primary"}`}
+              >
+                <span className="block text-lg font-bold">Novo Jogo</span>
+                <span className="block text-sm tracking-normal text-[#cdd3e4] normal-case">
+                  Capítulo 1 — mundo aberto, escolhas e um chefão
+                </span>
+              </button>
+              <button type="button" onClick={() => setShowHelp(true)} className="btn-gothic rounded-md px-5 py-3.5 text-left">
+                <span className="block text-base font-bold">Como Jogar</span>
+              </button>
+              <p className="text-center text-xs text-[#9aa3b8]">
+                Celular: joystick + botões · PC: WASD, J ataque, Espaço dash, K especial
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {screen === "story" && (
+        <div className="absolute inset-0">
+          <img src={keyart} alt="" className="absolute inset-0 h-full w-full object-cover object-[50%_30%] opacity-60" />
+          <div className="absolute inset-0 bg-black/55" />
+        </div>
+      )}
+
+      {screen === "game" && (
+        <div className="absolute inset-0" onContextMenu={(e) => e.preventDefault()}>
+          <canvas ref={canvasRef} className="absolute inset-0" aria-label="Mundo do jogo Cinzas de Valdris" />
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0"
+            style={{ background: "radial-gradient(ellipse at center, transparent 58%, rgba(4,5,12,0.55) 100%)" }}
+          />
+          {rendererUi === "loading" && (
+            <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-black/75 px-6 text-center">
+              <p className="font-display text-xl text-[#f3d97b]">Cinzas de Valdris</p>
+              <p className="font-body text-sm text-[var(--dim)]">Erguendo Valdris em 3D…</p>
+            </div>
+          )}
+
+          {/* HUD superior */}
+          <div className="pointer-events-none absolute inset-x-0 top-0 pt-safe">
+            <div className="flex items-start gap-3 px-3 pt-2 sm:px-4">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="font-title flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#c9a227]/70 bg-black/70 text-sm font-bold text-[#f3d97b]">
+                    {snap?.level ?? 1}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="h-4 overflow-hidden rounded-sm border border-black/70 bg-black/60">
+                      <div
+                        className="h-full bg-gradient-to-r from-[#7f1d1d] to-[#dc2626] transition-[width] duration-200"
+                        style={{ width: `${snap ? (snap.hp / snap.maxHp) * 100 : 100}%` }}
+                      />
+                    </div>
+                    <div className="mt-1 h-2.5 overflow-hidden rounded-sm border border-black/70 bg-black/60">
+                      <div
+                        className="h-full bg-gradient-to-r from-[#5b21b6] to-[#a78bfa] transition-[width] duration-200"
+                        style={{ width: `${snap?.energy ?? 0}%` }}
+                      />
+                    </div>
+                    <div className="mt-1 h-1.5 overflow-hidden rounded-sm bg-black/60">
+                      <div
+                        className="h-full bg-[#60a5fa] transition-[width] duration-200"
+                        style={{ width: `${snap ? Math.min(100, (snap.xp / snap.xpNext) * 100) : 0}%` }}
+                      />
+                    </div>
+                  </div>
+                  <span className="shrink-0 text-sm font-semibold text-[#f5f0e1] drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
+                    {snap?.hp ?? 0}/{snap?.maxHp ?? 0}
+                  </span>
+                </div>
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm text-[#e8e0cc] drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
+                  <span aria-label="Ouro">🪙 {snap?.gold ?? 0}</span>
+                  <span aria-label="Poções">🧪 {snap?.potions ?? 0}</span>
+                  {snap?.hasKey && <span aria-label="Chave de Osso">🦴 Chave de Osso</span>}
+                  {snap && snap.combo >= 3 && (
+                    <span className="font-title font-bold text-[#f3d97b]">{snap.combo}× combo</span>
+                  )}
+                </div>
+              </div>
+
+              {/* minimapa */}
+              <div className="shrink-0">
+                <canvas
+                  ref={minimapRef}
+                  width={132}
+                  height={96}
+                  className="rounded-md border border-[#c9a227]/50 bg-black/70"
+                  aria-label="Minimapa do mundo"
+                />
+                <p className="mt-0.5 text-center text-[11px] tracking-wide text-[#cdd3e4] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
+                  {snap?.region ?? ""}
+                </p>
+              </div>
+            </div>
+
+            {/* objetivo */}
+            {objective && objective.stage !== "vitoria" && (
+              <div className="mx-auto mt-1 w-fit max-w-[92vw] rounded-md border border-[#c9a227]/40 bg-black/55 px-3 py-1.5 text-center">
+                <p className="font-title text-sm font-bold text-[#f3d97b]">◆ {objective.title}</p>
+                {objective.hint && <p className="text-xs text-[#cdd3e4]">{objective.hint}</p>}
+              </div>
+            )}
+
+            {/* barra do chefão */}
+            {snap?.bossHp !== null && snap?.bossHp !== undefined && (
+              <div className="mx-auto mt-2 w-[min(560px,92vw)]">
+                <p className="font-display text-center text-base text-[#e9d5ff] drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]">
+                  Malachar, o Arauto do Eclipse
+                </p>
+                <div className="mt-1 h-3.5 overflow-hidden rounded-sm border border-[#a78bfa]/60 bg-black/70">
+                  <div
+                    className="h-full bg-gradient-to-r from-[#4c1d95] via-[#7c3aed] to-[#b91c1c] transition-[width] duration-200"
+                    style={{ width: `${snap.bossHp * 100}%` }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* banner de região */}
+          {regionBanner && (
+            <div className="pointer-events-none absolute inset-x-0 top-[30%] text-center">
+              <p className="font-display fade-up text-3xl text-[#e8e0cc] drop-shadow-[0_4px_16px_rgba(0,0,0,0.95)] sm:text-4xl">
+                {regionBanner}
+              </p>
+              <div className="mx-auto mt-2 h-px w-44 bg-gradient-to-r from-transparent via-[#c9a227] to-transparent" />
+            </div>
+          )}
+
+          {/* toast */}
+          {toast && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-44 flex justify-center px-4 sm:bottom-36">
+              <p className="fade-up max-w-md rounded-md border border-[#c9a227]/50 bg-black/80 px-4 py-2.5 text-center text-sm text-[#f5f0e1]">
+                {toast}
+              </p>
+            </div>
+          )}
+
+          {/* botão de interação */}
+          {interact && !dialogue && !levelUpChoices && !defeated && !victory && (
+            <div className="absolute inset-x-0 bottom-40 flex justify-center px-4 sm:bottom-32">
+              <button
+                type="button"
+                onClick={doInteract}
+                className="btn-gothic btn-gothic-primary fade-up rounded-full px-5 py-3 text-base font-bold"
+              >
+                ✦ {interact.label}
+              </button>
+            </div>
+          )}
+
+          {/* controles */}
+          <div className="absolute inset-x-0 bottom-0 pb-safe">
+            <div className="flex items-end justify-between px-3 pb-3 sm:px-5 sm:pb-5">
+              {/* joystick */}
+              <div
+                role="application"
+                aria-label="Joystick de movimento"
+                className="relative h-36 w-36 shrink-0 touch-none sm:h-40 sm:w-40"
+                onPointerDown={joyStart}
+                onPointerMove={joyMove}
+                onPointerUp={joyEnd}
+                onPointerCancel={joyEnd}
+              >
+                <div className="absolute inset-4 rounded-full border border-white/20 bg-black/35" />
+                <div
+                  className="absolute flex h-16 w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-[#c9a227]/60 bg-[#1a1f2b]/85 text-xl"
+                  style={
+                    joyKnob
+                      ? { left: joyKnob.x, top: joyKnob.y }
+                      : { left: "50%", top: "50%" }
+                  }
+                >
+                  ⚔️
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-end gap-2.5 sm:gap-3">
+                <div className="flex flex-col items-center gap-2.5">
+                  <button
+                    type="button"
+                    aria-label="Usar poção de cura"
+                    className="btn-combat h-14 w-14 text-lg"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      gameRef.current?.queuePotion();
+                    }}
+                  >
+                    🧪
+                    <span className="text-[11px] leading-none">{snap?.potions ?? 0}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Pausar o jogo"
+                    className="btn-combat h-11 w-11 text-base"
+                    onClick={togglePause}
+                  >
+                    ⏸
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Dash (esquiva rápida)"
+                  className={`btn-combat h-16 w-16 text-2xl ${snap && !snap.dashReady ? "opacity-45" : ""}`}
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    gameRef.current?.queueDash();
+                  }}
+                >
+                  💨
+                  <span className="text-[10px] tracking-wider">DASH</span>
+                </button>
+                <div className="flex flex-col items-center gap-2.5">
+                  <button
+                    type="button"
+                    aria-label="Ataque especial Lâmina do Eclipse"
+                    className={`btn-combat h-16 w-16 text-2xl ${snap?.specialReady ? "special-ready" : "opacity-70"}`}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      gameRef.current?.queueSpecial();
+                    }}
+                  >
+                    🌑
+                    <span className="text-[10px] tracking-wider">ESPECIAL</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Atacar com a espada"
+                    className="btn-combat h-24 w-24 text-4xl"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      gameRef.current?.queueAttack();
+                    }}
+                  >
+                    ⚔️
+                    <span className="text-[11px] tracking-wider">ATACAR</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* diálogo / história */}
+      {dialogue && (
+        <DialogueOverlay
+          dialogue={dialogue}
+          onClose={() => {
+            const d = dialogue;
+            setDialogue(null);
+            d.onDone?.();
+          }}
+          onChoice={(id) => {
+            const d = dialogue;
+            setDialogue(null);
+            d.onChoice?.(id);
+          }}
+        />
+      )}
+
+      {/* level up */}
+      {levelUpChoices && (
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/70 px-4">
+          <div className="fade-up w-full max-w-lg">
+            <p className="font-display text-center text-3xl text-[#f3d97b] drop-shadow-[0_4px_16px_rgba(0,0,0,0.9)]">
+              Nível {snap?.level ?? ""}!
+            </p>
+            <p className="mt-1 text-center text-[#cdd3e4] italic">A chama da Aurora cresce. Escolha uma melhoria:</p>
+            <div className="mt-5 flex flex-col gap-3">
+              {levelUpChoices.map((u) => (
+                <button
+                  key={u.id}
+                  type="button"
+                  onClick={() => chooseUpgrade(u)}
+                  className="btn-gothic flex items-center gap-4 rounded-md px-4 py-3.5 text-left"
+                >
+                  <span className="text-3xl" aria-hidden>
+                    {u.icon}
+                  </span>
+                  <span>
+                    <span className="font-title block text-base font-bold text-[#f3d97b]">{u.name}</span>
+                    <span className="block text-sm tracking-normal text-[#cdd3e4] normal-case">{u.desc}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* derrota */}
+      {defeated && (
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#1a0505]/85 px-4">
+          <div className="fade-up w-full max-w-md text-center">
+            <p className="font-display text-5xl text-[#dc2626] drop-shadow-[0_4px_20px_rgba(0,0,0,0.95)]">Você caiu</p>
+            <p className="mt-3 text-[#e8e0cc] italic">
+              {DEFEAT_LINES[(snap?.kills ?? 0) % DEFEAT_LINES.length]}
+            </p>
+            <p className="mt-2 text-sm text-[#9aa3b8]">
+              Nível {snap?.level} · {snap?.kills} inimigos derrotados · {snap?.gold} de ouro (você mantém tudo)
+            </p>
+            <div className="mt-6 flex flex-col gap-3">
+              <button type="button" onClick={retry} className="btn-gothic btn-gothic-primary rounded-md px-5 py-4 text-lg font-bold">
+                Levantar e tentar de novo
+              </button>
+              <button type="button" onClick={backToMenu} className="btn-gothic rounded-md px-5 py-3.5 font-bold">
+                Voltar ao menu
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* vitória do capítulo */}
+      {victory && !dialogue && (
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/75 px-4">
+          <div className="fade-up w-full max-w-md text-center">
+            <p className="text-5xl" aria-hidden>
+              🌅
+            </p>
+            <p className="font-display mt-2 text-4xl text-[#f3d97b]">Capítulo 1 concluído</p>
+            <p className="mt-3 text-[#e8e0cc] italic">
+              Malachar caiu e o Coração de Cinzas pulsa na mão de Kael. A estrada de volta para Liora é o Capítulo 2 —
+              em breve.
+            </p>
+            <div className="mx-auto mt-5 grid max-w-xs grid-cols-3 gap-2 text-center">
+              <div className="rounded-md border border-[#c9a227]/40 bg-black/60 px-2 py-3">
+                <p className="font-title text-xl font-bold text-[#f3d97b]">{snap?.level ?? 1}</p>
+                <p className="text-xs text-[#9aa3b8]">Nível</p>
+              </div>
+              <div className="rounded-md border border-[#c9a227]/40 bg-black/60 px-2 py-3">
+                <p className="font-title text-xl font-bold text-[#f3d97b]">{snap?.kills ?? 0}</p>
+                <p className="text-xs text-[#9aa3b8]">Inimigos</p>
+              </div>
+              <div className="rounded-md border border-[#c9a227]/40 bg-black/60 px-2 py-3">
+                <p className="font-title text-xl font-bold text-[#f3d97b]">{snap?.gold ?? 0}</p>
+                <p className="text-xs text-[#9aa3b8]">Ouro</p>
+              </div>
+            </div>
+            <div className="mt-6 flex flex-col gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setVictory(false);
+                  if (gameRef.current) gameRef.current.paused = false;
+                  showToast("Mundo livre: explore, abra os baús restantes e fique mais forte.");
+                }}
+                className="btn-gothic btn-gothic-primary rounded-md px-5 py-4 text-lg font-bold"
+              >
+                Continuar explorando o mundo
+              </button>
+              <button type="button" onClick={backToMenu} className="btn-gothic rounded-md px-5 py-3.5 font-bold">
+                Voltar ao menu
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* pausa */}
+      {paused && (
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/70 px-4">
+          <div className="fade-up w-full max-w-sm">
+            <p className="font-display text-center text-3xl text-[#e8e0cc]">Pausado</p>
+            <p className="mt-1 text-center text-sm text-[#9aa3b8]">
+              {snap?.region} · Nível {snap?.level} · Progresso salvo automaticamente
+            </p>
+            <div className="mt-5 flex flex-col gap-3">
+              <button type="button" onClick={togglePause} className="btn-gothic btn-gothic-primary rounded-md px-5 py-3.5 font-bold">
+                Continuar jogando
+              </button>
+              <button type="button" onClick={() => setShowHelp(true)} className="btn-gothic rounded-md px-5 py-3.5 font-bold">
+                Como jogar
+              </button>
+              <button type="button" onClick={toggleMute} className="btn-gothic rounded-md px-5 py-3.5 font-bold">
+                Som: {mutedUi ? "desligado" : "ligado"}
+              </button>
+              <button type="button" onClick={backToMenu} className="btn-gothic rounded-md px-5 py-3.5 font-bold">
+                Salvar e voltar ao menu
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* confirmar novo jogo */}
+      {confirmNew && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/75 px-4">
+          <div className="fade-up w-full max-w-sm rounded-lg border border-[#c9a227]/50 bg-[#10131d] p-5 text-center">
+            <p className="font-title text-lg font-bold text-[#f3d97b]">Começar do zero?</p>
+            <p className="mt-2 text-sm text-[#cdd3e4]">
+              Seu progresso atual ({saved ? STAGE_LABEL[saved.stage] : ""}, nível {saved?.level}) será apagado.
+            </p>
+            <div className="mt-5 flex flex-col gap-2.5">
+              <button type="button" onClick={newGame} className="btn-gothic rounded-md px-5 py-3 font-bold text-[#f87171]">
+                Sim, apagar e recomeçar
+              </button>
+              <button type="button" onClick={() => setConfirmNew(false)} className="btn-gothic btn-gothic-primary rounded-md px-5 py-3 font-bold">
+                Manter meu progresso
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ajuda */}
+      {showHelp && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/80 px-4 py-6">
+          <div className="fade-up max-h-full w-full max-w-lg overflow-y-auto rounded-lg border border-[#c9a227]/50 bg-[#10131d] p-5">
+            <p className="font-display text-center text-2xl text-[#f3d97b]">Como Jogar</p>
+            <div className="mt-4 space-y-3 text-[15px] leading-relaxed text-[#e8e0cc]">
+              <p>
+                <strong className="text-[#f3d97b]">O mundo é aberto:</strong> vila em ruínas, cemitério, floresta morta
+                e catedral do Eclipse num mapa só, sem telas de carregamento. Vá e volte quando quiser — só o portão da
+                catedral exige a Chave de Osso. O marcador dourado e o minimapa mostram o objetivo.
+              </p>
+              <p>
+                <strong className="text-[#f3d97b]">Celular:</strong> joystick à esquerda move; botões à direita atacam,
+                dão dash (esquiva com invencibilidade), soltam o especial quando a barra violeta enche e usam poção.
+              </p>
+              <p>
+                <strong className="text-[#f3d97b]">PC:</strong> WASD ou setas movem · <b>J</b> ataca · <b>Espaço/Shift</b>{" "}
+                dash · <b>K</b> especial · <b>Q</b> poção · <b>E</b> interagir · <b>Esc</b> pausa.
+              </p>
+              <p>
+                <strong className="text-[#f3d97b]">Combate:</strong> aperte atacar 3 vezes para o combo completo — o
+                terceiro golpe é o mais forte. Acerte sem ser atingido para manter o combo e encher a energia do
+                especial. Áreas vermelhas no chão são ataques inimigos: saia com dash!
+              </p>
+              <p>
+                <strong className="text-[#f3d97b]">Progressão:</strong> inimigos dão XP, ouro e às vezes poções. Ao subir
+                de nível, escolha 1 de 3 melhorias. Baús escondidos guardam tesouros — explore os cantos do mapa.
+                Suas escolhas com Marta e o prisioneiro mudam seus atributos e a história.
+              </p>
+              <p>
+                <strong className="text-[#f3d97b]">Save:</strong> o progresso (posição, nível, escolhas) salva sozinho.
+                Se cair, você mantém tudo e desperta na vila — ou no portão, se já o abriu.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowHelp(false)}
+              className="btn-gothic btn-gothic-primary mt-5 w-full rounded-md px-5 py-3.5 font-bold"
+            >
+              Entendi, à luta!
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DialogueOverlay({
+  dialogue,
+  onClose,
+  onChoice,
+}: {
+  dialogue: Dialogue;
+  onClose: () => void;
+  onChoice: (id: string) => void;
+}) {
+  const [page, setPage] = useState(0);
+  const total = dialogue.pages.length;
+  const isLast = page >= total - 1;
+  const current = dialogue.pages[Math.min(page, total - 1)];
+
+  return (
+    <div className="absolute inset-0 z-20 flex items-end justify-center bg-black/45 px-3 pb-safe sm:items-center sm:px-4">
+      <div className="fade-up mb-4 w-full max-w-xl rounded-lg border border-[#c9a227]/55 bg-[#0d1019]/95 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.8)] sm:mb-0">
+        <p className="font-title text-center text-sm tracking-[0.2em] text-[#c9a227]">{dialogue.title.toUpperCase()}</p>
+        <div className="mx-auto mt-2 h-px w-32 bg-gradient-to-r from-transparent via-[#c9a227] to-transparent" />
+        {current?.speaker && <p className="font-title mt-4 text-base font-bold text-[#f3d97b]">{current.speaker}</p>}
+        <p className="mt-1.5 min-h-20 text-[17px] leading-relaxed text-[#f5f0e1]">{current?.text}</p>
+
+        {isLast && dialogue.choices ? (
+          <div className="mt-4 flex flex-col gap-2.5">
+            {dialogue.choices.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => onChoice(c.id)}
+                className="btn-gothic rounded-md px-4 py-3 text-left"
+              >
+                <span className="font-title block text-base font-bold text-[#f3d97b]">{c.title}</span>
+                <span className="block text-sm tracking-normal text-[#cdd3e4] normal-case">{c.desc}</span>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => (isLast ? onClose() : setPage(page + 1))}
+            className="btn-gothic btn-gothic-primary mt-4 w-full rounded-md px-5 py-3.5 font-bold"
+          >
+            {isLast ? "Continuar" : `Continuar (${page + 1}/${total})`}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function drawMinimap(canvas: HTMLCanvasElement | null, s: Snapshot) {
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  const sx = (x: number) => (x / WORLD_W) * w;
+  const sy = (y: number) => (y / WORLD_H) * h;
+  ctx.fillStyle = "#0b0e14";
+  ctx.fillRect(0, 0, w, h);
+  const colors: Record<string, string> = {
+    vila: "#2a2a33",
+    cemiterio: "#22303a",
+    floresta: "#1d2b1e",
+    catedral: "#2b2440",
+  };
+  for (const r of REGIONS) {
+    ctx.fillStyle = colors[r.id] ?? "#222";
+    ctx.fillRect(sx(r.x), sy(r.y), sx(r.w), sy(r.h));
+  }
+  // objetivo
+  const obj = OBJECTIVES[s.stage];
+  if (obj.marker) {
+    const pulse = 3 + Math.sin(Date.now() / 220) * 1.4;
+    ctx.fillStyle = "#f3d97b";
+    ctx.beginPath();
+    ctx.arc(sx(obj.marker.x), sy(obj.marker.y), pulse, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Marta
+  ctx.fillStyle = "#fbbf24";
+  ctx.beginPath();
+  ctx.arc(sx(NPCS.marta.x), sy(NPCS.marta.y), 2.4, 0, Math.PI * 2);
+  ctx.fill();
+  // jogador
+  ctx.fillStyle = "#ffffff";
+  ctx.strokeStyle = "#c9a227";
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(sx(s.x), sy(s.y), 3.6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+}
