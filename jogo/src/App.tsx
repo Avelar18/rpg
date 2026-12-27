@@ -70,6 +70,7 @@ export function App() {
   const lastSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const overlayRef = useRef({ dialogue: false, levelUp: false, defeated: false, victory: false, paused: false });
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fallbackCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const minimapRef = useRef<HTMLCanvasElement | null>(null);
   const keysRef = useRef<Set<string>>(new Set());
   const joyRef = useRef<{ id: number; ox: number; oy: number; dx: number; dy: number } | null>(null);
@@ -308,11 +309,9 @@ export function App() {
               rendererPausedRef.current = false;
             })
             .catch(() => {
-              if (cancelled) {
-                renderer.dispose();
-                if (rendererRef.current === renderer) rendererRef.current = null;
-                return;
-              }
+              renderer.dispose();
+              if (rendererRef.current === renderer) rendererRef.current = null;
+              if (cancelled) return;
               rendererStateRef.current = "failed";
               setRendererUi("failed");
               const g = gameRef.current;
@@ -340,17 +339,20 @@ export function App() {
           }
           rendererRef.current.render(game, dt);
         } else if (rendererStateRef.current === "failed") {
-          const dpr = Math.min(2, window.devicePixelRatio || 1);
-          if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-            canvas.width = Math.round(w * dpr);
-            canvas.height = Math.round(h * dpr);
-            canvas.style.width = `${w}px`;
-            canvas.style.height = `${h}px`;
-          }
-          const ctx = canvas.getContext("2d");
-          if (ctx) {
-            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            game.draw(ctx, w, h);
+          const fallbackCanvas = fallbackCanvasRef.current;
+          if (fallbackCanvas) {
+            const dpr = Math.min(2, window.devicePixelRatio || 1);
+            if (fallbackCanvas.width !== Math.round(w * dpr) || fallbackCanvas.height !== Math.round(h * dpr)) {
+              fallbackCanvas.width = Math.round(w * dpr);
+              fallbackCanvas.height = Math.round(h * dpr);
+              fallbackCanvas.style.width = `${w}px`;
+              fallbackCanvas.style.height = `${h}px`;
+            }
+            const ctx = fallbackCanvas.getContext("2d");
+            if (ctx) {
+              ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+              game.draw(ctx, w, h);
+            }
           }
         }
       }
@@ -392,26 +394,30 @@ export function App() {
       setJoyKnob(null);
       gameRef.current?.setMove(0, 0);
     };
-    const onVisibility = () => {
-      if (document.visibilityState === "hidden") {
-        stopInput();
-        if (gameRef.current && !gameRef.current.paused) {
-          gameRef.current.paused = true;
-          setPaused(true);
-          persist(gameRef.current.save);
-          window.clearTimeout(persistTimerRef.current);
-          const pending = pendingSaveRef.current;
-          if (pending) {
-            pendingSaveRef.current = null;
-            saveMutateRef.current(pending);
-          }
+    const pauseAndSave = () => {
+      stopInput();
+      const game = gameRef.current;
+      if (game && !game.paused) {
+        game.paused = true;
+        setPaused(true);
+        persist(game.save);
+        window.clearTimeout(persistTimerRef.current);
+        const pending = pendingSaveRef.current;
+        if (pending) {
+          pendingSaveRef.current = null;
+          saveMutateRef.current(pending);
         }
       }
     };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") pauseAndSave();
+    };
     window.addEventListener("blur", stopInput);
+    window.addEventListener("pagehide", pauseAndSave);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       window.removeEventListener("blur", stopInput);
+      window.removeEventListener("pagehide", pauseAndSave);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [persist]);
@@ -668,6 +674,9 @@ export function App() {
       {screen === "game" && (
         <div className="absolute inset-0" onContextMenu={(e) => e.preventDefault()}>
           <canvas ref={canvasRef} className="absolute inset-0" aria-label="Mundo do jogo Cinzas de Valdris" />
+          {rendererUi === "failed" && (
+            <canvas ref={fallbackCanvasRef} className="absolute inset-0" aria-label="Modo gráfico alternativo 2D" />
+          )}
           <div
             aria-hidden
             className="pointer-events-none absolute inset-0"
