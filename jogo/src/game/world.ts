@@ -463,6 +463,7 @@ export const ENEMY_SPAWNS: EnemySpawn[] = [
 export const NPCS = {
   marta: { x: 840, y: 1880, name: "Marta, a ferreira" },
   prisioneiro: { x: 1520, y: 545, name: "Prisioneiro" },
+  mercador: { x: 5400, y: 720, name: "Ivar, o andarilho" },
 };
 
 export const KEY_POS = { x: 3050, y: 1745 };
