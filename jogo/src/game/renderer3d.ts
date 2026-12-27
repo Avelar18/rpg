@@ -237,6 +237,7 @@ export class Renderer3D {
     this.buildSky();
     this.buildGround();
     this.buildEnvironment();
+    this.buildGroundCover();
     this.buildActors();
     this.buildEffects();
   }
@@ -422,8 +423,8 @@ export class Renderer3D {
 
   // ---- chão com textura procedural (regiões, estradas, ruído) -------------
   private buildGround() {
-    const W = 1440;
-    const H = 1040;
+    const W = 1760;
+    const H = 1280;
     const c = document.createElement("canvas");
     c.width = W;
     c.height = H;
@@ -838,6 +839,72 @@ export class Renderer3D {
     forgeGlow.scale.setScalar(3.4);
     this.scene.add(forgeGlow);
     this.glowSprites.push({ sprite: forgeGlow, phase: 3, base: 3.4 });
+  }
+
+  // Vegetação baixa procedural: dá escala e profundidade ao terreno sem assets externos.
+  // Instancing por blocos mantém o custo baixo e acompanha o culling do cenário.
+  private buildGroundCover() {
+    const rnd = mulberry32(731904);
+    const chunks = new Map<string, { x: number; y: number; rot: number; scale: number; tint: number }[]>();
+    const distanceToSegment = (px: number, py: number, ax: number, ay: number, bx: number, by: number) => {
+      const dx = bx - ax, dy = by - ay;
+      const t = clamp(((px - ax) * dx + (py - ay) * dy) / Math.max(1, dx * dx + dy * dy), 0, 1);
+      return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
+    };
+    const nearPath = (x: number, y: number) => PATHS.some((path) => {
+      for (let i = 1; i < path.length; i++) {
+        const a = path[i - 1]!, b = path[i]!;
+        if (distanceToSegment(x, y, a.x, a.y, b.x, b.y) < 92) return true;
+      }
+      return false;
+    });
+    const nearStructure = (x: number, y: number) => OBSTACLES.some((o) =>
+      (o.kind === "house" || o.kind === "wall" || o.kind === "mausoleum" || o.kind === "forge") &&
+      Math.hypot(x - o.x, y - o.y) < (o.r + 65),
+    );
+    for (let i = 0; i < 1500; i++) {
+      const x = 45 + rnd() * (WORLD_W - 90);
+      const y = 45 + rnd() * (WORLD_H - 90);
+      if (nearPath(x, y) || nearStructure(x, y)) continue;
+      const key = String(Math.floor(wx(x) / 24)) + "," + String(Math.floor(wz(y) / 24));
+      const list = chunks.get(key) ?? [];
+      const region = x > 3600 ? 0x789078 : y > 2600 ? 0x9a8060 : y < 1400 && x < 2000 ? 0x667d62 : 0x7b7866;
+      list.push({ x, y, rot: rnd() * Math.PI * 2, scale: 0.65 + rnd() * 0.85, tint: region });
+      chunks.set(key, list);
+    }
+    const geometry = new THREE.ConeGeometry(0.055, 0.42, 4, 1);
+    geometry.translate(0, 0.21, 0);
+    const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, vertexColors: false });
+    const matrix = new THREE.Matrix4();
+    const quaternion = new THREE.Quaternion();
+    const euler = new THREE.Euler();
+    for (const entries of chunks.values()) {
+      if (entries.length === 0) continue;
+      const blades = new THREE.InstancedMesh(geometry, material, entries.length * 3);
+      blades.receiveShadow = true;
+      blades.castShadow = false;
+      let cx = 0, cz = 0;
+      entries.forEach((entry, index) => {
+        cx += wx(entry.x); cz += wz(entry.y);
+        for (let blade = 0; blade < 3; blade++) {
+          euler.set(0, entry.rot + blade * (Math.PI * 2 / 3), (rnd() - 0.5) * 0.28);
+          quaternion.setFromEuler(euler);
+          const scale = entry.scale * (0.78 + rnd() * 0.34);
+          matrix.compose(
+            new THREE.Vector3(wx(entry.x) + Math.cos(entry.rot + blade * 2.1) * 0.09, 0, wz(entry.y) + Math.sin(entry.rot + blade * 2.1) * 0.09),
+            quaternion,
+            new THREE.Vector3(scale, scale, scale),
+          );
+          blades.setMatrixAt(index * 3 + blade, matrix);
+          blades.setColorAt(index * 3 + blade, new THREE.Color(entry.tint).offsetHSL((rnd() - 0.5) * 0.035, 0, (rnd() - 0.5) * 0.08));
+        }
+      });
+      blades.instanceMatrix.needsUpdate = true;
+      if (blades.instanceColor) blades.instanceColor.needsUpdate = true;
+      blades.computeBoundingSphere();
+      this.scene.add(blades);
+      this.chunkCulling.push({ objects: [blades], cx: cx / entries.length, cz: cz / entries.length });
+    }
   }
 
   /** Separa os triângulos de uma malha que casam com o predicado numa malha nova. */
@@ -1509,7 +1576,7 @@ export class Renderer3D {
     const shakeY = (Math.random() - 0.5) * shakeAmt;
     this.camera.position.set(this.camTarget.x + shakeX, camH + shakeY, this.camTarget.z + camD);
     this.camera.lookAt(this.camTarget.x, 0.9, this.camTarget.z - 2.2);
-    const targetFov = view.dashTimer > 0 ? 55 : 50;
+    const targetFov = view.dashTimer > 0 ? 57 : moveAmt > 0.75 ? 51.5 : 50;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = lerp(this.camera.fov, targetFov, Math.min(1, dt * 9));
       this.camera.updateProjectionMatrix();
