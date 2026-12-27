@@ -1,6 +1,5 @@
-// Mapa do mundo aberto do Capítulo 1: 4 regiões ligadas num mapa só.
-// Vila em Ruínas (sudoeste) · Cemitério (sudeste) · Floresta Morta (noroeste)
-// Catedral do Eclipse (nordeste, com portão e chefão).
+// Mapa aberto do Capítulo 1: dez zonas conectadas em um único território.
+// Inclui os núcleos originais, quatro biomas de fronteira e três novas cidades.
 
 export const WORLD_W = 9840;
 export const WORLD_H = 7155;
