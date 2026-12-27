@@ -429,8 +429,8 @@ export class Renderer3D {
 
   // ---- chão com textura procedural (regiões, estradas, ruído) -------------
   private buildGround() {
-    const W = 1760;
-    const H = 1280;
+    const W = this.quality === 2 ? 2560 : 1760;
+    const H = this.quality === 2 ? 1860 : 1280;
     const c = document.createElement("canvas");
     c.width = W;
     c.height = H;
