@@ -824,6 +824,15 @@ export class Game {
   }
 
   private updateEnemies(dt: number) {
+    const mobCell = 180;
+    const mobGrid = new Map<string, Enemy[]>();
+    for (const mob of this.enemies) {
+      if (mob.state === "dead" || mob.state === "dormant") continue;
+      const key = Math.floor(mob.x / mobCell) + "," + Math.floor(mob.y / mobCell);
+      const bucket = mobGrid.get(key) ?? [];
+      bucket.push(mob);
+      mobGrid.set(key, bucket);
+    }
     for (const e of this.enemies) {
       e.flash -= dt;
       e.attackCd -= dt;
@@ -852,8 +861,11 @@ export class Game {
           e.timer = 2 + Math.random() * 3;
           e.angle = Math.random() * Math.PI * 2;
         }
-        e.x += Math.cos(e.angle) * 22 * dt;
-        e.y += Math.sin(e.angle) * 22 * dt;
+        const homeDistance = dist(e.x, e.y, e.homeX, e.homeY);
+        if (homeDistance > 125) e.angle = Math.atan2(e.homeY - e.y, e.homeX - e.x);
+        const patrolSpeed = homeDistance > 125 ? 38 : 22;
+        e.x += Math.cos(e.angle) * patrolSpeed * dt;
+        e.y += Math.sin(e.angle) * patrolSpeed * dt;
         e.walkPhase += dt * 4;
         if (dPlayer < aggroRange) e.state = "chase";
       } else if (e.state === "return") {
@@ -884,16 +896,24 @@ export class Game {
         this.enemyChase(e, dt, dPlayer);
       }
 
-      // separação entre inimigos
-      for (const o of this.enemies) {
-        if (o === e || o.state === "dead" || o.state === "dormant") continue;
-        const d = dist(e.x, e.y, o.x, o.y);
-        const min = e.radius + o.radius;
-        if (d < min && d > 0.01) {
-          e.x += ((e.x - o.x) / d) * (min - d) * 0.4;
-          e.y += ((e.y - o.y) / d) * (min - d) * 0.4;
+      // Separação consulta somente a célula atual e as oito vizinhas.
+      const cx = Math.floor(e.x / mobCell);
+      const cy = Math.floor(e.y / mobCell);
+      for (let gx = cx - 1; gx <= cx + 1; gx++) for (let gy = cy - 1; gy <= cy + 1; gy++) {
+        const nearby = mobGrid.get(gx + "," + gy);
+        if (!nearby) continue;
+        for (const o of nearby) {
+          if (o === e || o.state === "dead" || o.state === "dormant") continue;
+          const d = dist(e.x, e.y, o.x, o.y);
+          const min = e.radius + o.radius;
+          if (d < min && d > 0.01) {
+            e.x += ((e.x - o.x) / d) * (min - d) * 0.4;
+            e.y += ((e.y - o.y) / d) * (min - d) * 0.4;
+          }
         }
       }
+      e.x = clamp(e.x, 40, WORLD_W - 40);
+      e.y = clamp(e.y, 40, WORLD_H - 40);
       this.collide(e, e.radius * 0.8);
     }
     this.enemies = this.enemies.filter((e) => !(e.state === "dead" && e.timer <= 0));
