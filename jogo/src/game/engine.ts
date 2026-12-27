@@ -1179,8 +1179,10 @@ export class Game {
         d.vx += Math.cos(a) * 1400 * dt;
         d.vy += Math.sin(a) * 1400 * dt;
       }
-      d.vx *= 0.88;
-      d.vy *= 0.88;
+      // Atrito exponencial: preserva a resposta de 60 Hz sem depender do dt recebido.
+      const drag = Math.pow(0.88, dt * 60);
+      d.vx *= drag;
+      d.vy *= drag;
       d.x += d.vx * dt;
       d.y += d.vy * dt;
       if (dd < 34) {

@@ -4,6 +4,7 @@ import { api } from "./save";
 import type { SaveState } from "./save";
 import { Game, type GameEvent, type InteractTarget } from "./game/engine";
 import { Renderer3D } from "./game/renderer3d";
+import { runEngineQaSuite, type QaReport } from "./game/engine.qa";
 import {
   OBJECTIVES,
   INTRO_PAGES,
@@ -32,6 +33,7 @@ declare global {
     __THREE_GAME_DIAGNOSTICS__?: {
       renderer: () => ReturnType<Renderer3D["getDiagnostics"]>;
       state: () => Snapshot | null;
+      qa: () => QaReport;
     };
   }
 }
@@ -337,6 +339,7 @@ export function App() {
           window.__THREE_GAME_DIAGNOSTICS__ = {
             renderer: () => renderer.getDiagnostics(),
             state: () => gameRef.current?.snapshot() ?? null,
+            qa: runEngineQaSuite,
           };
           renderer
             .init()

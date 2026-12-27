@@ -1,0 +1,119 @@
+import { newSave } from "./data";
+import { Game } from "./engine";
+import { WORLD_H, WORLD_W } from "./world";
+
+export interface QaCheck {
+  name: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface QaReport {
+  passed: boolean;
+  total: number;
+  failures: number;
+  checks: QaCheck[];
+}
+
+/** Smoke tests determinísticos do motor, executáveis no console do navegador. */
+export function runEngineQaSuite(): QaReport {
+  const checks: QaCheck[] = [];
+  const check = (name: string, run: () => string) => {
+    try {
+      checks.push({ name, passed: true, detail: run() });
+    } catch (error) {
+      checks.push({
+        name,
+        passed: false,
+        detail: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
+  const assert = (condition: unknown, message: string): asserts condition => {
+    if (!condition) throw new Error(message);
+  };
+
+  check("Movimentação altera a posição", () => {
+    const game = new Game(newSave(), () => undefined);
+    const before = game.snapshot();
+    game.setMove(0, 1);
+    for (let i = 0; i < 30; i++) game.update(1 / 60);
+    const after = game.snapshot();
+    assert(Number.isFinite(after.x) && Number.isFinite(after.y), "posição não finita");
+    assert(Math.hypot(after.x - before.x, after.y - before.y) > 1, "jogador não se moveu");
+    return `deslocamento ${Math.round(Math.hypot(after.x - before.x, after.y - before.y))} unidades`;
+  });
+
+  check("Pausa congela a simulação", () => {
+    const game = new Game(newSave(), () => undefined);
+    const before = game.snapshot();
+    game.paused = true;
+    game.setMove(1, 0);
+    for (let i = 0; i < 10; i++) game.update(1 / 60);
+    const after = game.snapshot();
+    assert(after.x === before.x && after.y === before.y, "posição mudou durante a pausa");
+    return "posição preservada durante 10 passos";
+  });
+
+  check("Poção consome carga e restaura vida", () => {
+    const game = new Game(newSave(), () => undefined);
+    game.hp = 20;
+    game.queuePotion();
+    game.update(1 / 60);
+    assert(game.hp > 20, "poção não restaurou vida");
+    assert(game.save.potions === 1, "carga da poção não foi consumida corretamente");
+    return `vida ${Math.round(game.hp)}, poções restantes ${game.save.potions}`;
+  });
+
+  check("Especial consome energia e causa dano", () => {
+    const game = new Game(newSave(), () => undefined);
+    const target = game.enemies[0];
+    assert(target, "nenhum inimigo disponível para o teste");
+    target.x = game.px + 70;
+    target.y = game.py;
+    target.homeX = target.x;
+    target.homeY = target.y;
+    target.speed = 0;
+    target.state = "idle";
+    target.timer = 100;
+    const hpBefore = target.hp;
+    game.energy = 100;
+    game.queueSpecial();
+    game.update(1 / 60);
+    assert(game.energy < 100, "energia não foi consumida");
+    assert(target.hp < hpBefore, "especial não atingiu o alvo de teste");
+    return `dano aplicado: ${Math.round(hpBefore - target.hp)}`;
+  });
+
+  check("Limites do mundo permanecem válidos", () => {
+    const game = new Game(newSave(), () => undefined);
+    game.setMove(1, 1);
+    for (let i = 0; i < 600; i++) game.update(1 / 60);
+    const state = game.snapshot();
+    assert(state.x >= 60 && state.x <= WORLD_W - 60, `X fora do mundo: ${state.x}`);
+    assert(state.y >= 60 && state.y <= WORLD_H - 60, `Y fora do mundo: ${state.y}`);
+    return `posição final ${Math.round(state.x)}, ${Math.round(state.y)}`;
+  });
+
+  check("Simulação é determinística para o mesmo save", () => {
+    const a = new Game(newSave(), () => undefined);
+    const b = new Game(newSave(), () => undefined);
+    a.setMove(0.7, 0.3);
+    b.setMove(0.7, 0.3);
+    for (let i = 0; i < 90; i++) {
+      a.update(1 / 60);
+      b.update(1 / 60);
+    }
+    const sa = a.snapshot();
+    const sb = b.snapshot();
+    assert(sa.x === sb.x && sa.y === sb.y, "posições divergiram");
+    assert(a.enemies.length === b.enemies.length, "quantidade de inimigos divergiu");
+    for (let i = 0; i < a.enemies.length; i++) {
+      assert(a.enemies[i].x === b.enemies[i].x && a.enemies[i].y === b.enemies[i].y, `inimigo ${i} divergiu`);
+    }
+    return "jogador e inimigos reproduziram o mesmo estado";
+  });
+
+  const failures = checks.filter((item) => !item.passed).length;
+  return { passed: failures === 0, total: checks.length, failures, checks };
+}
