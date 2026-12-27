@@ -117,6 +117,63 @@ export function runEngineQaSuite(): QaReport {
     return "jogador e inimigos reproduziram o mesmo estado";
   });
 
+
+  check("Ataque básico causa dano e inicia combo", () => {
+    const game = new Game(newSave(), () => undefined);
+    const target = game.enemies.find((enemy) => enemy.kind !== "chefao");
+    if (!target) throw new Error("nenhum inimigo comum disponível");
+    target.x = game.px + 68;
+    target.y = game.py;
+    target.homeX = target.x;
+    target.homeY = target.y;
+    target.speed = 0;
+    target.state = "idle";
+    target.timer = 100;
+    const before = target.hp;
+    game.queueAttack();
+    for (let i = 0; i < 12; i++) game.update(1 / 60);
+    assert(target.hp < before, "ataque não atingiu o inimigo próximo");
+    assert(game.combo > 0, "combo não foi contabilizado");
+    return `dano ${Math.round(before - target.hp)}, combo x${game.combo}`;
+  });
+
+  check("Dash desloca e concede invulnerabilidade", () => {
+    const game = new Game(newSave(), () => undefined);
+    const before = game.snapshot();
+    game.setMove(1, 0);
+    game.queueDash();
+    game.update(1 / 60);
+    const after = game.snapshot();
+    assert(after.x > before.x + 5, "dash não deslocou o jogador");
+    assert(game.viewState().iframes > 0, "dash não concedeu frames de invulnerabilidade");
+    assert(!after.dashReady, "recarga do dash não foi iniciada");
+    return `deslocamento inicial ${Math.round(after.x - before.x)} unidades`;
+  });
+
+  check("Poção não é desperdiçada com vida cheia", () => {
+    const game = new Game(newSave(), () => undefined);
+    const before = game.save.potions;
+    game.hp = game.stats.maxHp;
+    game.queuePotion();
+    game.update(1 / 60);
+    assert(game.save.potions === before, "poção foi consumida sem necessidade");
+    assert(game.hp === game.stats.maxHp, "vida excedeu o máximo");
+    return `${before} poção(ões) preservada(s)`;
+  });
+
+  check("Ressurgimento restaura estado essencial", () => {
+    const game = new Game(newSave(), () => undefined);
+    game.hp = 0;
+    game.dead = true;
+    game.setMove(1, 1);
+    game.respawn(650, 2200);
+    assert(!game.dead, "jogador continuou morto");
+    assert(game.hp === game.stats.maxHp, "vida não foi restaurada");
+    assert(game.energy === 60, "energia não foi restaurada");
+    assert(game.moveX === 0 && game.moveY === 0, "movimento antigo permaneceu ativo");
+    return "vida, energia e controles restaurados";
+  });
+
   const failures = checks.filter((item) => !item.passed).length;
   return { passed: failures === 0, total: checks.length, failures, checks };
 }
