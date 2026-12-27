@@ -51,7 +51,7 @@ export type SoundName =
   | "slam";
 
 export interface InteractTarget {
-  kind: "marta" | "prisioneiro" | "bau" | "chave" | "portao";
+  kind: "marta" | "prisioneiro" | "mercador" | "bau" | "chave" | "portao";
   label: string;
   id?: string;
 }
@@ -329,6 +329,8 @@ export class Game {
   // ---- interação -----------------------------------------------------------
   interactTarget(): InteractTarget | null {
     if (this.dead) return null;
+    if (dist(this.px, this.py, NPCS.mercador.x, NPCS.mercador.y) < 105)
+      return { kind: "mercador", label: "Negociar com Ivar, o andarilho" };
     if (dist(this.px, this.py, NPCS.marta.x, NPCS.marta.y) < 95)
       return { kind: "marta", label: this.save.choices.marta ? "Falar com Marta" : "Falar com Marta, a ferreira" };
     if (!this.save.choices.prisioneiro && dist(this.px, this.py, NPCS.prisioneiro.x, NPCS.prisioneiro.y) < 100)
