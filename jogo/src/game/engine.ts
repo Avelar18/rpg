@@ -162,6 +162,8 @@ export class Game {
   angle = -Math.PI / 2;
   moveX = 0;
   moveY = 0;
+  private velocityX = 0;
+  private velocityY = 0;
   private swingTimer = 0;
   private swingStep = 0;
   private swingCd = 0;
@@ -624,26 +626,42 @@ export class Game {
       this.swingStep = 2; // próximo golpe recomeça o combo (0 após incremento)
     }
 
-    // movimento
+    // Movimento com aceleração/desaceleração: elimina o efeito de "liga/desliga"
+    // do joystick e mantém resposta rápida sem deixar Kael escorregadio.
     let vx = 0;
     let vy = 0;
     if (this.dashTimer > 0) {
       this.dashTimer -= dt;
       vx = this.dashVx;
       vy = this.dashVy;
+      this.velocityX = vx;
+      this.velocityY = vy;
       this.particles.push({
         x: this.px, y: this.py, vx: -vx * 0.08, vy: -vy * 0.08,
         life: 0.32, maxLife: 0.32, size: 13, color: "rgba(167,139,250,0.5)", gravity: 0,
       });
-    } else if (moving) {
-      const slow = this.swingTimer > 0 ? 0.45 : 1;
-      vx = this.moveX * s.speed * slow;
-      vy = this.moveY * s.speed * slow;
-      this.walkPhase += dt * 11;
+    } else {
+      const slow = this.swingTimer > 0 ? 0.58 : 1;
+      const targetX = this.moveX * s.speed * slow;
+      const targetY = this.moveY * s.speed * slow;
+      const accelerating = Math.hypot(this.moveX, this.moveY) > 0.08;
+      const response = accelerating ? 13.5 : 18;
+      const blend = 1 - Math.exp(-response * dt);
+      this.velocityX += (targetX - this.velocityX) * blend;
+      this.velocityY += (targetY - this.velocityY) * blend;
+      if (!accelerating && Math.hypot(this.velocityX, this.velocityY) < 3) {
+        this.velocityX = 0;
+        this.velocityY = 0;
+      }
+      vx = this.velocityX;
+      vy = this.velocityY;
+      if (Math.hypot(vx, vy) > 8) this.walkPhase += dt * (8 + 4 * Math.min(1, Math.hypot(vx, vy) / Math.max(1, s.speed)));
     }
     this.px += vx * dt;
     this.py += vy * dt;
     this.collide(this, 20);
+    if (this.px <= 20 || this.px >= WORLD_W - 20) this.velocityX = 0;
+    if (this.py <= 20 || this.py >= WORLD_H - 20) this.velocityY = 0;
     this.save.x = Math.round(this.px);
     this.save.y = Math.round(this.py);
   }
