@@ -300,3 +300,45 @@ button:focus-visible { outline: 2px solid #f3d97b; outline-offset: 3px; }
   .hud-resources .hud-stat {font-size:8px}
   .hud-meter {height:6px}
 }
+
+
+/* Direção de arte v1.1: HUD de exploração com contraste e hierarquia editorial. */
+.hud-panel {
+  border-color: rgba(207,181,119,.58);
+  background:
+    linear-gradient(115deg,rgba(18,23,34,.96),rgba(8,11,18,.88)),
+    radial-gradient(ellipse at 0 0,rgba(177,143,75,.13),transparent 58%);
+  box-shadow: 0 14px 34px rgba(0,0,0,.52), inset 0 1px rgba(255,255,255,.075), inset 0 -1px rgba(0,0,0,.45);
+  backdrop-filter: blur(12px) saturate(1.12);
+}
+.hud-level {
+  background: linear-gradient(145deg,#45391f,#171923 72%);
+  box-shadow: inset 0 0 0 2px rgba(0,0,0,.36), 0 3px 12px rgba(0,0,0,.35);
+}
+.hud-meter { height:8px; border-color:rgba(235,224,196,.13); box-shadow:inset 0 1px 3px rgba(0,0,0,.8); }
+.hud-health span { background:linear-gradient(90deg,#762b32,#c8494d 68%,#ff9b75); }
+.hud-energy span { background:linear-gradient(90deg,#3d477e,#777bd0 68%,#b8c4ff); }
+.hud-xp { height:4px; background:rgba(0,0,0,.78); }
+.hud-xp span { background:linear-gradient(90deg,#92702e,#d9b85e 72%,#f7e2a0); }
+.hud-resources { border-top-color:rgba(207,181,119,.28); }
+.hud-map-panel { border-color:rgba(207,181,119,.62); background:linear-gradient(145deg,rgba(17,22,32,.96),rgba(5,8,14,.94)); }
+.hud-region { color:#e5d4a8; font-family:var(--font-title); letter-spacing:.09em; text-shadow:0 2px 8px #000; }
+.hud-objective {
+  padding:9px 18px 10px;
+  border:1px solid rgba(207,181,119,.42);
+  border-top-color:rgba(237,211,145,.72);
+  background:linear-gradient(180deg,rgba(18,22,31,.9),rgba(7,9,15,.78));
+  box-shadow:0 10px 28px rgba(0,0,0,.34),inset 0 1px rgba(255,255,255,.05);
+  backdrop-filter:blur(9px);
+  text-align:center;
+}
+.hud-objective-kicker { display:block; margin-bottom:3px; color:#b9a16c; font:8px var(--font-title); letter-spacing:.2em; }
+.hud-boss { padding:8px 12px 10px; border:1px solid rgba(153,112,190,.5); background:linear-gradient(180deg,rgba(32,17,39,.88),rgba(9,8,16,.84)); box-shadow:0 10px 28px rgba(0,0,0,.45); }
+.hud-boss-meter { height:9px; border-color:rgba(209,174,233,.28); }
+.hud-boss-meter span { background:linear-gradient(90deg,#542d75,#a44e87 72%,#e1a0c3); box-shadow:0 0 12px rgba(176,93,177,.42); }
+.inventory-trigger { border-color:rgba(215,190,125,.58); background:linear-gradient(145deg,rgba(24,28,38,.95),rgba(7,10,16,.94)); box-shadow:0 6px 18px rgba(0,0,0,.4); }
+@media (max-width:520px) and (orientation:landscape) {
+  .hud-panel { padding:6px 8px; }
+  .hud-level { box-shadow:none; }
+  .hud-objective { padding:5px 9px; }
+}
