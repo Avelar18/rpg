@@ -66,9 +66,13 @@ export function App() {
 
   const requestLandscape = useCallback(() => {
     const orientation = window.screen.orientation as ScreenOrientation & { lock?: (value: "landscape") => Promise<void> };
-    if (orientation.lock) void orientation.lock("landscape").catch(() => undefined);
+    const lock = () => {
+      if (orientation.lock) void orientation.lock("landscape").catch(() => undefined);
+    };
     if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
-      void document.documentElement.requestFullscreen().catch(() => undefined);
+      void document.documentElement.requestFullscreen().then(lock).catch(lock);
+    } else {
+      lock();
     }
   }, []);
 
