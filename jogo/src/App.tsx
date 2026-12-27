@@ -219,7 +219,8 @@ export function App() {
   const handleEventRef = useRef(handleEvent);
   handleEventRef.current = handleEvent;
 
-  const startGame = useCallback((save: SaveState) => {\n    requestLandscape();
+  const startGame = useCallback((save: SaveState) => {
+    requestLandscape();
     const game = new Game(structuredClone(save), (e) => handleEventRef.current(e));
     gameRef.current = game;
     setDefeated(false);
