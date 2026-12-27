@@ -2,10 +2,10 @@
 // Vila em Ruínas (sudoeste) · Cemitério (sudeste) · Floresta Morta (noroeste)
 // Catedral do Eclipse (nordeste, com portão e chefão).
 
-export const WORLD_W = 4400;
-export const WORLD_H = 3200;
+export const WORLD_W = 9840;
+export const WORLD_H = 7155;
 
-export type RegionId = "vila" | "cemiterio" | "floresta" | "catedral" | "estrada" | "charco" | "planalto";
+export type RegionId = "vila" | "cemiterio" | "floresta" | "catedral" | "estrada" | "charco" | "planalto" | "coroa-boreal" | "ermos-leste" | "costa-cinzas" | "terras-crepusculo";
 
 export interface Region {
   id: RegionId;
@@ -25,6 +25,10 @@ export const REGIONS: Region[] = [
   { id: "cemiterio", name: "Cemitério dos Sem-Nome", x: 1700, y: 1400, w: 1900, h: 1200, ground: "#202a2e", groundAlt: "#182023" },
   { id: "charco", name: "Charco das Lamentações", x: 3600, y: 0, w: 800, h: 3200, ground: "#202b29", groundAlt: "#172321" },
   { id: "planalto", name: "Planalto dos Exilados", x: 0, y: 2600, w: 3600, h: 600, ground: "#302b29", groundAlt: "#211f20" },
+  { id: "coroa-boreal", name: "Coroa Boreal", x: 4400, y: 0, w: 5440, h: 1800, ground: "#303b43", groundAlt: "#202c35" },
+  { id: "ermos-leste", name: "Ermos do Leste", x: 4400, y: 1800, w: 5440, h: 1400, ground: "#34302d", groundAlt: "#242321" },
+  { id: "costa-cinzas", name: "Costa das Cinzas", x: 0, y: 3200, w: 4400, h: 3955, ground: "#292e35", groundAlt: "#1b242b" },
+  { id: "terras-crepusculo", name: "Terras do Crepúsculo", x: 4400, y: 3200, w: 5440, h: 3955, ground: "#302b3b", groundAlt: "#211e2d" },
 ];
 
 // Poças grandes em pontos-chave: superfície lisa (rugosidade ~0) que espelha
