@@ -786,7 +786,7 @@ export class Renderer3D {
       this.scene.add(plazaLight);
 
       // Moradores cenográficos nas praças, sem IA de combate ou colisão.
-      const residentOffsets = [[-2.6, -1.8], [2.8, 1.2], [0.8, -3.4]];
+      const residentOffsets: [number, number][] = [[-2.6, -1.8], [2.8, 1.2], [0.8, -3.4]];
       residentOffsets.forEach(([ox, oy], residentIndex) => {
         const person = new THREE.Group();
         const cloth = residentCloth[(townIndex + residentIndex) % residentCloth.length]!;
