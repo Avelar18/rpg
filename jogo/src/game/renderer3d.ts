@@ -21,6 +21,7 @@ import {
   KEY_POS,
   NPCS,
   OBSTACLES,
+  regionAt,
   PATHS,
   PUDDLES,
   REGIONS,
@@ -200,6 +201,10 @@ export class Renderer3D {
   private height = 1;
   private disposed = false;
   private grassTimeUniform: { value: number } | null = null;
+  private renderFrameMs = 0;
+  private renderFps = 0;
+  private smoothedFps = 60;
+  private qualityChanges = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     let software = false;
@@ -453,6 +458,12 @@ export class Renderer3D {
       quality: this.quality,
       qualityCap: this.qualityCap,
       pixelRatio: this.renderer.getPixelRatio(),
+      performance: {
+        frameTimeMs: Number(this.renderFrameMs.toFixed(2)),
+        instantaneousFps: Number(this.renderFps.toFixed(1)),
+        smoothedFps: Number(this.smoothedFps.toFixed(1)),
+        qualityChanges: this.qualityChanges,
+      },
       render: {
         calls: info.render.calls,
         triangles: info.render.triangles,
@@ -646,8 +657,9 @@ export class Renderer3D {
 
   // ---- chão com textura procedural (regiões, estradas, ruído) -------------
   private buildGround() {
-    const W = this.quality === 2 ? 2560 : 1760;
-    const H = this.quality === 2 ? 1860 : 1280;
+    // Resolução do atlas acompanha o orçamento de memória do perfil gráfico.
+    const W = this.quality === 2 ? 3072 : this.quality === 1 ? 2304 : 1760;
+    const H = this.quality === 2 ? 2230 : this.quality === 1 ? 1670 : 1280;
     const c = document.createElement("canvas");
     c.width = W;
     c.height = H;
@@ -794,30 +806,91 @@ export class Renderer3D {
         g.stroke();
       }
     }
-    // Ruído procedural fino (cinzas, pedrinhas, musgo).
+    // Microtextura por bioma: o ruído deixa de ser uma camada cinza uniforme
+    // e passa a respeitar a matéria local (húmus, basalto, gelo, areia e cinza).
     const rnd = mulberry32(20261227);
-    for (let i = 0; i < 130000; i++) {
-      const x = rnd() * W;
-      const y = rnd() * H;
-      const v = rnd();
-      g.fillStyle = v < 0.45 ? "rgba(0,0,0,0.35)" : v < 0.8 ? "rgba(200,205,220,0.13)" : "rgba(90,120,80,0.2)";
-      g.fillRect(x, y, 1 + rnd() * 2.4, 1 + rnd() * 2.4);
-    }
-    // Rachaduras.
-    g.strokeStyle = "rgba(5,6,10,0.65)";
-    g.lineWidth = 1.6;
-    for (let i = 0; i < 130; i++) {
-      let x = rnd() * W;
-      let y = rnd() * H;
-      g.beginPath();
-      g.moveTo(x, y);
-      for (let k = 0; k < 5; k++) {
-        x += (rnd() - 0.5) * 46;
-        y += (rnd() - 0.5) * 46;
-        g.lineTo(x, y);
+    const groundPalettes: Record<string, readonly string[]> = {
+      floresta: ["rgba(8,18,12,0.32)", "rgba(102,126,75,0.25)", "rgba(139,111,75,0.2)", "rgba(183,174,132,0.11)"],
+      catedral: ["rgba(5,8,15,0.34)", "rgba(112,126,151,0.23)", "rgba(169,171,177,0.16)", "rgba(73,77,94,0.28)"],
+      vila: ["rgba(8,9,14,0.34)", "rgba(151,139,120,0.22)", "rgba(99,102,112,0.25)", "rgba(184,163,127,0.16)"],
+      cemiterio: ["rgba(4,12,15,0.32)", "rgba(107,132,133,0.22)", "rgba(145,153,143,0.17)", "rgba(77,91,82,0.25)"],
+      charco: ["rgba(4,17,15,0.36)", "rgba(89,124,105,0.22)", "rgba(139,151,112,0.14)", "rgba(39,71,68,0.28)"],
+      planalto: ["rgba(18,13,11,0.3)", "rgba(151,112,78,0.23)", "rgba(188,161,121,0.16)", "rgba(74,65,58,0.25)"],
+      "coroa-boreal": ["rgba(15,27,36,0.28)", "rgba(225,239,246,0.3)", "rgba(133,164,184,0.23)", "rgba(75,97,112,0.2)"],
+      "ermos-leste": ["rgba(17,13,11,0.3)", "rgba(183,146,101,0.24)", "rgba(210,185,139,0.18)", "rgba(100,78,59,0.23)"],
+      "costa-cinzas": ["rgba(12,18,24,0.31)", "rgba(169,184,189,0.23)", "rgba(119,133,145,0.25)", "rgba(151,118,94,0.18)"],
+      "terras-crepusculo": ["rgba(19,12,27,0.31)", "rgba(157,119,181,0.22)", "rgba(102,82,126,0.26)", "rgba(191,145,103,0.17)"],
+    };
+    const detailCount = this.quality === 2 ? 18500 : this.quality === 1 ? 12500 : 8000;
+    for (const region of REGIONS) {
+      const palette = groundPalettes[region.id] ?? groundPalettes.floresta!;
+      const regionRnd = mulberry32(region.x * 31 + region.y * 17 + 901);
+      for (let i = 0; i < detailCount; i++) {
+        const x = (region.x + regionRnd() * region.w) * px;
+        const y = (region.y + regionRnd() * region.h) * py;
+        const v = regionRnd();
+        g.fillStyle = palette[Math.floor(regionRnd() * palette.length)] as string;
+        const radius = v < 0.12 ? 2.2 + regionRnd() * 2.8 : 0.45 + regionRnd() * 1.55;
+        g.beginPath();
+        g.ellipse(x, y, radius * (0.65 + regionRnd() * 0.8), radius * (0.3 + regionRnd() * 0.55), regionRnd() * Math.PI, 0, Math.PI * 2);
+        g.fill();
       }
-      g.stroke();
     }
+    // Sulcos discretos e cascalho nas estradas: bordas legíveis sem virar faixa chapada.
+    for (const path of PATHS) {
+      g.save();
+      g.lineCap = "round";
+      g.lineJoin = "round";
+      for (const offset of [-24, 24]) {
+        g.strokeStyle = "rgba(8,7,7,0.22)";
+        g.lineWidth = 2.2 * px;
+        g.beginPath();
+        path.forEach((point, index) => {
+          const prev = path[Math.max(0, index - 1)]!;
+          const next = path[Math.min(path.length - 1, index + 1)]!;
+          const dx = next.x - prev.x, dy = next.y - prev.y;
+          const len = Math.max(1, Math.hypot(dx, dy));
+          const x = (point.x - dy / len * offset) * px;
+          const y = (point.y + dx / len * offset) * py;
+          if (index === 0) g.moveTo(x, y); else g.lineTo(x, y);
+        });
+        g.stroke();
+      }
+      const pebbleCount = this.quality === 2 ? 42 : 24;
+      for (let i = 0; i < pebbleCount; i++) {
+        const segment = Math.floor(rnd() * (path.length - 1));
+        const a = path[segment]!;
+        const b = path[segment + 1]!;
+        const t = rnd();
+        const x = (a.x + (b.x - a.x) * t + (rnd() - 0.5) * 58) * px;
+        const y = (a.y + (b.y - a.y) * t + (rnd() - 0.5) * 58) * py;
+        g.fillStyle = rnd() > 0.5 ? "rgba(8,8,10,0.28)" : "rgba(177,157,126,0.2)";
+        g.beginPath();
+        g.ellipse(x, y, (1 + rnd() * 2.4) * px, (0.6 + rnd() * 1.4) * py, rnd() * 3, 0, Math.PI * 2);
+        g.fill();
+      }
+      g.restore();
+    }
+    // Rachaduras concentradas em solo rochoso e ruínas, nunca como rabiscos globais.
+    g.save();
+    g.strokeStyle = "rgba(5,6,10,0.28)";
+    g.lineWidth = 1.15;
+    for (const region of REGIONS.filter((r) => ["catedral", "vila", "cemiterio", "planalto", "costa-cinzas", "terras-crepusculo"].includes(r.id))) {
+      const crackRnd = mulberry32(region.x + region.y + 4401);
+      for (let i = 0; i < 34; i++) {
+        let x = (region.x + crackRnd() * region.w) * px;
+        let y = (region.y + crackRnd() * region.h) * py;
+        g.beginPath();
+        g.moveTo(x, y);
+        for (let k = 0; k < 4; k++) {
+          x += (crackRnd() - 0.5) * 24 * px;
+          y += (crackRnd() - 0.5) * 24 * py;
+          g.lineTo(x, y);
+        }
+        g.stroke();
+      }
+    }
+    g.restore();
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;
@@ -1298,14 +1371,30 @@ export class Renderer3D {
       (o.kind === "house" || o.kind === "wall" || o.kind === "mausoleum" || o.kind === "forge") &&
       Math.hypot(x - o.x, y - o.y) < (o.r + 65),
     );
+    const nearPlaza = (x: number, y: number) =>
+      [[650, 2120, 320], [2240, 4920, 235], [7040, 760, 220], [7660, 5660, 240]]
+        .some(([cx, cy, radius]) => Math.hypot(x - cx!, y - cy!) < radius!);
+    const nearWater = (x: number, y: number) =>
+      PUDDLES.some((p) => ((x - p.x) / (p.rx + 24)) ** 2 + ((y - p.y) / (p.ry + 24)) ** 2 < 1);
     for (let i = 0; i < 7500; i++) {
       const x = 45 + rnd() * (WORLD_W - 90);
       const y = 45 + rnd() * (WORLD_H - 90);
-      if (nearPath(x, y) || nearStructure(x, y)) continue;
+      if (nearPath(x, y) || nearStructure(x, y) || nearPlaza(x, y) || nearWater(x, y)) continue;
       const key = String(Math.floor(wx(x) / 24)) + "," + String(Math.floor(wz(y) / 24));
       const list = chunks.get(key) ?? [];
-      const region = x >= 4400 && y < 1800 ? 0xa8b8bf : x >= 4400 && y < 3200 ? 0x8d806e : y >= 3200 && x < 4400 ? 0x71818b : x >= 4400 ? 0x81728f : x > 3600 ? 0x789078 : y > 2600 ? 0x9a8060 : y < 1400 && x < 2000 ? 0x667d62 : 0x7b7866;
-      list.push({ x, y, rot: rnd() * Math.PI * 2, scale: 0.65 + rnd() * 0.85, tint: region });
+      // Cor e escala das lâminas acompanham o bioma real do mapa.
+      const biome = regionAt(x, y).id;
+      const region = biome === "coroa-boreal" ? 0xa8b8bf
+        : biome === "ermos-leste" || biome === "planalto" ? 0x9a8060
+        : biome === "costa-cinzas" ? 0x71818b
+        : biome === "terras-crepusculo" ? 0x81728f
+        : biome === "charco" ? 0x526f5d
+        : biome === "floresta" ? 0x667d62
+        : biome === "catedral" ? 0x74798a
+        : biome === "cemiterio" ? 0x778681
+        : 0x7b7866;
+      const scale = biome === "coroa-boreal" ? 0.42 + rnd() * 0.48 : biome === "ermos-leste" ? 0.35 + rnd() * 0.38 : 0.65 + rnd() * 0.85;
+      list.push({ x, y, rot: rnd() * Math.PI * 2, scale, tint: region });
       chunks.set(key, list);
     }
     const geometry = new THREE.ConeGeometry(0.055, 0.42, 4, 1);
@@ -1788,6 +1877,7 @@ export class Renderer3D {
   // ---- renderização de um quadro -------------------------------------------
   render(game: Game, dt: number) {
     if (this.disposed || !this.kael) return;
+    const renderStarted = performance.now();
     // Agrega as chamadas de todos os passes do composer para diagnóstico real.
     this.renderer.info.reset();
     dt = Math.min(dt, 0.05);
@@ -1807,6 +1897,7 @@ export class Renderer3D {
       this.fpsN = 0;
       if (fps < 34 && this.quality > 0) {
         this.quality -= 1;
+        this.qualityChanges += 1;
         if (this.bloom) this.bloom.strength = this.quality === 2 ? 0.32 : 0.2;
         this.sunShadowQuality();
         this.sun.shadow.map?.dispose();
@@ -1815,6 +1906,7 @@ export class Renderer3D {
       } else if (fps > 56 && this.quality < this.qualityCap) {
         // Recupera qualidade quando o aparelho aguenta (sem passar do teto inicial).
         this.quality += 1;
+        this.qualityChanges += 1;
         if (this.bloom) this.bloom.strength = this.quality === 2 ? 0.32 : 0.2;
         this.sunShadowQuality();
         this.sun.shadow.map?.dispose();
@@ -2215,8 +2307,9 @@ export class Renderer3D {
       this.camTarget.lerp(desired, Math.min(1, dt * 5.2));
     }
     const shakeAmt = view.shake * S * 0.55;
-    const shakeX = (Math.random() - 0.5) * shakeAmt;
-    const shakeY = (Math.random() - 0.5) * shakeAmt;
+    // Tremor determinístico e suave: evita jitter aleatório entre máquinas.
+    const shakeX = Math.sin(t * 71.3) * shakeAmt * 0.5;
+    const shakeY = Math.cos(t * 83.7) * shakeAmt * 0.5;
     this.camera.position.set(this.camTarget.x + shakeX, camH + shakeY, this.camTarget.z + camD);
     this.camera.lookAt(this.camTarget.x, 1.22, this.camTarget.z - 1.05);
     const targetFov = view.dashTimer > 0 ? 46.5 : view.specialTimer > 0 ? 43 : moveAmt > 0.75 ? 41.5 : 40;
@@ -2227,5 +2320,8 @@ export class Renderer3D {
 
     if (this.composer && this.quality > 0) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
+    this.renderFrameMs = performance.now() - renderStarted;
+    this.renderFps = dt > 0 ? 1 / dt : 0;
+    this.smoothedFps = lerp(this.smoothedFps, this.renderFps, 0.08);
   }
 }

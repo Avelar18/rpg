@@ -549,7 +549,10 @@ export class Game {
         x: this.px + (this.random() - 0.5) * 18, y: this.py + 16,
         vx: (this.random() - 0.5) * 40, vy: -14 - this.random() * 26,
         life: 0.55, maxLife: 0.55, size: 5 + this.random() * 6,
-        color: "rgba(150,142,128,0.35)", gravity: -30,
+        color: regionAt(this.px, this.py).id === "coroa-boreal" ? "rgba(190,211,224,0.42)"
+          : regionAt(this.px, this.py).id === "terras-crepusculo" ? "rgba(151,119,176,0.38)"
+          : regionAt(this.px, this.py).id === "charco" ? "rgba(112,148,121,0.34)"
+          : "rgba(150,142,128,0.35)", gravity: -30,
       });
     }
     if (this.dashTimer > 0) this.trail.push({ x: this.px, y: this.py, angle: this.angle, life: 0.28 });

@@ -37,3 +37,11 @@ Updated: 2026-12-27
 - Debug/profiler + QA: game randomness now uses a per-save seeded Mulberry32 stream instead of global Math.random, making enemy setup, patrol choices, drops and combat rolls reproducible from the same starting save.
 - Runtime performance: transient impacts, particles, floaters, dash trails, projectiles and drops are compacted in place instead of allocating replacement arrays with filter() every frame.
 - Validation: first CI pass caught a strict TypeScript undefined-index guard in the in-place compactor; added the guard before rerunning CI. Browser gameplay, visual regression and device FPS measurements remain unverified in this environment.
+
+
+## Ground material and specialist skill pass — 2026-12-27
+- AAA graphics: rebuilt the ground atlas with distinct per-biome mineral/organic palettes, finer deterministic surface breakup, road-edge ruts and gravel, and cracks limited to rocky/ruined regions instead of random marks across the entire map.
+- World dressing: grass tint and blade scale now follow the actual region data; grass is excluded from settlement plazas and puddles as well as paths and structures.
+- Gameplay/VFX: footstep dust now inherits a subtle biome tint; camera shake is deterministic instead of using random values every render frame.
+- Debug/profiler: renderer diagnostics now expose render CPU time, instantaneous and smoothed FPS, and quality-tier transitions.
+- QA/release: this revision still requires CI build and browser visual validation. Runtime shader appearance, device FPS and actual gameplay have not been certified here.
