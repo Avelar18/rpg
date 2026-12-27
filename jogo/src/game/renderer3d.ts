@@ -1244,7 +1244,7 @@ export class Renderer3D {
     }
     const geometry = new THREE.ConeGeometry(0.055, 0.42, 4, 1);
     geometry.translate(0, 0.21, 0);
-    const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, vertexColors: false });
+    const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, vertexColors: true });
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uValdrisWindTime = { value: 0 };
       this.grassTimeUniform = shader.uniforms.uValdrisWindTime as { value: number };
