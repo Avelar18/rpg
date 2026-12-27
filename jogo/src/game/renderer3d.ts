@@ -450,6 +450,43 @@ export class Renderer3D {
         g.ellipse(bx, by, br, br * 0.6, rnd() * 3, 0, Math.PI * 2);
         g.fill();
       }
+      // Assinatura visual própria de cada bioma: neve em placas, litoral
+      // com manchas minerais e terras crepusculares com veios de cinza violeta.
+      if (r.id === "coroa-boreal") {
+        for (let i = 0; i < 260; i++) {
+          const bx = (r.x + rnd() * r.w) * px;
+          const by = (r.y + rnd() * r.h) * py;
+          const rx = (18 + rnd() * 90) * px;
+          const ry = rx * (0.3 + rnd() * 0.45);
+          g.fillStyle = i % 4 === 0 ? "rgba(225,239,246,0.2)" : "rgba(145,174,190,0.12)";
+          g.beginPath(); g.ellipse(bx, by, rx, ry, rnd() * 3, 0, Math.PI * 2); g.fill();
+        }
+      } else if (r.id === "costa-cinzas") {
+        for (let i = 0; i < 190; i++) {
+          const bx = (r.x + rnd() * r.w) * px;
+          const by = (r.y + rnd() * r.h) * py;
+          const rx = (24 + rnd() * 100) * px;
+          g.fillStyle = i % 3 === 0 ? "rgba(164,184,190,0.12)" : "rgba(121,105,91,0.13)";
+          g.beginPath(); g.ellipse(bx, by, rx, rx * 0.34, rnd() * 3, 0, Math.PI * 2); g.fill();
+        }
+      } else if (r.id === "terras-crepusculo") {
+        for (let i = 0; i < 150; i++) {
+          const bx = (r.x + rnd() * r.w) * px;
+          const by = (r.y + rnd() * r.h) * py;
+          g.strokeStyle = i % 2 ? "rgba(151,116,177,0.16)" : "rgba(190,139,94,0.12)";
+          g.lineWidth = 1.2;
+          g.beginPath(); g.moveTo(bx, by);
+          g.quadraticCurveTo(bx + (rnd() - .5) * 50 * px, by + (rnd() - .5) * 50 * py, bx + (rnd() - .5) * 110 * px, by + (rnd() - .5) * 110 * py);
+          g.stroke();
+        }
+      } else if (r.id === "ermos-leste") {
+        for (let i = 0; i < 120; i++) {
+          const bx = (r.x + rnd() * r.w) * px;
+          const by = (r.y + rnd() * r.h) * py;
+          g.fillStyle = "rgba(194,158,112,0.1)";
+          g.beginPath(); g.ellipse(bx, by, 30 * px, 12 * py, rnd() * 3, 0, Math.PI * 2); g.fill();
+        }
+      }
       g.globalAlpha = 1;
     }
     // Lajes da catedral.
