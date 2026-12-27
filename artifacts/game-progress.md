@@ -1,0 +1,32 @@
+# Game Progress — Cinzas de Valdris
+
+Updated: 2026-12-27
+
+## Intent and constraints
+- Dark-fantasy open-world action RPG; original Valdris identity.
+- React + TypeScript + Vite + Three.js, deployed on GitHub Pages.
+- Keep the simulation authoritative in engine.ts and world data in world.ts.
+- Mobile landscape remains a first-class target; keep a lower-cost renderer tier.
+
+## Adopted workflow
+- Added project-level agent guidance based on the MIT Three.js Game Skills pack.
+- Specialists selected: game director, gameplay systems, AAA graphics, AAA VFX, game UI, debug profiler, QA/release.
+
+## Completed in this pass
+- Replaced the default 8-bit composer target with a HalfFloat HDR target on WebGL2.
+- Enabled 4x composer MSAA only on the highest quality tier and WebGL2.
+- Raised bloom threshold to a selective HDR threshold on WebGL2 and tightened its radius.
+- Kept a lower-cost non-HDR fallback for WebGL1 and reduced-quality devices.
+- Added aggregated per-frame renderer diagnostics (draw calls, triangles, points, lines, geometry/texture counts, DPR, quality, shadow and post-processing settings).
+- Exposed diagnostics in the browser as `window.__THREE_GAME_DIAGNOSTICS__`.
+- Preserved the existing closer third-person camera and full-world minimap work.
+
+## Validation
+- Pending GitHub Actions typecheck and production build for this revision.
+- Browser playtest, active-play captures, motion evidence and device profiling have not been run in this environment.
+
+## Next technical risks
+- Verify HDR bloom appearance on actual WebGL2 devices; the WebGL1 fallback intentionally uses a lower threshold.
+- Capture active-play desktop and mobile-landscape views, check camera clipping/occlusion and HUD safe areas.
+- Measure render budgets in a production browser session before changing geometry density or shadow budgets.
+- Review gameplay randomness and effect pooling in a dedicated deterministic-testing pass.

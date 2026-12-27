@@ -27,6 +27,15 @@ import keyart from "./assets/keyart.webp";
 type Screen = "menu" | "story" | "game";
 type Snapshot = ReturnType<Game["snapshot"]>;
 
+declare global {
+  interface Window {
+    __THREE_GAME_DIAGNOSTICS__?: {
+      renderer: () => ReturnType<Renderer3D["getDiagnostics"]>;
+      state: () => Snapshot | null;
+    };
+  }
+}
+
 interface Dialogue {
   title: string;
   pages: StoryPage[];
@@ -321,12 +330,19 @@ export function App() {
         try {
           const renderer = new Renderer3D(canvas);
           rendererRef.current = renderer;
+          window.__THREE_GAME_DIAGNOSTICS__ = {
+            renderer: () => renderer.getDiagnostics(),
+            state: () => gameRef.current?.snapshot() ?? null,
+          };
           renderer
             .init()
             .then(() => {
               if (cancelled) {
                 renderer.dispose();
-                if (rendererRef.current === renderer) rendererRef.current = null;
+                if (rendererRef.current === renderer) {
+                  rendererRef.current = null;
+                  delete window.__THREE_GAME_DIAGNOSTICS__;
+                }
                 return;
               }
               rendererStateRef.current = "ready";
@@ -340,7 +356,10 @@ export function App() {
             })
             .catch(() => {
               renderer.dispose();
-              if (rendererRef.current === renderer) rendererRef.current = null;
+              if (rendererRef.current === renderer) {
+                rendererRef.current = null;
+                delete window.__THREE_GAME_DIAGNOSTICS__;
+              }
               if (cancelled) return;
               rendererStateRef.current = "failed";
               setRendererUi("failed");
@@ -397,6 +416,7 @@ export function App() {
         rendererRef.current?.dispose();
         rendererRef.current = null;
       }
+      delete window.__THREE_GAME_DIAGNOSTICS__;
       rendererStateRef.current = "idle";
       lastSizeRef.current = { w: 0, h: 0 };
     };

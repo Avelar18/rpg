@@ -222,7 +222,7 @@ export class Renderer3D {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !software && this.quality > 0, powerPreference: "high-performance" });
     this.renderer.shadowMap.enabled = this.quality > 0;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.info.autoReset = true;
+    this.renderer.info.autoReset = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -230,9 +230,22 @@ export class Renderer3D {
     // Bloom discreto nos realces emissivos: runas, eclipse, tochas e efeitos.
     // Mantido em resolução adaptativa e desligado automaticamente no perfil mínimo.
     if (this.quality > 0) {
-      this.composer = new EffectComposer(this.renderer);
+      const supportsHdr = this.renderer.capabilities.isWebGL2;
+      const composerTarget = new THREE.WebGLRenderTarget(1, 1, {
+        type: supportsHdr ? THREE.HalfFloatType : THREE.UnsignedByteType,
+        samples: supportsHdr && this.quality === 2 ? 4 : 0,
+        depthBuffer: true,
+        stencilBuffer: false,
+      });
+      this.composer = new EffectComposer(this.renderer, composerTarget);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), this.quality === 2 ? 0.24 : 0.13, 0.38, 0.82);
+      // Bloom seletivo: apenas núcleos realmente emissivos ultrapassam o limiar HDR.
+      this.bloom = new UnrealBloomPass(
+        new THREE.Vector2(1, 1),
+        this.quality === 2 ? 0.32 : 0.2,
+        0.28,
+        supportsHdr ? 1.05 : 0.88,
+      );
       this.composer.addPass(this.bloom);
       this.composer.addPass(new OutputPass());
     }
@@ -432,6 +445,32 @@ export class Renderer3D {
     // Libera o contexto WebGL ao sair da partida, evitando acumular contextos
     // quando o jogador volta ao menu e inicia outra campanha.
     this.renderer.forceContextLoss();
+  }
+
+  getDiagnostics() {
+    const info = this.renderer.info;
+    return {
+      quality: this.quality,
+      qualityCap: this.qualityCap,
+      pixelRatio: this.renderer.getPixelRatio(),
+      render: {
+        calls: info.render.calls,
+        triangles: info.render.triangles,
+        points: info.render.points,
+        lines: info.render.lines,
+      },
+      memory: {
+        geometries: info.memory.geometries,
+        textures: info.memory.textures,
+      },
+      shadowMapSize: this.sun.shadow.mapSize.x,
+      postProcessing: this.composer ? ["RenderPass", "UnrealBloomPass", "OutputPass"] : ["DirectRender"],
+      bloom: this.bloom ? {
+        strength: this.bloom.strength,
+        radius: this.bloom.radius,
+        threshold: this.bloom.threshold,
+      } : null,
+    };
   }
 
   resize(w: number, h: number) {
@@ -1749,6 +1788,8 @@ export class Renderer3D {
   // ---- renderização de um quadro -------------------------------------------
   render(game: Game, dt: number) {
     if (this.disposed || !this.kael) return;
+    // Agrega as chamadas de todos os passes do composer para diagnóstico real.
+    this.renderer.info.reset();
     dt = Math.min(dt, 0.05);
     this.clock += dt;
     const t = this.clock;
@@ -1766,7 +1807,7 @@ export class Renderer3D {
       this.fpsN = 0;
       if (fps < 34 && this.quality > 0) {
         this.quality -= 1;
-        if (this.bloom) this.bloom.strength = this.quality === 2 ? 0.24 : 0.13;
+        if (this.bloom) this.bloom.strength = this.quality === 2 ? 0.32 : 0.2;
         this.sunShadowQuality();
         this.sun.shadow.map?.dispose();
         this.sun.shadow.map = null;
@@ -1774,7 +1815,7 @@ export class Renderer3D {
       } else if (fps > 56 && this.quality < this.qualityCap) {
         // Recupera qualidade quando o aparelho aguenta (sem passar do teto inicial).
         this.quality += 1;
-        if (this.bloom) this.bloom.strength = this.quality === 2 ? 0.24 : 0.13;
+        if (this.bloom) this.bloom.strength = this.quality === 2 ? 0.32 : 0.2;
         this.sunShadowQuality();
         this.sun.shadow.map?.dispose();
         this.sun.shadow.map = null;
