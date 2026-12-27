@@ -278,6 +278,9 @@ export class Renderer3D {
     for (const material of materials) material.dispose();
     for (const geometry of geometries) geometry.dispose();
     this.renderer.dispose();
+    // Libera o contexto WebGL ao sair da partida, evitando acumular contextos
+    // quando o jogador volta ao menu e inicia outra campanha.
+    this.renderer.forceContextLoss();
   }
 
   resize(w: number, h: number) {
