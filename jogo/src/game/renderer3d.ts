@@ -101,6 +101,7 @@ const ENEMY_HEIGHT: Record<Enemy["kind"], number> = {
 
 export class Renderer3D {
   private renderer: THREE.WebGLRenderer;
+  private environmentTarget: THREE.WebGLRenderTarget | null = null;
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
   private models = new Map<string, THREE.Group>();
@@ -167,8 +168,8 @@ export class Renderer3D {
     // Gera o mapa de ambiente uma vez e libera o gerador temporário.
     // A textura resultante continua pertencendo à cena e ilumina os materiais PBR.
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const environment = pmrem.fromScene(new RoomEnvironment(), 0.04);
-    this.scene.environment = environment.texture;
+    this.environmentTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    this.scene.environment = this.environmentTarget.texture;
     pmrem.dispose();
 
     const hemi = new THREE.HemisphereLight(0x7d8fd0, 0x33241a, 1.1);
@@ -265,8 +266,10 @@ export class Renderer3D {
         }
       }
     });
-    if (this.scene.environment) textures.add(this.scene.environment);
+    if (this.environmentTarget) this.environmentTarget.dispose();
+    else if (this.scene.environment) textures.add(this.scene.environment);
     for (const texture of textures) texture.dispose();
+    this.environmentTarget = null;
     for (const material of materials) material.dispose();
     for (const geometry of geometries) geometry.dispose();
     this.renderer.dispose();
