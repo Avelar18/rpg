@@ -115,6 +115,7 @@ export class Renderer3D {
   private glowSprites: { sprite: THREE.Sprite; phase: number; base: number }[] = [];
   private kael: Rig | null = null;
   private marta: Rig | null = null;
+  private trader: Rig | null = null;
   private prisioneiro: Rig | null = null;
   private cage: THREE.Group | null = null;
   private enemyRigs = new Map<number, Rig>();
@@ -1066,6 +1067,18 @@ export class Renderer3D {
     this.scene.add(lanternGlow);
     this.glowSprites.push({ sprite: lanternGlow, phase: 1.3, base: 1.7 });
 
+    this.trader = this.makeRig("marta", false);
+    this.trader.root.position.set(wx(NPCS.mercador.x), 0, wz(NPCS.mercador.y));
+    this.trader.root.rotation.y = -Math.PI * 0.35;
+    const traderGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: this.glowTexture("rgba(255,185,105,0.8)", "rgba(255,125,50,0)"),
+      transparent: true, opacity: 0.65, depthWrite: false, blending: THREE.AdditiveBlending,
+    }));
+    traderGlow.position.set(wx(NPCS.mercador.x), 1.1, wz(NPCS.mercador.y));
+    traderGlow.scale.set(2.4, 2.4, 1);
+    this.scene.add(traderGlow);
+    this.glowSprites.push({ sprite: traderGlow, phase: 2.1, base: 2.4 });
+
     this.prisioneiro = this.makeRig("prisioneiro", false);
     this.prisioneiro.root.position.set(wx(NPCS.prisioneiro.x), 0, wz(NPCS.prisioneiro.y));
     this.prisioneiro.root.rotation.y = Math.PI;
@@ -1362,6 +1375,7 @@ export class Renderer3D {
       for (const o of chunk.objects) o.visible = visible;
     }
     if (this.marta) this.marta.root.visible = Math.hypot(wx(NPCS.marta.x) - px, wz(NPCS.marta.y) - pz) < 62;
+    if (this.trader) this.trader.root.visible = Math.hypot(wx(NPCS.mercador.x) - px, wz(NPCS.mercador.y) - pz) < 62;
     if (this.cage) this.cage.visible = Math.hypot(wx(NPCS.prisioneiro.x) - px, wz(NPCS.prisioneiro.y) - pz) < 62;
 
     // --- Kael
