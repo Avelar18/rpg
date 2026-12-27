@@ -274,6 +274,12 @@ function buildObstacles(): Obstacle[] {
     const x = 4480 + frontier() * (WORLD_W - 4560);
     const y = 80 + frontier() * (WORLD_H - 160);
     if (frontierRoutes.some((path) => routeDistance(x, y, path) < 150)) continue;
+    const reserved: [number, number, number][] = [
+      [5400, 720, 230], [8400, 1320, 270], [8450, 2780, 270],
+      [2500, 5600, 270], [7000, 5200, 270],
+      ...frontierHouses.map(([hx, hy]) => [hx, hy, 190] as [number, number, number]),
+    ];
+    if (reserved.some(([rx, ry, radius]) => Math.hypot(x - rx, y - ry) < radius)) continue;
     const roll = frontier();
     if (roll < 0.72) add({ kind: "tree", x, y, r: 20 + frontier() * 14, seed: 1300 + i });
     else if (roll < 0.93) add({ kind: "rock", x, y, r: 18 + frontier() * 30, seed: 2500 + i });
