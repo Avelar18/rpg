@@ -155,10 +155,11 @@ export class Renderer3D {
     const memory = nav.deviceMemory ?? 4;
     const cores = navigator.hardwareConcurrency || 4;
     if (software) this.quality = 0;
-    else if (mobile && (memory <= 4 || cores <= 6)) this.quality = 1;
+    else if (mobile && (memory <= 6 || cores <= 8)) this.quality = 1;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !software && this.quality > 0, powerPreference: "high-performance" });
     this.renderer.shadowMap.enabled = this.quality > 0;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;\n    this.renderer.info.autoReset = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.info.autoReset = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.18;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
