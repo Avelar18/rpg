@@ -29,7 +29,7 @@ export function runEngineQaSuite(): QaReport {
       });
     }
   };
-  const assert = (condition: unknown, message: string): asserts condition => {
+  const assert: (condition: unknown, message: string) => void = (condition, message) => {
     if (!condition) throw new Error(message);
   };
 
@@ -68,7 +68,7 @@ export function runEngineQaSuite(): QaReport {
   check("Especial consome energia e causa dano", () => {
     const game = new Game(newSave(), () => undefined);
     const target = game.enemies[0];
-    assert(target, "nenhum inimigo disponível para o teste");
+    if (!target) throw new Error("nenhum inimigo disponível para o teste");
     target.x = game.px + 70;
     target.y = game.py;
     target.homeX = target.x;
@@ -109,7 +109,10 @@ export function runEngineQaSuite(): QaReport {
     assert(sa.x === sb.x && sa.y === sb.y, "posições divergiram");
     assert(a.enemies.length === b.enemies.length, "quantidade de inimigos divergiu");
     for (let i = 0; i < a.enemies.length; i++) {
-      assert(a.enemies[i].x === b.enemies[i].x && a.enemies[i].y === b.enemies[i].y, `inimigo ${i} divergiu`);
+      const enemyA = a.enemies[i];
+      const enemyB = b.enemies[i];
+      if (!enemyA || !enemyB) throw new Error(`inimigo ${i} ausente`);
+      assert(enemyA.x === enemyB.x && enemyA.y === enemyB.y, `inimigo ${i} divergiu`);
     }
     return "jogador e inimigos reproduziram o mesmo estado";
   });
