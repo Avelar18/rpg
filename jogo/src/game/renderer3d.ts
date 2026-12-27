@@ -163,10 +163,10 @@ export class Renderer3D {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.info.autoReset = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.06;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 400);
-    this.scene.fog = new THREE.FogExp2(0x202333, 0.0082);
+    this.scene.fog = new THREE.FogExp2(0x242536, 0.0068);
     this.scene.background = new THREE.Color(0x11141f);
 
     // Em aparelhos no perfil mínimo, evita o custo do mapa de ambiente.
@@ -178,9 +178,9 @@ export class Renderer3D {
       pmrem.dispose();
     }
 
-    const hemi = new THREE.HemisphereLight(0x9aa8d8, 0x3a2b24, 1.22);
+    const hemi = new THREE.HemisphereLight(0xa8b4d1, 0x302a28, 1.12);
     this.scene.add(hemi);
-    this.sun = new THREE.DirectionalLight(0xffc58b, 2.25);
+    this.sun = new THREE.DirectionalLight(0xffd09a, 2.05);
     this.sunShadowQuality();
     const sc = this.sun.shadow.camera;
     sc.left = -27; sc.right = 27; sc.top = 27; sc.bottom = -27;
@@ -189,7 +189,7 @@ export class Renderer3D {
     this.sun.shadow.normalBias = 0.03;
     this.scene.add(this.sun, this.sun.target);
     // Preenchimento frio violeta do eclipse, sem sombra.
-    const fill = new THREE.DirectionalLight(0x9b83ef, 0.42);
+    const fill = new THREE.DirectionalLight(0x9b83ef, 0.5);
     fill.position.set(30, 40, 20);
     this.scene.add(fill);
     for (let i = 0; i < 3; i++) {
@@ -324,6 +324,9 @@ export class Renderer3D {
       fragmentShader: `varying vec3 vP; uniform vec3 top; uniform vec3 mid; uniform vec3 horizon;
         void main(){ float h = normalize(vP).y;
           vec3 c = h > 0.25 ? mix(mid, top, smoothstep(0.25, 0.85, h)) : mix(horizon, mid, smoothstep(-0.08, 0.25, h));
+          float ribbon = exp(-pow((h - (0.19 + 0.035 * sin(vP.x * 0.018 + vP.z * 0.012))), 2.0) / 0.0018);
+          float veil = 0.5 + 0.5 * sin(vP.x * 0.031 + vP.z * 0.017 + sin(vP.z * 0.009) * 2.0);
+          c += vec3(0.075, 0.045, 0.14) * ribbon * veil;
           gl_FragColor = vec4(c, 1.0); }`,
     });
     const sky = new THREE.Mesh(new THREE.SphereGeometry(320, 24, 16), skyMat);
@@ -380,7 +383,7 @@ export class Renderer3D {
 
   // Mapas PBR gerados localmente: sem downloads, licenças ou dependências.
   private makeGroundDetailMaps() {
-    const size = 256;
+    const size = this.quality === 2 ? 384 : 256;
     const noise = new Float32Array(size * size);
     let seed = 9137;
     const random = () => {
@@ -409,7 +412,7 @@ export class Renderer3D {
       normalImage.data[ni + 1] = Math.round((ny * 0.5 + 0.5) * 255);
       normalImage.data[ni + 2] = Math.round((nz * 0.5 + 0.5) * 255);
       normalImage.data[ni + 3] = 255;
-      const rough = 190 + Math.round((noise[i] as number) * 60);
+      const rough = 158 + Math.round((noise[i] as number) * 92);
       roughImage.data[ni] = rough;
       roughImage.data[ni + 1] = rough;
       roughImage.data[ni + 2] = rough;
@@ -497,8 +500,27 @@ export class Renderer3D {
       g.beginPath(); g.moveTo(x * px, 0); g.lineTo(x * px, 1400 * py); g.stroke();
     }
     for (let y = 0; y <= 1400; y += 100) {
-      g.beginPath(); g.moveTo(2000 * px, y * py); g.lineTo(W, y * py); g.stroke();
+      g.beginPath(); g.moveTo(2000 * px, y * py); g.lineTo(3600 * px, y * py); g.stroke();
     }
+      // Microdetalhes de superfície por bioma: cascalho, húmus, neve e cinza mineral.
+      const palette = r.id === "coroa-boreal"
+        ? ["rgba(225,238,245,0.23)", "rgba(119,148,164,0.2)", "rgba(53,68,80,0.18)"]
+        : r.id === "floresta" || r.id === "charco"
+          ? ["rgba(96,119,77,0.22)", "rgba(9,18,13,0.28)", "rgba(150,132,92,0.12)"]
+          : r.id === "costa-cinzas"
+            ? ["rgba(178,188,191,0.2)", "rgba(77,91,103,0.22)", "rgba(155,123,94,0.16)"]
+            : r.id === "terras-crepusculo"
+              ? ["rgba(165,124,190,0.2)", "rgba(79,60,105,0.22)", "rgba(188,143,99,0.14)"]
+              : ["rgba(174,164,142,0.16)", "rgba(10,12,18,0.24)", "rgba(125,112,91,0.2)"];
+      for (let i = 0; i < 1150; i++) {
+        const bx = (r.x + rnd() * r.w) * px;
+        const by = (r.y + rnd() * r.h) * py;
+        const radius = 0.6 + rnd() * 2.7;
+        g.fillStyle = palette[Math.floor(rnd() * palette.length)] as string;
+        g.beginPath();
+        g.ellipse(bx, by, radius * (0.7 + rnd()), radius * (0.35 + rnd() * 0.45), rnd() * Math.PI, 0, Math.PI * 2);
+        g.fill();
+      }
     // Praça da vila.
     g.fillStyle = "#2e2e38";
     g.beginPath();
@@ -510,9 +532,33 @@ export class Renderer3D {
       g.ellipse(650 * px, 2120 * py, r * px, r * 0.77 * py, 0, 0, Math.PI * 2);
       g.stroke();
     }
+    // Praças das novas cidades: piso de pedra com anéis e juntas radiais.
+    const townPlazas = [
+      { x: 2240, y: 4920, rx: 205, ry: 158, color: "#393a43" },
+      { x: 7040, y: 760, rx: 190, ry: 146, color: "#39434a" },
+      { x: 7660, y: 5660, rx: 210, ry: 162, color: "#3c3548" },
+    ];
+    for (const town of townPlazas) {
+      const cx = town.x * px, cy = town.y * py;
+      g.fillStyle = "rgba(7,9,14,0.45)";
+      g.beginPath(); g.ellipse(cx, cy, (town.rx + 15) * px, (town.ry + 15) * py, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = town.color;
+      g.beginPath(); g.ellipse(cx, cy, town.rx * px, town.ry * py, 0, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = "rgba(9,11,17,0.48)"; g.lineWidth = 1.4;
+      for (let ring = 48; ring < town.rx; ring += 42) {
+        g.beginPath(); g.ellipse(cx, cy, ring * px, ring * (town.ry / town.rx) * py, 0, 0, Math.PI * 2); g.stroke();
+      }
+      for (let spoke = 0; spoke < 16; spoke++) {
+        const a = spoke * Math.PI / 8;
+        g.beginPath();
+        g.moveTo(cx + Math.cos(a) * 26 * px, cy + Math.sin(a) * 26 * py);
+        g.lineTo(cx + Math.cos(a) * town.rx * px, cy + Math.sin(a) * town.ry * py);
+        g.stroke();
+      }
+    }
     // Estradas de terra/pedra.
     for (const path of PATHS) {
-      for (const [width, color] of [[118, "#33302c"], [92, "#3d3933"], [60, "#474138"]] as const) {
+      for (const [width, color] of [[142, "#211f20"], [124, "#302c29"], [92, "#3d3933"], [60, "#474138"]] as const) {
         g.strokeStyle = color;
         g.lineWidth = width * px;
         g.lineCap = "round";
@@ -553,7 +599,7 @@ export class Renderer3D {
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(WORLD_W * S, WORLD_H * S),
       new THREE.MeshStandardMaterial({
-        map: tex, normalMap: detail.normal, normalScale: new THREE.Vector2(0.34, 0.34),
+        map: tex, normalMap: detail.normal, normalScale: new THREE.Vector2(0.46, 0.46),
         roughnessMap: detail.roughness, roughness: 0.94, metalness: 0,
       }),
     );
@@ -1739,8 +1785,8 @@ export class Renderer3D {
 
     // --- Câmera inclinada atrás/acima, suave, sem blur feio
     const portrait = this.height > this.width;
-    const camH = portrait ? 20.5 : 15.5;
-    const camD = portrait ? 14 : 11.5;
+    const camH = portrait ? 18.5 : 13.8;
+    const camD = portrait ? 12.5 : 9.8;
     const desired = new THREE.Vector3(px, 1.1, pz);
     if (!this.camInit) {
       this.camTarget.copy(desired);
@@ -1753,7 +1799,7 @@ export class Renderer3D {
     const shakeY = (Math.random() - 0.5) * shakeAmt;
     this.camera.position.set(this.camTarget.x + shakeX, camH + shakeY, this.camTarget.z + camD);
     this.camera.lookAt(this.camTarget.x, 0.9, this.camTarget.z - 2.2);
-    const targetFov = view.dashTimer > 0 ? 57 : moveAmt > 0.75 ? 51.5 : 50;
+    const targetFov = view.dashTimer > 0 ? 54 : moveAmt > 0.75 ? 48.5 : 47;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = lerp(this.camera.fov, targetFov, Math.min(1, dt * 9));
       this.camera.updateProjectionMatrix();

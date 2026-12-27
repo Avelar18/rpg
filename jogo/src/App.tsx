@@ -763,87 +763,61 @@ export function App() {
             </div>
           )}
 
-          {/* HUD superior */}
+          {/* HUD RPG: atributos, progressão e navegação */}
           <div className="pointer-events-none absolute inset-x-0 top-0 pt-safe">
-            <div className="flex items-start gap-3 px-3 pt-2 sm:px-4">
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <span className="font-title flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#c9a227]/70 bg-black/70 text-sm font-bold text-[#f3d97b]">
-                    {snap?.level ?? 1}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="h-4 overflow-hidden rounded-sm border border-black/70 bg-black/60">
-                      <div
-                        className="h-full bg-gradient-to-r from-[#7f1d1d] to-[#dc2626] transition-[width] duration-200"
-                        style={{ width: `${snap ? (snap.hp / snap.maxHp) * 100 : 100}%` }}
-                      />
-                    </div>
-                    <div className="mt-1 h-2.5 overflow-hidden rounded-sm border border-black/70 bg-black/60">
-                      <div
-                        className="h-full bg-gradient-to-r from-[#5b21b6] to-[#a78bfa] transition-[width] duration-200"
-                        style={{ width: `${snap?.energy ?? 0}%` }}
-                      />
-                    </div>
-                    <div className="mt-1 h-1.5 overflow-hidden rounded-sm bg-black/60">
-                      <div
-                        className="h-full bg-[#60a5fa] transition-[width] duration-200"
-                        style={{ width: `${snap ? Math.min(100, (snap.xp / snap.xpNext) * 100) : 0}%` }}
-                      />
-                    </div>
+            <div className="hud-layout flex items-start justify-between gap-3 px-3 pt-3 sm:px-5">
+              <section className="hud-panel hud-player min-w-0">
+                <div className="flex items-center gap-3">
+                  <div className="hud-level">
+                    <span>NÍVEL</span>
+                    <strong>{snap?.level ?? 1}</strong>
                   </div>
-                  <span className="shrink-0 text-sm font-semibold text-[#f5f0e1] drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
-                    {snap?.hp ?? 0}/{snap?.maxHp ?? 0}
-                  </span>
+                  <div className="hud-vitals min-w-0 flex-1">
+                    <div className="hud-meter-label"><span>VIDA</span><strong>{snap?.hp ?? 0} <i>/</i> {snap?.maxHp ?? 0}</strong></div>
+                    <div className="hud-meter hud-health"><span style={{ width: `${snap ? Math.max(0, Math.min(100, (snap.hp / Math.max(1, snap.maxHp)) * 100)) : 100}%` }} /></div>
+                    <div className="hud-meter-label hud-energy-label"><span>ENERGIA</span><strong>{Math.round(snap?.energy ?? 0)}%</strong></div>
+                    <div className="hud-meter hud-energy"><span style={{ width: `${Math.max(0, Math.min(100, snap?.energy ?? 0))}%` }} /></div>
+                    <div className="hud-meter hud-xp" aria-label="Experiência">
+                      <span style={{ width: `${snap ? Math.max(0, Math.min(100, (snap.xp / Math.max(1, snap.xpNext)) * 100)) : 0}%` }} />
+                    </div>
+                    <div className="hud-xp-label"><span>EXPERIÊNCIA</span><strong>{snap?.xp ?? 0} / {snap?.xpNext ?? 0} XP</strong></div>
+                  </div>
                 </div>
-                <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm text-[#e8e0cc] drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
-                  <span aria-label="Ouro" className="hud-stat"><Glyph name="coin" /> {snap?.gold ?? 0}</span>
-                  <span aria-label="Poções" className="hud-stat"><Glyph name="potion" /> {snap?.potions ?? 0}</span>
-                  {snap?.hasKey && <span aria-label="Chave de Osso" className="hud-stat"><Glyph name="key" /> Chave de Osso</span>}
-                  {snap && snap.combo >= 3 && (
-                    <span className="font-title font-bold text-[#f3d97b]">{snap.combo}× combo</span>
-                  )}
+                <div className="hud-resources">
+                  <span className="hud-stat"><Glyph name="coin" /> {snap?.gold ?? 0} <small>OURO</small></span>
+                  <span className="hud-stat"><Glyph name="potion" /> {snap?.potions ?? 0} <small>POÇÕES</small></span>
+                  <span className="hud-stat"><Glyph name="sword" /> {snap?.kills ?? 0} <small>DERROTADOS</small></span>
+                  {snap?.hasKey && <span className="hud-stat hud-key"><Glyph name="key" /> CHAVE DE OSSO</span>}
+                  {snap && snap.combo >= 3 && <span className="hud-combo">{snap.combo}× COMBO</span>}
                 </div>
-              </div>
+              </section>
 
-              <button type="button" aria-label="Abrir inventário" className="inventory-trigger"
-              onClick={() => { setShowInventory(true); if (gameRef.current) gameRef.current.paused = true; }}>
-              <Glyph name="key" /> <span>INVENTÁRIO</span> <kbd>I</kbd>
-            </button>
-            {/* minimapa */}
-              <div className="shrink-0">
-                <canvas
-                  ref={minimapRef}
-                  width={132}
-                  height={96}
-                  className="minimap rounded-md border border-[#c9a227]/50 bg-black/70"
-                  aria-label="Minimapa do mundo"
-                />
-                <p className="mt-0.5 text-center text-[11px] tracking-wide text-[#cdd3e4] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
-                  {snap?.region ?? ""}
-                </p>
-              </div>
+              <section className="hud-side pointer-events-auto flex shrink-0 flex-col items-end gap-2">
+                <button type="button" aria-label="Abrir inventário" className="inventory-trigger"
+                  onClick={() => { setShowInventory(true); if (gameRef.current) gameRef.current.paused = true; }}>
+                  <Glyph name="key" /> <span>INVENTÁRIO</span> <kbd>I</kbd>
+                </button>
+                <div className="hud-map-panel">
+                  <canvas ref={minimapRef} width={160} height={112} className="minimap" aria-label="Minimapa do mundo" />
+                  <p className="hud-region">{snap?.region ?? "Valdris"}</p>
+                </div>
+              </section>
             </div>
 
-            {/* objetivo */}
+            {/* objetivo principal */}
             {objective && objective.stage !== "vitoria" && (
-              <div className="mx-auto mt-1 w-fit max-w-[92vw] rounded-md border border-[#c9a227]/40 bg-black/55 px-3 py-1.5 text-center">
-                <p className="font-title text-sm font-bold text-[#f3d97b]">◆ {objective.title}</p>
-                {objective.hint && <p className="text-xs text-[#cdd3e4]">{objective.hint}</p>}
+              <div className="hud-objective mx-auto mt-2 w-fit max-w-[min(560px,78vw)]">
+                <span className="hud-objective-kicker">JORNADA ATUAL</span>
+                <p className="font-title text-sm font-bold text-[#f3d97b]">{objective.title}</p>
+                {objective.hint && <p className="text-xs text-[#d6d0c3]">{objective.hint}</p>}
               </div>
             )}
 
-            {/* barra do chefão */}
+            {/* encontro de chefe */}
             {snap?.bossHp !== null && snap?.bossHp !== undefined && (
-              <div className="mx-auto mt-2 w-[min(560px,92vw)]">
-                <p className="font-display text-center text-base text-[#e9d5ff] drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]">
-                  Malachar, o Arauto do Eclipse
-                </p>
-                <div className="mt-1 h-3.5 overflow-hidden rounded-sm border border-[#a78bfa]/60 bg-black/70">
-                  <div
-                    className="h-full bg-gradient-to-r from-[#4c1d95] via-[#7c3aed] to-[#b91c1c] transition-[width] duration-200"
-                    style={{ width: `${snap.bossHp * 100}%` }}
-                  />
-                </div>
+              <div className="hud-boss mx-auto mt-2 w-[min(560px,78vw)]">
+                <p className="font-display text-center text-base text-[#e9d5ff]">Malachar, o Arauto do Eclipse</p>
+                <div className="hud-meter hud-boss-meter"><span style={{ width: `${Math.max(0, Math.min(100, snap.bossHp * 100))}%` }} /></div>
               </div>
             )}
           </div>

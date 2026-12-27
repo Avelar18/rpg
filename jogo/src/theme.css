@@ -218,3 +218,85 @@ button:focus-visible { outline: 2px solid #f3d97b; outline-offset: 3px; }
   background: linear-gradient(145deg, rgba(20,25,36,.98), rgba(8,11,18,.98));
   box-shadow: 0 26px 90px rgba(0,0,0,.72), inset 0 1px rgba(255,255,255,.045);
 }
+
+
+/* HUD de RPG: hierarquia visual e métricas legíveis sem cobrir a ação. */
+.hud-layout { align-items:flex-start; }
+.hud-panel {
+  width:min(430px,52vw); padding:10px 12px 8px;
+  border:1px solid rgba(210,181,105,.46);
+  background:linear-gradient(145deg,rgba(12,16,25,.91),rgba(7,9,15,.78));
+  box-shadow:0 10px 28px rgba(0,0,0,.42),inset 0 1px rgba(255,255,255,.055);
+  backdrop-filter:blur(9px); border-radius:5px 5px 12px 5px;
+}
+.hud-level {
+  width:48px;height:52px;flex:0 0 48px;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;border:1px solid rgba(211,179,91,.7);
+  background:linear-gradient(145deg,#2c2619,#11141c); color:#f1d37a;
+  clip-path:polygon(50% 0,100% 17%,100% 82%,50% 100%,0 82%,0 17%);
+}
+.hud-level span {font:8px var(--font-title);letter-spacing:.1em;color:#c9b77f}
+.hud-level strong {font:700 23px var(--font-title);line-height:1.1}
+.hud-vitals {display:flex;flex-direction:column;gap:3px}
+.hud-meter-label,.hud-xp-label {display:flex;justify-content:space-between;align-items:center;gap:8px;font:8px var(--font-title);letter-spacing:.13em;color:#b9b4aa}
+.hud-meter-label strong,.hud-xp-label strong {font:600 9px var(--font-title);letter-spacing:.04em;color:#f0e8d8;white-space:nowrap}
+.hud-meter-label i {font-style:normal;color:#777}
+.hud-meter {height:7px;overflow:hidden;background:rgba(0,0,0,.72);border:1px solid rgba(255,255,255,.1);border-radius:2px}
+.hud-meter span {display:block;height:100%;transition:width .18s ease}
+.hud-health span {background:linear-gradient(90deg,#7f1d1d,#dc4545 70%,#f18b69);box-shadow:0 0 9px rgba(220,69,69,.35)}
+.hud-energy-label {margin-top:2px}
+.hud-energy span {background:linear-gradient(90deg,#433078,#8b6be0 70%,#c4a5ff)}
+.hud-xp {height:3px;border:0;background:rgba(0,0,0,.65)}
+.hud-xp span {background:linear-gradient(90deg,#9b762d,#f1d37a);box-shadow:0 0 7px rgba(241,211,122,.3)}
+.hud-xp-label {font-size:7px;letter-spacing:.1em;color:#a9a39a}
+.hud-xp-label strong {font-size:8px;color:#d9cda9}
+.hud-resources {display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:7px;padding-top:6px;border-top:1px solid rgba(201,169,87,.2)}
+.hud-resources .hud-stat {gap:4px;font:600 11px var(--font-title);color:#f0e7d5}
+.hud-resources .hud-stat svg {width:13px;height:13px;color:#e1c46d}
+.hud-resources .hud-stat small {font:7px var(--font-title);letter-spacing:.08em;color:#aaa394}
+.hud-key {color:#f1d37a!important}
+.hud-combo {font:700 9px var(--font-title);letter-spacing:.08em;color:#f2d37a;text-shadow:0 0 12px rgba(242,211,122,.5)}
+.hud-side {min-width:118px}
+.hud-map-panel {padding:4px;border:1px solid rgba(210,181,105,.5);background:rgba(7,10,16,.88);box-shadow:0 8px 22px rgba(0,0,0,.42);border-radius:4px}
+.game-root .minimap {display:block;width:160px;height:112px;border:0;border-radius:2px;box-shadow:none;background:rgba(7,10,16,.94)}
+.hud-region {max-width:160px;padding:4px 2px 1px;text-align:center;color:#d8c99f;font:8px var(--font-title);letter-spacing:.13em;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hud-objective {padding:6px 16px 7px;text-align:center;border:1px solid rgba(201,169,87,.34);border-top-color:rgba(226,198,119,.7);background:linear-gradient(90deg,rgba(7,9,15,.04),rgba(7,9,15,.82) 18%,rgba(7,9,15,.82) 82%,rgba(7,9,15,.04));text-shadow:0 2px 8px #000}
+.hud-objective-kicker {display:block;margin-bottom:2px;font:7px var(--font-title);letter-spacing:.24em;color:#b9a66f}
+.hud-boss {padding:5px 12px 7px;border:1px solid rgba(167,139,250,.42);background:rgba(12,8,20,.78);box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.hud-boss-meter {height:9px;margin-top:4px;border-color:rgba(167,139,250,.4)}
+.hud-boss-meter span {background:linear-gradient(90deg,#3b176e,#8454cf 60%,#d36b77);box-shadow:0 0 10px rgba(139,92,246,.42)}
+.inventory-trigger {pointer-events:auto; margin:0; min-height:31px; padding:6px 9px; border-radius:3px; box-shadow:0 4px 12px rgba(0,0,0,.3)}
+@media (max-height:540px) and (orientation:landscape) {
+  .hud-layout {padding-top:7px}
+  .hud-panel {width:min(390px,48vw);padding:7px 9px 6px}
+  .hud-level {width:40px;height:44px;flex-basis:40px}
+  .hud-level strong {font-size:19px}
+  .hud-resources {gap:8px;margin-top:5px;padding-top:4px}
+  .hud-resources .hud-stat {font-size:9px}
+  .hud-map-panel {padding:3px}
+  .game-root .minimap {width:112px;height:78px}
+  .hud-region {max-width:112px;font-size:7px}
+  .inventory-trigger {min-height:27px;padding:4px 7px;font-size:8px}
+  .hud-objective {margin-top:4px;padding:4px 12px}
+  .hud-objective p {font-size:11px;line-height:1.25}
+}
+@media (max-width:720px) and (orientation:landscape) {
+  .hud-panel {width:min(360px,47vw)}
+  .hud-side {min-width:100px}
+  .game-root .minimap {width:104px;height:72px}
+  .hud-region {max-width:104px}
+  .hud-resources {gap:7px}
+  .hud-resources .hud-stat small {display:none}
+}
+@media (max-width:520px) and (orientation:landscape) {
+  .hud-layout {gap:6px;padding-left:7px;padding-right:7px}
+  .hud-panel {width:calc(100vw - 142px);padding:6px}
+  .hud-side {min-width:94px;gap:4px}
+  .game-root .minimap {width:88px;height:62px}
+  .hud-region {max-width:88px;font-size:6px}
+  .inventory-trigger {font-size:7px;padding:3px 5px}
+  .hud-level {width:34px;height:38px;flex-basis:34px}
+  .hud-level strong {font-size:16px}
+  .hud-resources .hud-stat {font-size:8px}
+  .hud-meter {height:6px}
+}
