@@ -521,7 +521,7 @@ export class Renderer3D {
       cz /= chunk.length;
       for (const mesh of meshes) {
         const inst = new THREE.InstancedMesh(mesh.geometry, mesh.material, chunk.length);
-        inst.castShadow = castShadow;
+        inst.castShadow = castShadow && this.quality === 2;
         inst.receiveShadow = true;
         chunk.forEach((p, i) => {
           e.set(0, p.rotY, 0);
@@ -618,13 +618,13 @@ export class Renderer3D {
     }
 
     this.addInstanced("casa", houses, true);
-    this.addInstanced("lapideRedonda", tombs[0] ?? []);
-    this.addInstanced("lapideCruz", tombs[1] ?? []);
-    this.addInstanced("lapideObelisco", [...(tombs[2] ?? []), ...obelisks]);
-    this.addInstanced("arvoreA", trees[0] ?? []);
-    this.addInstanced("arvoreB", trees[1] ?? []);
-    this.addInstanced("arvoreC", trees[2] ?? []);
-    this.addInstanced("rochas", rocks);
+    this.addInstanced("lapideRedonda", tombs[0] ?? [], true);
+    this.addInstanced("lapideCruz", tombs[1] ?? [], true);
+    this.addInstanced("lapideObelisco", [...(tombs[2] ?? []), ...obelisks], true);
+    this.addInstanced("arvoreA", trees[0] ?? [], true);
+    this.addInstanced("arvoreB", trees[1] ?? [], true);
+    this.addInstanced("arvoreC", trees[2] ?? [], true);
+    this.addInstanced("rochas", rocks, true);
     this.addInstanced(
       "tocha",
       TORCHES.map((t) => ({ x: t.x, y: t.y, rotY: rnd() * 6.3, sx: 0.92, sy: 0.92, sz: 0.92 })),
