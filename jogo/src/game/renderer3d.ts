@@ -130,6 +130,7 @@ export class Renderer3D {
   private projPool: THREE.Mesh[] = [];
   private dropPool: THREE.Group[] = [];
   private particlePoints: THREE.Points | null = null;
+  private slashArc: THREE.Mesh | null = null;
   private floaters: { sprite: THREE.Sprite; text: string }[] = [];
   private chunkCulling: { objects: THREE.Object3D[]; cx: number; cz: number }[] = [];
   private fpsAcc = 0;
@@ -1168,6 +1169,17 @@ export class Renderer3D {
     );
     this.particlePoints.frustumCulled = false;
     this.scene.add(this.particlePoints);
+
+    // Arco de lâmina translúcido: leitura visual clara do alcance e do timing do combo.
+    const slashMaterial = new THREE.MeshBasicMaterial({
+      color: 0xf3d97b, transparent: true, opacity: 0.72,
+      depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    });
+    this.slashArc = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.055, 7, 36, Math.PI * 1.18), slashMaterial);
+    this.slashArc.rotation.x = -Math.PI / 2;
+    this.slashArc.visible = false;
+    this.slashArc.renderOrder = 5;
+    this.scene.add(this.slashArc);
     // Textos flutuantes (dano, ouro) como sprites.
     for (let i = 0; i < 24; i++) {
       const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false }));
@@ -1343,6 +1355,20 @@ export class Renderer3D {
       phase: 0,
     });
     this.setFlash(kael, clamp(view.hurtFlash / 0.35, 0, 1) * 0.8, 0xb91c1c);
+
+    if (this.slashArc) {
+      const specialActive = view.specialTimer > 0;
+      const attackActive = view.swingTimer > 0;
+      this.slashArc.visible = specialActive || attackActive;
+      if (this.slashArc.visible) {
+        const progress = specialActive ? 1 - view.specialTimer / 0.45 : 1 - view.swingTimer / 0.26;
+        this.slashArc.position.set(px + Math.cos(game.angle) * 0.72, 0.92, pz + Math.sin(game.angle) * 0.72);
+        this.slashArc.rotation.set(-Math.PI / 2, -game.angle + progress * (specialActive ? Math.PI * 2 : 1.25), 0);
+        const size = specialActive ? 1.75 : view.swingStep === 2 ? 1.45 : 1.08;
+        this.slashArc.scale.setScalar(size * (0.82 + Math.sin(progress * Math.PI) * 0.24));
+        (this.slashArc.material as THREE.MeshBasicMaterial).opacity = (specialActive ? 0.5 : 0.78) * (0.4 + Math.sin(progress * Math.PI) * 0.6);
+      }
+    }
 
     // --- NPCs
     if (this.marta) {
