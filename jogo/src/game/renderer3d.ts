@@ -159,7 +159,7 @@ export class Renderer3D {
     this.renderer.shadowMap.enabled = this.quality > 0;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.34;
+    this.renderer.toneMappingExposure = 1.18;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 400);
     this.scene.fog = new THREE.FogExp2(0x1a1e2e, 0.0105);
@@ -367,6 +367,55 @@ export class Renderer3D {
     this.scene.add(stars);
   }
 
+  // Mapas PBR gerados localmente: sem downloads, licenças ou dependências.
+  private makeGroundDetailMaps() {
+    const size = 256;
+    const noise = new Float32Array(size * size);
+    let seed = 9137;
+    const random = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < noise.length; i++) noise[i] = random();
+    const normalCanvas = document.createElement("canvas");
+    const roughCanvas = document.createElement("canvas");
+    normalCanvas.width = normalCanvas.height = roughCanvas.width = roughCanvas.height = size;
+    const ng = normalCanvas.getContext("2d") as CanvasRenderingContext2D;
+    const rg = roughCanvas.getContext("2d") as CanvasRenderingContext2D;
+    const normalImage = ng.createImageData(size, size);
+    const roughImage = rg.createImageData(size, size);
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const i = y * size + x;
+      const left = noise[y * size + ((x + size - 1) % size)] as number;
+      const right = noise[y * size + ((x + 1) % size)] as number;
+      const up = noise[((y + size - 1) % size) * size + x] as number;
+      const down = noise[((y + 1) % size) * size + x] as number;
+      const nx = clamp((left - right) * 1.8, -0.7, 0.7);
+      const ny = clamp((up - down) * 1.8, -0.7, 0.7);
+      const nz = Math.sqrt(Math.max(0.05, 1 - nx * nx - ny * ny));
+      const ni = i * 4;
+      normalImage.data[ni] = Math.round((nx * 0.5 + 0.5) * 255);
+      normalImage.data[ni + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      normalImage.data[ni + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      normalImage.data[ni + 3] = 255;
+      const rough = 190 + Math.round((noise[i] as number) * 60);
+      roughImage.data[ni] = rough;
+      roughImage.data[ni + 1] = rough;
+      roughImage.data[ni + 2] = rough;
+      roughImage.data[ni + 3] = 255;
+    }
+    ng.putImageData(normalImage, 0, 0);
+    rg.putImageData(roughImage, 0, 0);
+    const normal = new THREE.CanvasTexture(normalCanvas);
+    const roughness = new THREE.CanvasTexture(roughCanvas);
+    for (const texture of [normal, roughness]) {
+      texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+      texture.repeat.set(10, 8);
+      texture.anisotropy = Math.min(this.quality === 2 ? 8 : 4, this.renderer.capabilities.getMaxAnisotropy());
+    }
+    return { normal, roughness };
+  }
+
   // ---- chão com textura procedural (regiões, estradas, ruído) -------------
   private buildGround() {
     const W = 1440;
@@ -452,9 +501,13 @@ export class Renderer3D {
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;
+    const detail = this.makeGroundDetailMaps();
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(WORLD_W * S, WORLD_H * S),
-      new THREE.MeshStandardMaterial({ map: tex, bumpMap: tex, bumpScale: 0.6, roughness: 0.96, metalness: 0 }),
+      new THREE.MeshStandardMaterial({
+        map: tex, normalMap: detail.normal, normalScale: new THREE.Vector2(0.34, 0.34),
+        roughnessMap: detail.roughness, roughness: 0.94, metalness: 0,
+      }),
     );
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
@@ -470,9 +523,10 @@ export class Renderer3D {
     this.scene.add(outer);
 
     // Poças: rugosidade ~0, espelham o eclipse (brilho violeta + reflexo falso).
-    const puddleMat = new THREE.MeshStandardMaterial({
-      color: 0x1a2036, roughness: 0.05, metalness: 0.55, envMapIntensity: 1.6,
-      emissive: 0x2a1a4d, emissiveIntensity: 0.35,
+    const puddleMat = new THREE.MeshPhysicalMaterial({
+      color: 0x1a2036, roughness: 0.035, metalness: 0.42, envMapIntensity: 2.1,
+      clearcoat: 1, clearcoatRoughness: 0.025,
+      emissive: 0x2a1a4d, emissiveIntensity: 0.22,
     });
     const ringTex = this.glowTexture("rgba(190,150,255,0.9)", "rgba(120,70,220,0)");
     for (const p of PUDDLES) {
@@ -627,6 +681,40 @@ export class Renderer3D {
     this.addInstanced("arvoreB", trees[1] ?? [], true);
     this.addInstanced("arvoreC", trees[2] ?? [], true);
     this.addInstanced("rochas", rocks, true);
+
+    // Oclusão de contato estilizada sob copas e troncos: barata e estável no mobile.
+    const contactTexture = this.glowTexture("rgba(3,4,9,0.62)", "rgba(3,4,9,0)");
+    const contactMaterial = new THREE.SpriteMaterial({
+      map: contactTexture, transparent: true, opacity: 0.72, depthWrite: false,
+      color: 0x777b8d,
+    });
+    for (const group of trees) for (const tree of group) {
+      const contact = new THREE.Sprite(contactMaterial);
+      contact.position.set(wx(tree.x), 0.035, wz(tree.y));
+      const radius = 1.9 * Math.max(tree.sx, tree.sz);
+      contact.scale.set(radius * 2.2, radius * 1.65, 1);
+      contact.renderOrder = 1;
+      this.scene.add(contact);
+    }
+
+    // Feixes atmosféricos do eclipse. Geometria transparente, sem pós-processamento caro.
+    if (this.quality > 0) {
+      const beamMaterial = new THREE.MeshBasicMaterial({
+        color: 0xb9a2ff, transparent: true, opacity: this.quality === 2 ? 0.055 : 0.025,
+        depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+      });
+      const beamSpecs = [
+        { x: 2850, y: 300, h: 13, r: 3.8, rot: -0.12 },
+        { x: 2850, y: 1280, h: 11, r: 3.0, rot: 0.08 },
+      ];
+      for (const spec of beamSpecs) {
+        const beam = new THREE.Mesh(new THREE.ConeGeometry(spec.r, spec.h, 24, 1, true), beamMaterial);
+        beam.position.set(wx(spec.x) - 1.8, spec.h * 0.52, wz(spec.y) - 1.2);
+        beam.rotation.z = spec.rot;
+        beam.renderOrder = 2;
+        this.scene.add(beam);
+      }
+    }
     this.addInstanced(
       "tocha",
       TORCHES.map((t) => ({ x: t.x, y: t.y, rotY: rnd() * 6.3, sx: 0.92, sy: 0.92, sz: 0.92 })),
