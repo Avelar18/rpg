@@ -2163,10 +2163,10 @@ export class Renderer3D {
 
     // --- Câmera inclinada atrás/acima, suave, sem blur feio
     const portrait = this.height > this.width;
-    const camH = portrait ? 13.4 : 9.6;
-    const camD = portrait ? 8.6 : 6.4;
+    const camH = portrait ? 10.8 : 7.8;
+    const camD = portrait ? 6.7 : 4.9;
     const lookAhead = view.dashTimer > 0 ? 1.6 : 0.8;
-    const desired = new THREE.Vector3(px + game.moveX * lookAhead, 1.1, pz + game.moveY * lookAhead);
+    const desired = new THREE.Vector3(px + game.moveX * lookAhead, 1.18, pz + game.moveY * lookAhead);
     if (!this.camInit) {
       this.camTarget.copy(desired);
       this.camInit = true;
@@ -2177,8 +2177,8 @@ export class Renderer3D {
     const shakeX = (Math.random() - 0.5) * shakeAmt;
     const shakeY = (Math.random() - 0.5) * shakeAmt;
     this.camera.position.set(this.camTarget.x + shakeX, camH + shakeY, this.camTarget.z + camD);
-    this.camera.lookAt(this.camTarget.x, 1.05, this.camTarget.z - 1.65);
-    const targetFov = view.dashTimer > 0 ? 49 : view.specialTimer > 0 ? 46.5 : moveAmt > 0.75 ? 44 : 42.5;
+    this.camera.lookAt(this.camTarget.x, 1.22, this.camTarget.z - 1.05);
+    const targetFov = view.dashTimer > 0 ? 46.5 : view.specialTimer > 0 ? 43 : moveAmt > 0.75 ? 41.5 : 40;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = lerp(this.camera.fov, targetFov, Math.min(1, dt * 9));
       this.camera.updateProjectionMatrix();
