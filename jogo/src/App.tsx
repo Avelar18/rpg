@@ -55,6 +55,7 @@ export function App() {
   const [victory, setVictory] = useState(false);
   const [paused, setPaused] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [showInventory, setShowInventory] = useState(false);
   const [confirmNew, setConfirmNew] = useState(false);
   const [mutedUi, setMutedUi] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -466,7 +467,8 @@ export function App() {
       if (key === "k" || key === "x") game.queueSpecial();
       if (key === "q" || key === "h") game.queuePotion();
       if (key === "e" || key === "f") doInteractRef.current();
-      if (key === "escape" || key === "p") togglePauseRef.current();
+      if (key === "i" || key === "tab") { ev.preventDefault(); setShowInventory((open) => !open); game.paused = !showInventory; }
+      if (key === "escape" || key === "p") { if (showInventory) { setShowInventory(false); game.paused = false; } else togglePauseRef.current(); }
     };
     const up = (ev: KeyboardEvent) => {
       const key = ev.key.toLowerCase();
@@ -478,7 +480,7 @@ export function App() {
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
     };
-  }, [screen]);
+  }, [screen, showInventory]);;
 
   const togglePause = useCallback(() => {
     const game = gameRef.current;
@@ -774,7 +776,11 @@ export function App() {
                 </div>
               </div>
 
-              {/* minimapa */}
+              <button type="button" aria-label="Abrir inventário" className="inventory-trigger"
+              onClick={() => { setShowInventory(true); if (gameRef.current) gameRef.current.paused = true; }}>
+              <Glyph name="key" /> <span>INVENTÁRIO</span> <kbd>I</kbd>
+            </button>
+            {/* minimapa */}
               <div className="shrink-0">
                 <canvas
                   ref={minimapRef}
@@ -1051,6 +1057,37 @@ export function App() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {showInventory && screen === "game" && snap && (
+        <div className="absolute inset-0 z-[70] flex items-center justify-center bg-[#05070b]/80 p-4 backdrop-blur-sm">
+          <section className="inventory-panel w-full max-w-3xl p-5 sm:p-7" role="dialog" aria-modal="true" aria-label="Inventário de Kael">
+            <div className="flex items-start justify-between border-b border-[#c7a957]/30 pb-4">
+              <div><p className="font-title text-[10px] tracking-[.3em] text-[#c9a957]">PERTENCES DO EXILADO</p><h2 className="mt-1 font-display text-3xl text-[#f1e7d2]">Inventário</h2></div>
+              <button type="button" className="btn-combat h-10 w-10" onClick={() => { setShowInventory(false); if (gameRef.current) gameRef.current.paused = false; }} aria-label="Fechar inventário">×</button>
+            </div>
+            <div className="mt-5 grid gap-5 sm:grid-cols-[1.1fr_.9fr]">
+              <div><h3 className="inventory-heading">MOCHILA</h3><div className="mt-3 grid grid-cols-2 gap-3">
+                <div className="inventory-slot"><Glyph name="coin"/><b>{snap.gold}</b><span>Ouro</span></div>
+                <div className="inventory-slot"><Glyph name="potion"/><b>{snap.potions}</b><span>Poções de cura</span></div>
+                <div className="inventory-slot"><Glyph name="key"/><b>{snap.hasKey ? "1" : "0"}</b><span>Chave de Osso</span></div>
+                <div className="inventory-slot"><Glyph name="shield"/><b>{snap.kills}</b><span>Inimigos derrotados</span></div>
+              </div><p className="mt-3 text-xs leading-relaxed text-[#aeb4c1]">Itens de missão são mantidos separadamente. Baús saqueados permanecem registrados no progresso.</p></div>
+              <div><h3 className="inventory-heading">ATRIBUTOS</h3><div className="mt-3 space-y-2">
+                <div className="inventory-stat"><span>Nível</span><b>{snap.level}</b></div>
+                <div className="inventory-stat"><span>Vida</span><b>{snap.hp} / {snap.maxHp}</b></div>
+                <div className="inventory-stat"><span>Energia</span><b>{snap.energy} / 100</b></div>
+                <div className="inventory-stat"><span>Combo atual</span><b>{snap.combo}×</b></div>
+                <div className="inventory-stat"><span>Região</span><b>{snap.region}</b></div>
+              </div><h3 className="inventory-heading mt-5">EQUIPAMENTO</h3><div className="mt-3 space-y-2 text-sm text-[#d8d0c1]">
+                <div className="inventory-stat"><span>Arma</span><b>{gameRef.current?.save.choices.marta === "lamina" ? "Lâmina reforjada" : "Espada do exílio"}</b></div>
+                <div className="inventory-stat"><span>Armadura</span><b>{gameRef.current?.save.choices.marta === "armadura" ? "Placas reforçadas" : "Armadura de viagem"}</b></div>
+                <div className="inventory-stat"><span>Relíquia</span><b>{gameRef.current?.save.choices.altar === "sangue" ? "Pacto de Sangue" : gameRef.current?.save.choices.altar === "misericordia" ? "Bênção da Aurora" : "Nenhuma"}</b></div>
+              </div></div>
+            </div>
+            <div className="mt-5 flex justify-end border-t border-[#c7a957]/20 pt-4"><span className="text-xs tracking-wider text-[#9da2ae]">PRESSIONE I OU ESC PARA VOLTAR À JORNADA</span></div>
+          </section>
         </div>
       )}
 
