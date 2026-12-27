@@ -163,10 +163,10 @@ export class Renderer3D {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.info.autoReset = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.12;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 400);
-    this.scene.fog = new THREE.FogExp2(0x242536, 0.0068);
+    this.scene.fog = new THREE.FogExp2(0x252a3a, 0.0059);
     this.scene.background = new THREE.Color(0x11141f);
 
     // Em aparelhos no perfil mínimo, evita o custo do mapa de ambiente.
@@ -178,9 +178,9 @@ export class Renderer3D {
       pmrem.dispose();
     }
 
-    const hemi = new THREE.HemisphereLight(0xa8b4d1, 0x302a28, 1.12);
+    const hemi = new THREE.HemisphereLight(0xb9c8df, 0x292b2c, 1.28);
     this.scene.add(hemi);
-    this.sun = new THREE.DirectionalLight(0xffd09a, 2.05);
+    this.sun = new THREE.DirectionalLight(0xffd6a2, 2.25);
     this.sunShadowQuality();
     const sc = this.sun.shadow.camera;
     sc.left = -27; sc.right = 27; sc.top = 27; sc.bottom = -27;
@@ -189,7 +189,7 @@ export class Renderer3D {
     this.sun.shadow.normalBias = 0.03;
     this.scene.add(this.sun, this.sun.target);
     // Preenchimento frio violeta do eclipse, sem sombra.
-    const fill = new THREE.DirectionalLight(0x9b83ef, 0.5);
+    const fill = new THREE.DirectionalLight(0x9b91df, 0.34);
     fill.position.set(30, 40, 20);
     this.scene.add(fill);
     for (let i = 0; i < 3; i++) {
@@ -512,15 +512,27 @@ export class Renderer3D {
       }
       g.globalAlpha = 1;
     }
-    // Lajes da catedral.
-    g.strokeStyle = "rgba(10,12,20,0.55)";
-    g.lineWidth = 2;
-    for (let x = 2000; x <= 3600; x += 100) {
-      g.beginPath(); g.moveTo(x * px, 0); g.lineTo(x * px, 1400 * py); g.stroke();
+    // Lajes irregulares da Catedral: juntas quebradas, sem grade rígida.
+    g.save();
+    g.beginPath(); g.rect(2000 * px, 0, 1600 * px, 1400 * py); g.clip();
+    g.strokeStyle = "rgba(8,11,19,0.48)";
+    g.lineWidth = 1.35;
+    for (let row = 0; row < 15; row++) {
+      const y = row * 96 + 18;
+      g.beginPath(); g.moveTo(2000 * px, y * py);
+      let x = 2000;
+      while (x < 3600) {
+        x += 95 + ((row * 37 + Math.floor(x / 95) * 19) % 42);
+        g.lineTo(Math.min(3600, x) * px, (y + ((row % 2) ? 8 : -6)) * py);
+      }
+      g.stroke();
+      for (let col = 0; col < 16; col++) {
+        const sx = 2020 + col * 102 + (row % 2) * 46;
+        const sy = y + ((col * 13 + row * 7) % 38);
+        g.beginPath(); g.moveTo(sx * px, sy * py); g.lineTo((sx + 18 + (col % 4) * 7) * px, (sy + 12) * py); g.stroke();
+      }
     }
-    for (let y = 0; y <= 1400; y += 100) {
-      g.beginPath(); g.moveTo(2000 * px, y * py); g.lineTo(3600 * px, y * py); g.stroke();
-    }
+    g.restore();
     // Praça da vila.
     g.fillStyle = "#2e2e38";
     g.beginPath();
@@ -830,6 +842,36 @@ export class Renderer3D {
       const plazaLight = new THREE.PointLight(town.tint, 7, 15, 2);
       plazaLight.position.set(wx(town.x), 3.1, wz(town.y));
       this.scene.add(plazaLight);
+
+      // Silhueta própria de cada assentamento: cais mercantil, menires boreais e obeliscos rúnicos.
+      if (townIndex === 0) {
+        const awning = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.12, 1.55), new THREE.MeshStandardMaterial({ color: 0x8b4932, roughness: 0.9 }));
+        awning.position.set(wx(town.x - 3.1 * 40), 2.05, wz(town.y + 1.8 * 40));
+        awning.castShadow = true; this.scene.add(awning);
+        for (let crate = 0; crate < 3; crate++) {
+          const box = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.58, 0.62), timber);
+          box.position.set(wx(town.x + (crate - 1) * 1.05 * 40), 0.3, wz(town.y - 4.2 * 40));
+          box.rotation.y = crate * 0.24; box.castShadow = true; this.scene.add(box);
+        }
+      } else if (townIndex === 1) {
+        const iceMat = new THREE.MeshStandardMaterial({ color: 0x8fb8ca, roughness: 0.3, metalness: 0.12, emissive: 0x23465b, emissiveIntensity: 0.28 });
+        for (let shard = 0; shard < 5; shard++) {
+          const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.62 + (shard % 3) * 0.18, 0), iceMat);
+          const a = shard * Math.PI * 0.4;
+          crystal.position.set(wx(town.x + Math.cos(a) * 4.2 * 40), 1.0 + (shard % 2) * 0.45, wz(town.y + Math.sin(a) * 4.2 * 40));
+          crystal.scale.y = 1.8; crystal.rotation.y = a; crystal.castShadow = true; this.scene.add(crystal);
+        }
+      } else {
+        const runeMat = new THREE.MeshStandardMaterial({ color: 0x71558f, roughness: 0.65, emissive: 0x46286c, emissiveIntensity: 0.32 });
+        for (let rune = 0; rune < 4; rune++) {
+          const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.27, 2.6, 6), stone);
+          const a = rune * Math.PI / 2 + Math.PI / 4;
+          pillar.position.set(wx(town.x + Math.cos(a) * 5.2 * 40), 1.3, wz(town.y + Math.sin(a) * 5.2 * 40));
+          pillar.castShadow = true; this.scene.add(pillar);
+          const runeLight = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), runeMat);
+          runeLight.position.copy(pillar.position); runeLight.position.y += 1.25; this.scene.add(runeLight);
+        }
+      }
 
       // Moradores cenográficos nas praças, sem IA de combate ou colisão.
       const residentOffsets: [number, number][] = [[-2.6, -1.8], [2.8, 1.2], [0.8, -3.4]];
@@ -1785,8 +1827,8 @@ export class Renderer3D {
 
     // --- Câmera inclinada atrás/acima, suave, sem blur feio
     const portrait = this.height > this.width;
-    const camH = portrait ? 18.5 : 13.8;
-    const camD = portrait ? 12.5 : 9.8;
+    const camH = portrait ? 15.8 : 11.6;
+    const camD = portrait ? 10.2 : 8.1;
     const desired = new THREE.Vector3(px, 1.1, pz);
     if (!this.camInit) {
       this.camTarget.copy(desired);
@@ -1799,7 +1841,7 @@ export class Renderer3D {
     const shakeY = (Math.random() - 0.5) * shakeAmt;
     this.camera.position.set(this.camTarget.x + shakeX, camH + shakeY, this.camTarget.z + camD);
     this.camera.lookAt(this.camTarget.x, 0.9, this.camTarget.z - 2.2);
-    const targetFov = view.dashTimer > 0 ? 54 : moveAmt > 0.75 ? 48.5 : 47;
+    const targetFov = view.dashTimer > 0 ? 51 : moveAmt > 0.75 ? 45.5 : 44;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = lerp(this.camera.fov, targetFov, Math.min(1, dt * 9));
       this.camera.updateProjectionMatrix();
