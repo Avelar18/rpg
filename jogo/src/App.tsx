@@ -230,7 +230,7 @@ export function App() {
     levelQueueRef.current = 0;
     setSnap(game.snapshot());
     setScreen("game");
-  }, []);
+  }, [requestLandscape]);
 
   const beginIntro = useCallback(() => {
     const save = newSave();
@@ -771,7 +771,7 @@ export function App() {
                   ref={minimapRef}
                   width={132}
                   height={96}
-                  className="rounded-md border border-[#c9a227]/50 bg-black/70"
+                  className="minimap rounded-md border border-[#c9a227]/50 bg-black/70"
                   aria-label="Minimapa do mundo"
                 />
                 <p className="mt-0.5 text-center text-[11px] tracking-wide text-[#cdd3e4] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
@@ -838,7 +838,7 @@ export function App() {
 
           {/* controles */}
           <div className="absolute inset-x-0 bottom-0 pb-safe">
-            <div className="flex items-end justify-between px-3 pb-3 sm:px-5 sm:pb-5">
+            <div className="game-controls flex items-end justify-between px-3 pb-3 sm:px-5 sm:pb-5">
               {/* joystick */}
               <div
                 role="application"
@@ -1141,6 +1141,11 @@ export function App() {
 
 function Glyph({ name, className = "" }: { name: string; className?: string }) {
   const paths: Record<string, string> = {
+    heart: "M20.8 8.8c0 5.2-8.8 11-8.8 11s-8.8-5.8-8.8-11a4.8 4.8 0 0 1 8.8-2.5 4.8 4.8 0 0 1 8.8 2.5Z",
+    shield: "M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Zm-3-11 2 2 4-4",
+    target: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Zm0-5a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0-5h.01",
+    flame: "M12 22c4.5 0 7-3.2 7-7 0-3-1.8-5.2-4-7-.2 2-1 3-2 4-1-4-3-6-5-8 0 4-3 6-3 11 0 4 2.8 7 7 7Z",
+    fog: "M3 8h18M6 12h12M4 16h16M8 20h8",
     coin: "M12 3.5c-4.7 0-8 3.7-8 8.5s3.3 8.5 8 8.5 8-3.7 8-8.5-3.3-8.5-8-8.5ZM9 9.2c.4-1 1.3-1.6 3-1.6 1.5 0 2.6.6 3 1.7M12 7.6v8.8m-3 0c.5 1 1.5 1.6 3 1.6 1.7 0 2.8-.7 3.1-1.8",
     potion: "M9 3h6m-5 0v5l-4.2 7.1A4.5 4.5 0 0 0 9.7 22h4.6a4.5 4.5 0 0 0 3.9-6.9L14 8V3M8 14h8",
     key: "M14.5 7.5a5 5 0 1 1-9.9 1 5 5 0 0 1 9.9-1ZM14 10l7 7m-3-3 2-2m-5-1 2-2",
