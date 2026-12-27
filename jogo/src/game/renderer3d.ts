@@ -164,7 +164,7 @@ export class Renderer3D {
     this.renderer.toneMappingExposure = 1.18;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 400);
-    this.scene.fog = new THREE.FogExp2(0x1a1e2e, 0.0105);
+    this.scene.fog = new THREE.FogExp2(0x1a1e2e, 0.0095);
     this.scene.background = new THREE.Color(0x11141f);
 
     // Em aparelhos no perfil mínimo, evita o custo do mapa de ambiente.
@@ -548,7 +548,7 @@ export class Renderer3D {
       m.receiveShadow = true;
       this.scene.add(m);
       // Reflexo planar real em duas poças principais, apenas no perfil alto.
-      if (this.quality === 2 && puddleIndex < 2) {
+      if (this.quality === 2 && [0, 1, 14, 17].includes(puddleIndex)) {
         const mirror = new Reflector(new THREE.CircleGeometry(1, 28), {
           clipBias: 0.003, textureWidth: 256, textureHeight: 256, color: 0x777788,
         });
