@@ -201,3 +201,20 @@ button:focus-visible { outline: 2px solid #f3d97b; outline-offset: 3px; }
 .inventory-stat { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:7px 0; border-bottom:1px solid rgba(255,255,255,.08); color:#aeb4c1; font-size:12px; }
 .inventory-stat b { color:#e9e0d0; font-weight:600; text-align:right; }
 @media (max-width:640px) { .inventory-panel { padding:14px; } .inventory-slot { min-height:78px; } .inventory-slot b { font-size:17px; } .inventory-stat { font-size:11px; } }
+
+
+/* Acabamento da interface durante a exploração. */
+.game-root { background: #080b12; }
+.game-root canvas { image-rendering: auto; }
+.game-root .minimap {
+  border: 1px solid rgba(215,190,125,.58);
+  box-shadow: 0 8px 24px rgba(0,0,0,.52), inset 0 0 0 1px rgba(0,0,0,.65);
+  background: rgba(7,10,16,.88);
+}
+.game-root .hud-stat { text-shadow: 0 2px 8px rgba(0,0,0,.9); color: #f0e7d5; }
+.game-root .hud-stat svg { filter: drop-shadow(0 1px 4px rgba(0,0,0,.85)); }
+.inventory-panel {
+  border: 1px solid rgba(210,181,105,.48);
+  background: linear-gradient(145deg, rgba(20,25,36,.98), rgba(8,11,18,.98));
+  box-shadow: 0 26px 90px rgba(0,0,0,.72), inset 0 1px rgba(255,255,255,.045);
+}
