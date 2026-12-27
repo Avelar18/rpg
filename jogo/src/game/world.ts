@@ -243,10 +243,22 @@ function buildObstacles(): Obstacle[] {
     [900, 4300, 230, 180], [2850, 5750, 240, 180], [5400, 5200, 210, 165],
     [7600, 3900, 250, 190], [9100, 6100, 230, 170], [6500, 6700, 220, 160],
   ] as const;
+  const frontierRoutes = PATHS.slice(7);
+  const routeDistance = (x: number, y: number, path: { x: number; y: number }[]) => {
+    let best = Infinity;
+    for (let j = 1; j < path.length; j++) {
+      const a = path[j - 1]!, b = path[j]!;
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / Math.max(1, dx * dx + dy * dy)));
+      best = Math.min(best, Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t)));
+    }
+    return best;
+  };
   frontierHouses.forEach(([x, y, w, h], i) => add({ kind: "house", x, y, w, h, r: Math.max(w, h) / 2, seed: 1200 + i }));
   for (let i = 0; i < 1120; i++) {
     const x = 4480 + frontier() * (WORLD_W - 4560);
     const y = 80 + frontier() * (WORLD_H - 160);
+    if (frontierRoutes.some((path) => routeDistance(x, y, path) < 150)) continue;
     const roll = frontier();
     if (roll < 0.72) add({ kind: "tree", x, y, r: 20 + frontier() * 14, seed: 1300 + i });
     else if (roll < 0.93) add({ kind: "rock", x, y, r: 18 + frontier() * 30, seed: 2500 + i });
@@ -255,6 +267,7 @@ function buildObstacles(): Obstacle[] {
   for (let i = 0; i < 460; i++) {
     const x = 80 + frontier() * 4200;
     const y = 3300 + frontier() * 3750;
+    if (frontierRoutes.some((path) => routeDistance(x, y, path) < 150)) continue;
     const roll = frontier();
     if (roll < 0.68) add({ kind: "tree", x, y, r: 20 + frontier() * 15, seed: 5000 + i });
     else if (roll < 0.92) add({ kind: "rock", x, y, r: 18 + frontier() * 28, seed: 5500 + i });
