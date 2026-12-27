@@ -1,5 +1,8 @@
 # Cinzas de Valdris ⚔️🌑
 
+**Versão do projeto: v1.0.0**
+
+
 RPG **hack and slash de fantasia sombria** em **mundo aberto**, jogável no
 celular e no computador. Capítulo 1 completo: história com escolhas, combate
 com combo/dash/especial, XP e melhorias, loot, baús escondidos, minimapa,

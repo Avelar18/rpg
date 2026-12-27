@@ -8,6 +8,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { Reflector } from "three/addons/objects/Reflector.js";
 import type { Enemy, Game } from "./engine";
 import { OBJECTIVES } from "./data";
 import {
@@ -101,6 +102,7 @@ const ENEMY_HEIGHT: Record<Enemy["kind"], number> = {
 
 export class Renderer3D {
   private renderer: THREE.WebGLRenderer;
+  private environmentTarget: THREE.WebGLRenderTarget | null = null;
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
   private models = new Map<string, THREE.Group>();
@@ -147,27 +149,36 @@ export class Renderer3D {
     } catch {
       software = false;
     }
+    // Perfil inicial considera aparelhos móveis modestos, não apenas WebGL por software.
+    const nav = navigator as Navigator & { deviceMemory?: number };
+    const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    const memory = nav.deviceMemory ?? 4;
+    const cores = navigator.hardwareConcurrency || 4;
     if (software) this.quality = 0;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !software, powerPreference: "high-performance" });
+    else if (mobile && (memory <= 4 || cores <= 6)) this.quality = 1;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !software && this.quality > 0, powerPreference: "high-performance" });
     this.renderer.shadowMap.enabled = this.quality > 0;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.34;
+    this.renderer.toneMappingExposure = 1.18;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 400);
     this.scene.fog = new THREE.FogExp2(0x1a1e2e, 0.0105);
     this.scene.background = new THREE.Color(0x11141f);
 
+    // Em aparelhos no perfil mínimo, evita o custo do mapa de ambiente.
+    // Nos demais, gera o mapa PBR e libera o gerador temporário.
     if (this.quality > 0) {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
-      this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      this.environmentTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
+      this.scene.environment = this.environmentTarget.texture;
+      pmrem.dispose();
     }
 
     const hemi = new THREE.HemisphereLight(0x7d8fd0, 0x33241a, 1.1);
     this.scene.add(hemi);
     this.sun = new THREE.DirectionalLight(0xffb37a, 2.5);
-    this.sun.castShadow = this.quality > 0;
-    this.sun.shadow.mapSize.set(1024, 1024);
+    this.sunShadowQuality();
     const sc = this.sun.shadow.camera;
     sc.left = -27; sc.right = 27; sc.top = 27; sc.bottom = -27;
     sc.near = 1; sc.far = 120;
@@ -207,7 +218,16 @@ export class Renderer3D {
             o.receiveShadow = true;
             const mats = Array.isArray(o.material) ? o.material : [o.material];
             for (const m of mats) {
-              if (m instanceof THREE.MeshStandardMaterial) m.envMapIntensity = 0.45;
+              if (m instanceof THREE.MeshStandardMaterial) {
+                m.envMapIntensity = 0.55;
+                // Texturas com anisotropia moderada ficam mais nítidas em ângulos rasantes.
+                const maps = [m.map, m.normalMap, m.roughnessMap, m.metalnessMap, m.aoMap, m.emissiveMap];
+                const qualityCap = this.quality === 2 ? 8 : this.quality === 1 ? 4 : 2;
+                const maxAnisotropy = Math.min(qualityCap, this.renderer.capabilities.getMaxAnisotropy());
+                for (const texture of maps) {
+                  if (texture) texture.anisotropy = maxAnisotropy;
+                }
+              }
             }
           }
         });
@@ -221,8 +241,41 @@ export class Renderer3D {
     this.buildEffects();
   }
 
+  private sunShadowQuality() {
+    this.sun.shadow.mapSize.set(this.quality === 2 ? 1536 : 512, this.quality === 2 ? 1536 : 512);
+    this.sun.shadow.radius = this.quality === 2 ? 4 : 2;
+    this.sun.castShadow = this.quality > 0;
+  }
+
   dispose() {
+    if (this.disposed) return;
     this.disposed = true;
+    const geometries = new Set<THREE.BufferGeometry>();
+    const materials = new Set<THREE.Material>();
+    const textures = new Set<THREE.Texture>();
+    this.scene.traverse((object) => {
+      if (object instanceof Reflector) object.getRenderTarget().dispose();
+      const renderable = object as THREE.Object3D & {
+        geometry?: THREE.BufferGeometry;
+        material?: THREE.Material | THREE.Material[];
+      };
+      if (renderable.geometry) geometries.add(renderable.geometry);
+      if (renderable.material) {
+        const list = Array.isArray(renderable.material) ? renderable.material : [renderable.material];
+        for (const material of list) {
+          materials.add(material);
+          for (const value of Object.values(material)) {
+            if (value instanceof THREE.Texture) textures.add(value);
+          }
+        }
+      }
+    });
+    if (this.environmentTarget) this.environmentTarget.dispose();
+    else if (this.scene.environment) textures.add(this.scene.environment);
+    for (const texture of textures) texture.dispose();
+    this.environmentTarget = null;
+    for (const material of materials) material.dispose();
+    for (const geometry of geometries) geometry.dispose();
     this.renderer.dispose();
   }
 
@@ -318,6 +371,55 @@ export class Renderer3D {
     this.scene.add(stars);
   }
 
+  // Mapas PBR gerados localmente: sem downloads, licenças ou dependências.
+  private makeGroundDetailMaps() {
+    const size = 256;
+    const noise = new Float32Array(size * size);
+    let seed = 9137;
+    const random = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < noise.length; i++) noise[i] = random();
+    const normalCanvas = document.createElement("canvas");
+    const roughCanvas = document.createElement("canvas");
+    normalCanvas.width = normalCanvas.height = roughCanvas.width = roughCanvas.height = size;
+    const ng = normalCanvas.getContext("2d") as CanvasRenderingContext2D;
+    const rg = roughCanvas.getContext("2d") as CanvasRenderingContext2D;
+    const normalImage = ng.createImageData(size, size);
+    const roughImage = rg.createImageData(size, size);
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const i = y * size + x;
+      const left = noise[y * size + ((x + size - 1) % size)] as number;
+      const right = noise[y * size + ((x + 1) % size)] as number;
+      const up = noise[((y + size - 1) % size) * size + x] as number;
+      const down = noise[((y + 1) % size) * size + x] as number;
+      const nx = clamp((left - right) * 1.8, -0.7, 0.7);
+      const ny = clamp((up - down) * 1.8, -0.7, 0.7);
+      const nz = Math.sqrt(Math.max(0.05, 1 - nx * nx - ny * ny));
+      const ni = i * 4;
+      normalImage.data[ni] = Math.round((nx * 0.5 + 0.5) * 255);
+      normalImage.data[ni + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      normalImage.data[ni + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      normalImage.data[ni + 3] = 255;
+      const rough = 190 + Math.round((noise[i] as number) * 60);
+      roughImage.data[ni] = rough;
+      roughImage.data[ni + 1] = rough;
+      roughImage.data[ni + 2] = rough;
+      roughImage.data[ni + 3] = 255;
+    }
+    ng.putImageData(normalImage, 0, 0);
+    rg.putImageData(roughImage, 0, 0);
+    const normal = new THREE.CanvasTexture(normalCanvas);
+    const roughness = new THREE.CanvasTexture(roughCanvas);
+    for (const texture of [normal, roughness]) {
+      texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+      texture.repeat.set(10, 8);
+      texture.anisotropy = Math.min(this.quality === 2 ? 8 : 4, this.renderer.capabilities.getMaxAnisotropy());
+    }
+    return { normal, roughness };
+  }
+
   // ---- chão com textura procedural (regiões, estradas, ruído) -------------
   private buildGround() {
     const W = 1440;
@@ -344,9 +446,6 @@ export class Renderer3D {
       }
       g.globalAlpha = 1;
     }
-    // Véu frio para o chão não ficar preto demais sob o eclipse.
-    g.fillStyle = "rgba(84,96,138,0.20)";
-    g.fillRect(0, 0, W, H);
     // Lajes da catedral.
     g.strokeStyle = "rgba(10,12,20,0.55)";
     g.lineWidth = 2;
@@ -406,9 +505,13 @@ export class Renderer3D {
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;
+    const detail = this.makeGroundDetailMaps();
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(WORLD_W * S, WORLD_H * S),
-      new THREE.MeshStandardMaterial({ map: tex, bumpMap: this.quality > 0 ? tex : null, bumpScale: 0.6, roughness: 0.96, metalness: 0 }),
+      new THREE.MeshStandardMaterial({
+        map: tex, normalMap: detail.normal, normalScale: new THREE.Vector2(0.34, 0.34),
+        roughnessMap: detail.roughness, roughness: 0.94, metalness: 0,
+      }),
     );
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
@@ -424,18 +527,32 @@ export class Renderer3D {
     this.scene.add(outer);
 
     // Poças: rugosidade ~0, espelham o eclipse (brilho violeta + reflexo falso).
-    const puddleMat = new THREE.MeshStandardMaterial({
-      color: 0x1a2036, roughness: 0.05, metalness: 0.55, envMapIntensity: 1.6,
-      emissive: 0x2a1a4d, emissiveIntensity: 0.35,
+    const puddleMat = new THREE.MeshPhysicalMaterial({
+      color: 0x1a2036, roughness: 0.035, metalness: 0.42, envMapIntensity: 2.1,
+      clearcoat: 1, clearcoatRoughness: 0.025,
+      emissive: 0x2a1a4d, emissiveIntensity: 0.22,
     });
     const ringTex = this.glowTexture("rgba(190,150,255,0.9)", "rgba(120,70,220,0)");
-    for (const p of PUDDLES) {
-      const m = new THREE.Mesh(new THREE.CircleGeometry(1, 28), puddleMat);
+    for (let puddleIndex = 0; puddleIndex < PUDDLES.length; puddleIndex++) {
+      const p = PUDDLES[puddleIndex]!;
+      const geometry = new THREE.CircleGeometry(1, 28);
+      const m = new THREE.Mesh(geometry, puddleMat);
       m.rotation.x = -Math.PI / 2;
       m.position.set(wx(p.x), 0.02, wz(p.y));
       m.scale.set(p.rx * S, p.ry * S, 1);
       m.receiveShadow = true;
       this.scene.add(m);
+      // Reflexo planar real em duas poças principais, apenas no perfil alto.
+      if (this.quality === 2 && puddleIndex < 2) {
+        const mirror = new Reflector(new THREE.CircleGeometry(1, 28), {
+          clipBias: 0.003, textureWidth: 256, textureHeight: 256, color: 0x777788,
+        });
+        mirror.rotation.x = -Math.PI / 2;
+        mirror.position.set(wx(p.x), 0.028, wz(p.y));
+        mirror.scale.set(p.rx * S, p.ry * S, 1);
+        mirror.renderOrder = 3;
+        this.scene.add(mirror);
+      }
       const glow = new THREE.Sprite(
         new THREE.SpriteMaterial({ map: ringTex, transparent: true, opacity: 0.35, depthWrite: false }),
       );
@@ -477,7 +594,7 @@ export class Renderer3D {
       cz /= chunk.length;
       for (const mesh of meshes) {
         const inst = new THREE.InstancedMesh(mesh.geometry, mesh.material, chunk.length);
-        inst.castShadow = castShadow;
+        inst.castShadow = castShadow && this.quality === 2;
         inst.receiveShadow = true;
         chunk.forEach((p, i) => {
           e.set(0, p.rotY, 0);
@@ -574,13 +691,47 @@ export class Renderer3D {
     }
 
     this.addInstanced("casa", houses, true);
-    this.addInstanced("lapideRedonda", tombs[0] ?? []);
-    this.addInstanced("lapideCruz", tombs[1] ?? []);
-    this.addInstanced("lapideObelisco", [...(tombs[2] ?? []), ...obelisks]);
-    this.addInstanced("arvoreA", trees[0] ?? []);
-    this.addInstanced("arvoreB", trees[1] ?? []);
-    this.addInstanced("arvoreC", trees[2] ?? []);
-    this.addInstanced("rochas", rocks);
+    this.addInstanced("lapideRedonda", tombs[0] ?? [], true);
+    this.addInstanced("lapideCruz", tombs[1] ?? [], true);
+    this.addInstanced("lapideObelisco", [...(tombs[2] ?? []), ...obelisks], true);
+    this.addInstanced("arvoreA", trees[0] ?? [], true);
+    this.addInstanced("arvoreB", trees[1] ?? [], true);
+    this.addInstanced("arvoreC", trees[2] ?? [], true);
+    this.addInstanced("rochas", rocks, true);
+
+    // Oclusão de contato estilizada sob copas e troncos: barata e estável no mobile.
+    const contactTexture = this.glowTexture("rgba(3,4,9,0.62)", "rgba(3,4,9,0)");
+    const contactMaterial = new THREE.SpriteMaterial({
+      map: contactTexture, transparent: true, opacity: 0.72, depthWrite: false,
+      color: 0x777b8d,
+    });
+    for (const group of trees) for (const tree of group) {
+      const contact = new THREE.Sprite(contactMaterial);
+      contact.position.set(wx(tree.x), 0.035, wz(tree.y));
+      const radius = 1.9 * Math.max(tree.sx, tree.sz);
+      contact.scale.set(radius * 2.2, radius * 1.65, 1);
+      contact.renderOrder = 1;
+      this.scene.add(contact);
+    }
+
+    // Feixes atmosféricos do eclipse. Geometria transparente, sem pós-processamento caro.
+    if (this.quality > 0) {
+      const beamMaterial = new THREE.MeshBasicMaterial({
+        color: 0xb9a2ff, transparent: true, opacity: this.quality === 2 ? 0.055 : 0.025,
+        depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+      });
+      const beamSpecs = [
+        { x: 2850, y: 300, h: 13, r: 3.8, rot: -0.12 },
+        { x: 2850, y: 1280, h: 11, r: 3.0, rot: 0.08 },
+      ];
+      for (const spec of beamSpecs) {
+        const beam = new THREE.Mesh(new THREE.ConeGeometry(spec.r, spec.h, 24, 1, true), beamMaterial);
+        beam.position.set(wx(spec.x) - 1.8, spec.h * 0.52, wz(spec.y) - 1.2);
+        beam.rotation.z = spec.rot;
+        beam.renderOrder = 2;
+        this.scene.add(beam);
+      }
+    }
     this.addInstanced(
       "tocha",
       TORCHES.map((t) => ({ x: t.x, y: t.y, rotY: rnd() * 6.3, sx: 0.92, sy: 0.92, sz: 0.92 })),
@@ -883,7 +1034,6 @@ export class Renderer3D {
       new THREE.PointsMaterial({ color: 0xcac2b2, size: 0.09, transparent: true, opacity: 0.75, depthWrite: false }),
     );
     this.ash.frustumCulled = false;
-    this.ash.visible = this.quality > 0;
     this.scene.add(this.ash);
 
     // Pool de projéteis (orbes do eclipse / virotes).
@@ -1058,18 +1208,15 @@ export class Renderer3D {
       this.fpsN = 0;
       if (fps < 27 && this.quality > 0) {
         this.quality -= 1;
-        if (this.quality === 0) this.sun.castShadow = false;
-        else {
-          this.sun.shadow.mapSize.set(512, 512);
-          this.sun.shadow.map?.dispose();
-          this.sun.shadow.map = null;
-        }
+        this.sunShadowQuality();
+        this.sun.shadow.map?.dispose();
+        this.sun.shadow.map = null;
         this.resize(this.width, this.height);
       }
     }
 
     for (const chunk of this.chunkCulling) {
-      const visible = Math.hypot(chunk.cx - px, chunk.cz - pz) < (this.quality === 0 ? 46 : 64);
+      const visible = Math.hypot(chunk.cx - px, chunk.cz - pz) < 64;
       for (const o of chunk.objects) o.visible = visible;
     }
     if (this.marta) this.marta.root.visible = Math.hypot(wx(NPCS.marta.x) - px, wz(NPCS.marta.y) - pz) < 62;
@@ -1173,11 +1320,11 @@ export class Renderer3D {
       const eFacing = Math.atan2(Math.cos(e.angle), Math.sin(e.angle));
       rig.root.rotation.y = this.faceAngle(rig, eFacing, dt, 10);
       rig.root.rotation.x = -easeOut(rig.deadT) * Math.PI * 0.47;
-      const moving = e.state === "chase" || e.state === "return" || e.state === "idle";
+      const moving = e.state === "chase" || e.state === "return";
       const windupTotal = e.kind === "bruto" ? 0.75 : e.kind === "arqueiro" ? 0.55 : e.kind === "chefao" ? 0.6 : 0.38;
       this.pose(rig, {
         walk: e.walkPhase,
-        moveAmt: moving && e.state !== "dead" ? (e.state === "idle" ? 0.35 : 1) : 0,
+        moveAmt: moving && e.state !== "dead" ? 1 : 0,
         attackP: e.state === "recover" ? clamp(1 - e.timer / 0.6, 0, 1) : -1,
         attackStep: 0,
         windup: e.state === "windup" ? 1 - clamp(e.timer / windupTotal, 0, 1) : 0,
@@ -1186,6 +1333,10 @@ export class Renderer3D {
         lean: e.kind === "bruto" ? 0.3 : e.state === "chase" ? 0.12 : 0,
         phase: e.id * 1.7,
       });
+      // O cultista flutua em repouso, reforçando sua silhueta sobrenatural.
+      if (e.kind === "cultista" && rig.hips) {
+        rig.hips.position.y += Math.sin(t * 2.4 + e.id * 1.7) * 0.045;
+      }
       this.setFlash(rig, e.flash > 0 ? clamp(e.flash / 0.14, 0, 1) : 0, 0xffffff);
     }
     for (const [id, rig] of this.enemyRigs) {
@@ -1312,7 +1463,7 @@ export class Renderer3D {
       if (!torch) return;
       light.position.set(wx(torch.x), 3.4, wz(torch.y));
       const d = Math.hypot(torch.x - game.px, torch.y - game.py) * S;
-      light.intensity = this.quality === 0 || d > 26 ? 0 : 30 + Math.sin(t * 11 + i * 2.4) * 5 + Math.sin(t * 23 + i) * 3;
+      light.intensity = d > 26 ? 0 : 30 + Math.sin(t * 11 + i * 2.4) * 5 + Math.sin(t * 23 + i) * 3;
     });
     for (const m of this.flameMats) m.emissiveIntensity = 2.1 + Math.sin(t * 12) * 0.45;
     for (const m of this.altarMats) m.emissiveIntensity = 1.5 + Math.sin(t * 2.3) * 0.65;
