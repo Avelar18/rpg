@@ -251,6 +251,11 @@ export class Game {
 
   // ---- entrada -------------------------------------------------------------
   setMove(x: number, y: number) {
+    if (this.dead) {
+      this.moveX = 0;
+      this.moveY = 0;
+      return;
+    }
     const m = Math.hypot(x, y);
     if (m > 1) {
       x /= m;
@@ -260,16 +265,16 @@ export class Game {
     this.moveY = y;
   }
   queueAttack() {
-    this.queuedAttack = true;
+    if (!this.dead) this.queuedAttack = true;
   }
   queueDash() {
-    this.queuedDash = true;
+    if (!this.dead) this.queuedDash = true;
   }
   queueSpecial() {
-    this.queuedSpecial = true;
+    if (!this.dead) this.queuedSpecial = true;
   }
   queuePotion() {
-    this.queuedPotion = true;
+    if (!this.dead) this.queuedPotion = true;
   }
 
   refreshStats(healFraction = 0) {
@@ -294,6 +299,21 @@ export class Game {
     this.hp = this.stats.maxHp;
     this.energy = 60;
     this.dead = false;
+    this.moveX = 0;
+    this.moveY = 0;
+    this.velocityX = 0;
+    this.velocityY = 0;
+    this.dashTimer = 0;
+    this.dashCd = 0;
+    this.iframes = 0.85;
+    this.swingTimer = 0;
+    this.swingCd = 0;
+    this.swingHitDone = false;
+    this.specialTimer = 0;
+    this.queuedAttack = false;
+    this.queuedDash = false;
+    this.queuedSpecial = false;
+    this.queuedPotion = false;
     this.combo = 0;
     this.projectiles = [];
     // Inimigos voltam aos postos (o mundo se recompõe), chefão restaura.
