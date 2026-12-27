@@ -82,8 +82,11 @@ export function App() {
 
   const saveMutation = useMutation({
     mutationFn: (state: SaveState) => api.saveProgress({ state }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["save"] }),
-    onError: () => {},
+    onSuccess: (result) => {
+      if (!result.ok) showToast("Não foi possível salvar o progresso neste dispositivo.");
+      queryClient.invalidateQueries({ queryKey: ["save"] });
+    },
+    onError: () => showToast("Falha ao salvar. Verifique o armazenamento do navegador."),
   });
   const resetMutation = useMutation({
     mutationFn: () => api.resetSave({}),
