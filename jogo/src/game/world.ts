@@ -306,6 +306,9 @@ export const TORCHES: { x: number; y: number }[] = [
   { x: 3710, y: 1940 }, { x: 4010, y: 1600 }, { x: 4200, y: 1120 },
   { x: 3820, y: 560 }, { x: 4100, y: 2680 }, { x: 2840, y: 2820 },
   { x: 2120, y: 2940 }, { x: 1320, y: 2750 },
+  { x: 5200, y: 650 }, { x: 6900, y: 1100 }, { x: 8500, y: 2300 },
+  { x: 900, y: 4300 }, { x: 2600, y: 5700 }, { x: 5200, y: 5200 },
+  { x: 7600, y: 3900 }, { x: 9100, y: 6100 }, { x: 6500, y: 6700 },
 ];
 
 export interface ChestDef {
@@ -326,6 +329,15 @@ export const CHESTS: ChestDef[] = [
   { id: "bau-catedral", x: 2240, y: 260, gold: 180, potions: 2, label: "Baú do sacristão" },
   { id: "bau-charco", x: 4140, y: 2860, gold: 145, potions: 2, label: "Baú do barqueiro perdido" },
   { id: "bau-planalto", x: 3100, y: 2860, gold: 160, potions: 1, label: "Baú do sentinela exilado" },
+  { id: "bau-coroa", x: 5200, y: 420, gold: 210, potions: 2, label: "Baú da Coroa Boreal" },
+  { id: "bau-ermida", x: 7350, y: 2250, gold: 235, potions: 2, label: "Baú da Ermida Perdida" },
+  { id: "bau-penhasco", x: 9250, y: 2850, gold: 260, potions: 2, label: "Baú do Penhasco" },
+  { id: "bau-costa", x: 850, y: 5200, gold: 220, potions: 2, label: "Baú da Costa das Cinzas" },
+  { id: "bau-ruinas", x: 3050, y: 6250, gold: 270, potions: 3, label: "Baú das Ruínas Afundadas" },
+  { id: "bau-crepusculo", x: 5550, y: 4850, gold: 290, potions: 2, label: "Baú do Crepúsculo" },
+  { id: "bau-observatorio", x: 8200, y: 4300, gold: 320, potions: 3, label: "Baú do Observatório" },
+  { id: "bau-fenda", x: 9250, y: 6650, gold: 350, potions: 3, label: "Baú da Fenda" },
+  { id: "bau-peregrino", x: 4650, y: 3300, gold: 240, potions: 2, label: "Baú do Peregrino" },
 ];
 
 export type EnemyKind = "cultista" | "arqueiro" | "bruto" | "chefao";
@@ -385,6 +397,30 @@ export const ENEMY_SPAWNS: EnemySpawn[] = [
   { kind: "cultista", x: 1980, y: 2810, power: 1.45 },
   { kind: "arqueiro", x: 1160, y: 3000, power: 1.45 },
   { kind: "cultista", x: 520, y: 2780, power: 1.4 },
+  { kind: "cultista", x: 5200, y: 820, power: 1.45 },
+  { kind: "arqueiro", x: 5900, y: 1050, power: 1.5 },
+  { kind: "bruto", x: 7100, y: 650, power: 1.65 },
+  { kind: "cultista", x: 8100, y: 1450, power: 1.55 },
+  { kind: "arqueiro", x: 9200, y: 850, power: 1.65 },
+  { kind: "bruto", x: 5000, y: 2450, power: 1.6 },
+  { kind: "cultista", x: 6200, y: 2200, power: 1.55 },
+  { kind: "arqueiro", x: 7600, y: 2850, power: 1.65 },
+  { kind: "cultista", x: 8900, y: 2150, power: 1.7 },
+  { kind: "bruto", x: 9500, y: 2950, power: 1.8 },
+  { kind: "cultista", x: 700, y: 3850, power: 1.45 },
+  { kind: "arqueiro", x: 1450, y: 4550, power: 1.55 },
+  { kind: "bruto", x: 3000, y: 3800, power: 1.65 },
+  { kind: "cultista", x: 3600, y: 5100, power: 1.6 },
+  { kind: "arqueiro", x: 850, y: 6200, power: 1.7 },
+  { kind: "bruto", x: 2800, y: 6600, power: 1.8 },
+  { kind: "cultista", x: 5000, y: 3650, power: 1.55 },
+  { kind: "arqueiro", x: 6100, y: 4400, power: 1.65 },
+  { kind: "bruto", x: 7500, y: 3600, power: 1.7 },
+  { kind: "cultista", x: 8700, y: 4800, power: 1.75 },
+  { kind: "arqueiro", x: 9300, y: 5700, power: 1.8 },
+  { kind: "bruto", x: 6700, y: 6350, power: 1.85 },
+  { kind: "cultista", x: 4800, y: 6400, power: 1.65 },
+  { kind: "arqueiro", x: 8200, y: 6750, power: 1.9 },
 ];
 
 export const NPCS = {
