@@ -270,15 +270,15 @@ function buildObstacles(): Obstacle[] {
     add({ kind: "pillar", x: x + 105, y: y + 70, r: 25, seed: seed + 4 });
     add({ kind: "statue", x: x + 165, y, r: 30, seed: seed + 5 });
   });
-  for (let i = 0; i < 1120; i++) {
-    const x = 4480 + frontier() * (WORLD_W - 4560);
-    const y = 80 + frontier() * (WORLD_H - 160);
-    if (frontierRoutes.some((path) => routeDistance(x, y, path) < 150)) continue;
     const reserved: [number, number, number][] = [
       [5400, 720, 230], [8400, 1320, 270], [8450, 2780, 270],
       [2500, 5600, 270], [7000, 5200, 270],
       ...frontierHouses.map(([hx, hy]) => [hx, hy, 190] as [number, number, number]),
     ];
+  for (let i = 0; i < 1120; i++) {
+    const x = 4480 + frontier() * (WORLD_W - 4560);
+    const y = 80 + frontier() * (WORLD_H - 160);
+    if (frontierRoutes.some((path) => routeDistance(x, y, path) < 150)) continue;
     if (reserved.some(([rx, ry, radius]) => Math.hypot(x - rx, y - ry) < radius)) continue;
     const roll = frontier();
     if (roll < 0.72) add({ kind: "tree", x, y, r: 20 + frontier() * 14, seed: 1300 + i });
