@@ -230,7 +230,7 @@ export class Renderer3D {
     if (this.quality > 0) {
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), this.quality === 2 ? 0.2 : 0.11, 0.32, 0.86);
+      this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), this.quality === 2 ? 0.24 : 0.13, 0.38, 0.82);
       this.composer.addPass(this.bloom);
       this.composer.addPass(new OutputPass());
     }
@@ -1746,7 +1746,7 @@ export class Renderer3D {
       this.fpsN = 0;
       if (fps < 34 && this.quality > 0) {
         this.quality -= 1;
-        if (this.bloom) this.bloom.strength = this.quality === 2 ? 0.2 : 0.11;
+        if (this.bloom) this.bloom.strength = this.quality === 2 ? 0.24 : 0.13;
         this.sunShadowQuality();
         this.sun.shadow.map?.dispose();
         this.sun.shadow.map = null;
@@ -1754,7 +1754,7 @@ export class Renderer3D {
       } else if (fps > 56 && this.quality < this.qualityCap) {
         // Recupera qualidade quando o aparelho aguenta (sem passar do teto inicial).
         this.quality += 1;
-        if (this.bloom) this.bloom.strength = this.quality === 2 ? 0.2 : 0.11;
+        if (this.bloom) this.bloom.strength = this.quality === 2 ? 0.24 : 0.13;
         this.sunShadowQuality();
         this.sun.shadow.map?.dispose();
         this.sun.shadow.map = null;
@@ -2123,8 +2123,8 @@ export class Renderer3D {
 
     // --- Câmera inclinada atrás/acima, suave, sem blur feio
     const portrait = this.height > this.width;
-    const camH = portrait ? 15.8 : 11.6;
-    const camD = portrait ? 10.2 : 8.1;
+    const camH = portrait ? 13.4 : 9.6;
+    const camD = portrait ? 8.6 : 6.4;
     const lookAhead = view.dashTimer > 0 ? 1.6 : 0.8;
     const desired = new THREE.Vector3(px + game.moveX * lookAhead, 1.1, pz + game.moveY * lookAhead);
     if (!this.camInit) {
@@ -2137,8 +2137,8 @@ export class Renderer3D {
     const shakeX = (Math.random() - 0.5) * shakeAmt;
     const shakeY = (Math.random() - 0.5) * shakeAmt;
     this.camera.position.set(this.camTarget.x + shakeX, camH + shakeY, this.camTarget.z + camD);
-    this.camera.lookAt(this.camTarget.x, 0.9, this.camTarget.z - 2.2);
-    const targetFov = view.dashTimer > 0 ? 51 : view.specialTimer > 0 ? 48 : moveAmt > 0.75 ? 45.5 : 44;
+    this.camera.lookAt(this.camTarget.x, 1.05, this.camTarget.z - 1.65);
+    const targetFov = view.dashTimer > 0 ? 49 : view.specialTimer > 0 ? 46.5 : moveAmt > 0.75 ? 44 : 42.5;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = lerp(this.camera.fov, targetFov, Math.min(1, dt * 9));
       this.camera.updateProjectionMatrix();
