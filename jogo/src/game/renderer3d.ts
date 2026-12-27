@@ -269,7 +269,6 @@ export class Renderer3D {
     for (const texture of textures) texture.dispose();
     for (const material of materials) material.dispose();
     for (const geometry of geometries) geometry.dispose();
-    this.renderer.renderLists.dispose();
     this.renderer.dispose();
   }
 
