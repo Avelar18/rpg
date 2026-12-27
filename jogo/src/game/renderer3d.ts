@@ -491,17 +491,6 @@ export class Renderer3D {
           g.beginPath(); g.ellipse(bx, by, 30 * px, 12 * py, rnd() * 3, 0, Math.PI * 2); g.fill();
         }
       }
-      g.globalAlpha = 1;
-    }
-    // Lajes da catedral.
-    g.strokeStyle = "rgba(10,12,20,0.55)";
-    g.lineWidth = 2;
-    for (let x = 2000; x <= 3600; x += 100) {
-      g.beginPath(); g.moveTo(x * px, 0); g.lineTo(x * px, 1400 * py); g.stroke();
-    }
-    for (let y = 0; y <= 1400; y += 100) {
-      g.beginPath(); g.moveTo(2000 * px, y * py); g.lineTo(3600 * px, y * py); g.stroke();
-    }
       // Microdetalhes de superfície por bioma: cascalho, húmus, neve e cinza mineral.
       const palette = r.id === "coroa-boreal"
         ? ["rgba(225,238,245,0.23)", "rgba(119,148,164,0.2)", "rgba(53,68,80,0.18)"]
@@ -521,6 +510,17 @@ export class Renderer3D {
         g.ellipse(bx, by, radius * (0.7 + rnd()), radius * (0.35 + rnd() * 0.45), rnd() * Math.PI, 0, Math.PI * 2);
         g.fill();
       }
+      g.globalAlpha = 1;
+    }
+    // Lajes da catedral.
+    g.strokeStyle = "rgba(10,12,20,0.55)";
+    g.lineWidth = 2;
+    for (let x = 2000; x <= 3600; x += 100) {
+      g.beginPath(); g.moveTo(x * px, 0); g.lineTo(x * px, 1400 * py); g.stroke();
+    }
+    for (let y = 0; y <= 1400; y += 100) {
+      g.beginPath(); g.moveTo(2000 * px, y * py); g.lineTo(3600 * px, y * py); g.stroke();
+    }
     // Praça da vila.
     g.fillStyle = "#2e2e38";
     g.beginPath();
