@@ -163,10 +163,10 @@ export class Renderer3D {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.info.autoReset = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.18;
+    this.renderer.toneMappingExposure = 1.12;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 400);
-    this.scene.fog = new THREE.FogExp2(0x1a1e2e, 0.0095);
+    this.scene.fog = new THREE.FogExp2(0x202333, 0.0082);
     this.scene.background = new THREE.Color(0x11141f);
 
     // Em aparelhos no perfil mínimo, evita o custo do mapa de ambiente.
@@ -178,9 +178,9 @@ export class Renderer3D {
       pmrem.dispose();
     }
 
-    const hemi = new THREE.HemisphereLight(0x7d8fd0, 0x33241a, 1.1);
+    const hemi = new THREE.HemisphereLight(0x9aa8d8, 0x3a2b24, 1.22);
     this.scene.add(hemi);
-    this.sun = new THREE.DirectionalLight(0xffb37a, 2.5);
+    this.sun = new THREE.DirectionalLight(0xffc58b, 2.25);
     this.sunShadowQuality();
     const sc = this.sun.shadow.camera;
     sc.left = -27; sc.right = 27; sc.top = 27; sc.bottom = -27;
@@ -189,7 +189,7 @@ export class Renderer3D {
     this.sun.shadow.normalBias = 0.03;
     this.scene.add(this.sun, this.sun.target);
     // Preenchimento frio violeta do eclipse, sem sombra.
-    const fill = new THREE.DirectionalLight(0x8b5cf6, 0.35);
+    const fill = new THREE.DirectionalLight(0x9b83ef, 0.42);
     fill.position.set(30, 40, 20);
     this.scene.add(fill);
     for (let i = 0; i < 3; i++) {
@@ -741,7 +741,45 @@ export class Renderer3D {
     this.addInstanced("arvoreA", trees[0] ?? [], true);
     this.addInstanced("arvoreB", trees[1] ?? [], true);
     this.addInstanced("arvoreC", trees[2] ?? [], true);
-    this.addInstanced("rochas", rocks, true);
+    this.addInstanced("rochas", rocks, true);\n
+    // Praças habitadas: placas, bancos e luzes locais para dar escala humana.
+    const timber = new THREE.MeshStandardMaterial({ color: 0x493323, roughness: 0.88 });
+    const stone = new THREE.MeshStandardMaterial({ color: 0x555565, roughness: 0.96 });
+    const townSpecs = [
+      { x: 2240, y: 4920, tint: 0xc58a4a },
+      { x: 7040, y: 760, tint: 0x8db7cf },
+      { x: 7660, y: 5660, tint: 0xa88bc9 },
+    ];
+    for (const town of townSpecs) {
+      const sign = new THREE.Group();
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.8, 0.14), timber);
+      post.position.y = 0.9;
+      const board = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.55, 0.12), timber);
+      board.position.set(0, 1.48, 0);
+      const inset = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.34, 0.025), new THREE.MeshStandardMaterial({ color: town.tint, roughness: 0.72, emissive: town.tint, emissiveIntensity: 0.12 }));
+      inset.position.set(0, 1.48, 0.075);
+      sign.add(post, board, inset);
+      sign.position.set(wx(town.x), 0, wz(town.y + 210));
+      sign.rotation.y = Math.PI;
+      sign.traverse((o) => { if (o instanceof THREE.Mesh) { o.castShadow = true; o.receiveShadow = true; } });
+      this.scene.add(sign);
+      for (const side of [-1, 1]) {
+        const bench = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.18, 0.38), timber);
+        bench.position.set(wx(town.x + side * 5.2), 0.42, wz(town.y + 2.8));
+        bench.castShadow = true;
+        this.scene.add(bench);
+        const supportA = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.42, 0.12), stone);
+        const supportB = supportA.clone();
+        supportA.position.set(wx(town.x + side * 5.55), 0.21, wz(town.y + 2.8));
+        supportB.position.set(wx(town.x + side * 4.85), 0.21, wz(town.y + 2.8));
+        this.scene.add(supportA, supportB);
+      }
+      const plazaLight = new THREE.PointLight(town.tint, 7, 15, 2);
+      plazaLight.position.set(wx(town.x), 3.1, wz(town.y));
+      this.scene.add(plazaLight);
+    }
+
+
 
     // Sombras de contato em InstancedMesh por chunk: uma chamada por bloco,
     // em vez de milhares de sprites individuais no mundo expandido.
