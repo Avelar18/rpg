@@ -67,6 +67,7 @@ export function newSave(): SaveState {
     xp: 0,
     gold: 0,
     potions: 2,
+    materials: { madeira: 0, pedra: 0, essencia: 0 },
     upgrades: {},
     choices: {},
     chests: [],
