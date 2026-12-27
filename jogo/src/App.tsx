@@ -646,50 +646,54 @@ export function App() {
       
 
       {screen === "menu" && (
-        <div className="absolute inset-0">
-          <img
-            src={keyart}
-            alt="Kael, cavaleiro de capa vermelha, diante da catedral em ruínas sob o eclipse"
-            className="absolute inset-0 h-full w-full object-cover object-[50%_30%]"
-          />
-          <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-transparent to-black/85" />
-          <div className="relative flex h-full flex-col items-center px-5 pt-safe pb-safe">
-            <div className="fade-up mt-8 text-center sm:mt-12">
-              <p className="font-title text-xs tracking-[0.35em] text-[#c9a227]">FANTASIA SOMBRIA · HACK AND SLASH</p>
-              <h1 className="font-display mt-2 text-4xl leading-tight text-[#e8e0cc] drop-shadow-[0_4px_18px_rgba(0,0,0,0.9)] sm:text-6xl">
-                Cinzas de Valdris
-              </h1>
-              <p className="mx-auto mt-3 max-w-md text-base text-[#cdd3e4] italic drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
-                O sol morreu há sete anos. Um cavaleiro exilado atravessa a vila, o cemitério e a floresta morta para
-                arrancar o Coração de Cinzas do Arauto do Eclipse — e trazer a irmã de volta.
+        <div className="valdris-menu absolute inset-0 overflow-hidden">
+          <img src={keyart} alt="Kael diante da Catedral do Eclipse" className="menu-art absolute inset-0 h-full w-full object-cover object-[58%_42%]" />
+          <div className="menu-vignette absolute inset-0" />
+          <div className="menu-grain absolute inset-0" />
+          <div className="relative z-10 grid h-full grid-cols-1 items-center gap-5 px-5 py-5 sm:px-10 lg:grid-cols-[minmax(0,1.15fr)_minmax(320px,440px)] lg:gap-12 lg:px-[8vw]">
+            <section className="menu-brand fade-up flex min-h-0 flex-col justify-center">
+              <div className="mb-4 flex items-center gap-3 text-[#d6b75c]">
+                <span className="menu-sigil" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M32 4 43 23 32 60 21 23 32 4Z"/><path d="M10 28 32 16 54 28M14 43 32 34 50 43M32 4v56"/></svg></span>
+                <span className="font-title text-[10px] tracking-[.42em] sm:text-xs">CRÔNICAS DO ECLIPSE</span>
+              </div>
+              <p className="font-title text-[10px] tracking-[.38em] text-[#d2b35b] sm:text-xs">FANTASIA SOMBRIA · RPG DE AÇÃO</p>
+              <h1 className="font-display menu-title mt-3 text-4xl leading-[1.08] text-[#f1e7d2] sm:text-6xl xl:text-7xl">Cinzas de<br/>Valdris</h1>
+              <div className="menu-rule mt-5"/>
+              <p className="mt-4 max-w-xl font-body text-sm leading-relaxed text-[#e1d9ca] sm:text-lg">
+                O sol morreu há sete anos. Atravesse reinos esquecidos, enfrente os guardiões do eclipse e encontre o caminho até o Coração de Cinzas.
               </p>
-            </div>
-            <div className="mt-auto mb-6 flex w-full max-w-sm flex-col gap-3">
+              <div className="mt-6 hidden flex-wrap gap-2 sm:flex">
+                <span className="menu-chip">MUNDO ABERTO</span><span className="menu-chip">COMBATE EM TEMPO REAL</span><span className="menu-chip">FANTASIA SOMBRIA</span>
+              </div>
+            </section>
+            <section className="menu-panel fade-up flex flex-col gap-3 p-4 sm:p-6">
+              <div className="mb-1 flex items-center justify-between">
+                <span className="font-title text-xs tracking-[.25em] text-[#d6b75c]">JORNADA</span>
+                <span className="menu-status"><i/> CAPÍTULO I</span>
+              </div>
               {saved && saved.stage !== "intro" ? (
-                <button type="button" onClick={continueGame} className="btn-gothic btn-gothic-primary rounded-md px-5 py-4 text-left">
-                  <span className="block text-lg font-bold">Continuar</span>
-                  <span className="block text-sm tracking-normal text-[#cdd3e4] normal-case">
-                    {STAGE_LABEL[saved.stage]} · Nível {saved.level} · {saved.gold} de ouro
-                  </span>
+                <button type="button" onClick={continueGame} className="menu-action menu-action-primary text-left">
+                  <span className="menu-action-kicker">RETOMAR A CAMPANHA</span>
+                  <span className="menu-action-title">Continuar</span>
+                  <span className="menu-action-detail">{STAGE_LABEL[saved.stage]} · Nível {saved.level} · {saved.gold} de ouro</span>
+                  <span className="menu-action-arrow" aria-hidden="true">↗</span>
                 </button>
               ) : null}
-              <button
-                type="button"
-                onClick={() => (saved && saved.stage !== "intro" ? setConfirmNew(true) : newGame())}
-                className={`btn-gothic rounded-md px-5 py-4 text-left ${saved && saved.stage !== "intro" ? "" : "btn-gothic-primary"}`}
-              >
-                <span className="block text-lg font-bold">Novo Jogo</span>
-                <span className="block text-sm tracking-normal text-[#cdd3e4] normal-case">
-                  Capítulo 1 — mundo aberto, escolhas e um chefão
-                </span>
+              <button type="button" onClick={() => (saved && saved.stage !== "intro" ? setConfirmNew(true) : newGame())} className="menu-action menu-action-primary text-left">
+                <span className="menu-action-kicker">COMECE SUA LENDA</span>
+                <span className="menu-action-title">Novo jogo</span>
+                <span className="menu-action-detail">Explore Valdris e descubra o que resta do mundo.</span>
+                <span className="menu-action-arrow" aria-hidden="true">↗</span>
               </button>
-              <button type="button" onClick={() => setShowHelp(true)} className="btn-gothic rounded-md px-5 py-3.5 text-left">
-                <span className="block text-base font-bold">Como Jogar</span>
+              <button type="button" onClick={() => setShowHelp(true)} className="menu-action menu-action-quiet text-left">
+                <span className="menu-action-kicker">GUIA DO VIAJANTE</span>
+                <span className="menu-action-title text-lg">Como jogar</span>
+                <span className="menu-action-detail">Controles, combate e habilidades.</span>
               </button>
-              <p className="text-center text-xs text-[#9aa3b8]">
-                Celular: joystick + botões · PC: WASD, J ataque, Espaço dash, K especial
-              </p>
-            </div>
+              <div className="mt-1 flex items-center justify-between border-t border-[#c7a957]/20 pt-3 text-[10px] tracking-wider text-[#9da2ae]">
+                <span>PC · WASD / J / ESPAÇO / K</span><span>TOQUE · JOYSTICK + AÇÕES</span>
+              </div>
+            </section>
           </div>
         </div>
       )}
