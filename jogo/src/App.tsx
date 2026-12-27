@@ -231,6 +231,9 @@ export function App() {
 
   const newGame = useCallback(() => {
     setConfirmNew(false);
+    // Não permita que um autosave atrasado restaure o arquivo da campanha anterior.
+    window.clearTimeout(persistTimerRef.current);
+    pendingSaveRef.current = null;
     resetMutation.mutate();
     beginIntro();
   }, [beginIntro, resetMutation]);
