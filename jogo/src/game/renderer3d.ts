@@ -8,6 +8,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { Reflector } from "three/addons/objects/Reflector.js";
 import type { Enemy, Game } from "./engine";
 import { OBJECTIVES } from "./data";
 import {
@@ -251,6 +252,7 @@ export class Renderer3D {
     const materials = new Set<THREE.Material>();
     const textures = new Set<THREE.Texture>();
     this.scene.traverse((object) => {
+      if (object instanceof Reflector) object.getRenderTarget().dispose();
       const renderable = object as THREE.Object3D & {
         geometry?: THREE.BufferGeometry;
         material?: THREE.Material | THREE.Material[];
@@ -529,13 +531,26 @@ export class Renderer3D {
       emissive: 0x2a1a4d, emissiveIntensity: 0.22,
     });
     const ringTex = this.glowTexture("rgba(190,150,255,0.9)", "rgba(120,70,220,0)");
-    for (const p of PUDDLES) {
-      const m = new THREE.Mesh(new THREE.CircleGeometry(1, 28), puddleMat);
+    for (let puddleIndex = 0; puddleIndex < PUDDLES.length; puddleIndex++) {
+      const p = PUDDLES[puddleIndex]!;
+      const geometry = new THREE.CircleGeometry(1, 28);
+      const m = new THREE.Mesh(geometry, puddleMat);
       m.rotation.x = -Math.PI / 2;
       m.position.set(wx(p.x), 0.02, wz(p.y));
       m.scale.set(p.rx * S, p.ry * S, 1);
       m.receiveShadow = true;
       this.scene.add(m);
+      // Reflexo planar real em duas poças principais, apenas no perfil alto.
+      if (this.quality === 2 && puddleIndex < 2) {
+        const mirror = new Reflector(new THREE.CircleGeometry(1, 28), {
+          clipBias: 0.003, textureWidth: 256, textureHeight: 256, color: 0x777788,
+        });
+        mirror.rotation.x = -Math.PI / 2;
+        mirror.position.set(wx(p.x), 0.028, wz(p.y));
+        mirror.scale.set(p.rx * S, p.ry * S, 1);
+        mirror.renderOrder = 3;
+        this.scene.add(mirror);
+      }
       const glow = new THREE.Sprite(
         new THREE.SpriteMaterial({ map: ringTex, transparent: true, opacity: 0.35, depthWrite: false }),
       );
