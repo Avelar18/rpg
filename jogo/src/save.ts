@@ -1,4 +1,5 @@
 // Persistência local resiliente. O formato versionado é compatível com os saves existentes.
+import { WORLD_W, WORLD_H } from "./game/world";
 export interface SaveState {
   version: 1;
   stage: "intro" | "falar-marta" | "chave" | "floresta" | "portao" | "chefao" | "vitoria";
@@ -65,8 +66,8 @@ function normalizeSave(value: unknown): SaveState | null {
   return {
     version: 1,
     stage: value.stage as SaveState["stage"],
-    x: finite(value.x, 1800, 0, 3600),
-    y: finite(value.y, 1300, 0, 2600),
+    x: finite(value.x, 1800, 60, WORLD_W - 60),
+    y: finite(value.y, 1300, 60, WORLD_H - 60),
     level: Math.floor(finite(value.level, 1, 1, 99)),
     xp: Math.floor(finite(value.xp, 0, 0, 10_000_000)),
     gold: Math.floor(finite(value.gold, 0, 0, 10_000_000)),
