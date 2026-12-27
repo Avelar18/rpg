@@ -36,4 +36,4 @@ Updated: 2026-12-27
 - Gameplay systems: simulation now advances in fixed 1/60-second steps with a five-step catch-up cap, avoiding render-refresh-rate-dependent movement and limiting tab-resume spirals.
 - Debug/profiler + QA: game randomness now uses a per-save seeded Mulberry32 stream instead of global Math.random, making enemy setup, patrol choices, drops and combat rolls reproducible from the same starting save.
 - Runtime performance: transient impacts, particles, floaters, dash trails, projectiles and drops are compacted in place instead of allocating replacement arrays with filter() every frame.
-- Validation: pending typecheck/build and GitHub Actions deployment. Browser gameplay, visual regression and device FPS measurements remain unverified in this environment.
+- Validation: first CI pass caught a strict TypeScript undefined-index guard in the in-place compactor; added the guard before rerunning CI. Browser gameplay, visual regression and device FPS measurements remain unverified in this environment.

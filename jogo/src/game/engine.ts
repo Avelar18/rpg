@@ -156,7 +156,7 @@ function compactByLife<T extends { life: number }>(items: T[]) {
   let write = 0;
   for (let read = 0; read < items.length; read++) {
     const item = items[read];
-    if (item.life > 0) items[write++] = item;
+    if (item && item.life > 0) items[write++] = item;
   }
   items.length = write;
 }
