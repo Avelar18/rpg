@@ -166,12 +166,14 @@ export class Renderer3D {
     this.scene.fog = new THREE.FogExp2(0x1a1e2e, 0.0105);
     this.scene.background = new THREE.Color(0x11141f);
 
-    // Gera o mapa de ambiente uma vez e libera o gerador temporário.
-    // A textura resultante continua pertencendo à cena e ilumina os materiais PBR.
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.environmentTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
-    this.scene.environment = this.environmentTarget.texture;
-    pmrem.dispose();
+    // Em aparelhos no perfil mínimo, evita o custo do mapa de ambiente.
+    // Nos demais, gera o mapa PBR e libera o gerador temporário.
+    if (this.quality > 0) {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.environmentTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
+      this.scene.environment = this.environmentTarget.texture;
+      pmrem.dispose();
+    }
 
     const hemi = new THREE.HemisphereLight(0x7d8fd0, 0x33241a, 1.1);
     this.scene.add(hemi);
@@ -280,7 +282,7 @@ export class Renderer3D {
   resize(w: number, h: number) {
     this.width = w;
     this.height = h;
-    const dprCap = this.quality === 2 ? 1.75 : this.quality === 1 ? 1.35 : 1;
+    const dprCap = this.quality === 2 ? 1.75 : this.quality === 1 ? 1.35 : 0.75;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / Math.max(1, h);
