@@ -297,10 +297,14 @@ export function App() {
     let raf = 0;
     let cancelled = false;
     let last = performance.now();
+    let accumulator = 0;
+    const FIXED_STEP = 1 / 60;
+    const MAX_STEPS = 5;
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
-      const dt = Math.min(0.05, (now - last) / 1000);
+      const frameDt = Math.min(0.1, (now - last) / 1000);
       last = now;
+      accumulator = Math.min(accumulator + frameDt, FIXED_STEP * MAX_STEPS);
       const game = gameRef.current;
       const canvas = canvasRef.current;
       if (!game || !canvas) return;
@@ -374,7 +378,14 @@ export function App() {
           rendererPausedRef.current = false;
         }
       }
-      game.update(dt);
+      let steps = 0;
+      while (accumulator >= FIXED_STEP && steps < MAX_STEPS) {
+        game.update(FIXED_STEP);
+        accumulator -= FIXED_STEP;
+        steps++;
+      }
+      // Se a aba ficou suspensa, descarta o excedente em vez de gerar uma espiral de atraso.
+      if (steps === MAX_STEPS && accumulator >= FIXED_STEP) accumulator = 0;
       const parent = canvas.parentElement;
       if (parent) {
         const w = parent.clientWidth;
@@ -386,7 +397,7 @@ export function App() {
             canvas.style.height = `${h}px`;
             rendererRef.current.resize(w, h);
           }
-          rendererRef.current.render(game, dt);
+          rendererRef.current.render(game, frameDt);
         } else if (rendererStateRef.current === "failed") {
           const fallbackCanvas = fallbackCanvasRef.current;
           if (fallbackCanvas) {

@@ -151,11 +151,30 @@ function angleDiff(a: number, b: number) {
   return d;
 }
 
+/** Compacta arrays de efeitos sem criar um novo array a cada frame. */
+function compactByLife<T extends { life: number }>(items: T[]) {
+  let write = 0;
+  for (let read = 0; read < items.length; read++) {
+    const item = items[read];
+    if (item.life > 0) items[write++] = item;
+  }
+  items.length = write;
+}
+
 export class Game {
   save: SaveState;
   stats: Stats;
   paused = false;
   private onEvent: (e: GameEvent) => void;
+  private rngState = 0x6d2b79f5;
+
+  /** PRNG Mulberry32: previsível para QA e independente de Math.random global. */
+  private random() {
+    let t = (this.rngState += 0x6d2b79f5);
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
 
   // jogador
   px: number;
@@ -210,6 +229,14 @@ export class Game {
   constructor(save: SaveState, onEvent: (e: GameEvent) => void) {
     this.save = save;
     this.onEvent = onEvent;
+    // Mesma gravação inicial gera a mesma sequência de encontros e recompensas.
+    let seed = 2166136261;
+    const seedText = [save.stage, save.level, save.x, save.y, save.gold, save.kills].join(":");
+    for (let i = 0; i < seedText.length; i++) {
+      seed ^= seedText.charCodeAt(i);
+      seed = Math.imul(seed, 16777619);
+    }
+    this.rngState = seed >>> 0 || 0x6d2b79f5;
     this.stats = computeStats(save);
     this.px = save.x;
     this.py = save.y;
@@ -239,18 +266,18 @@ export class Game {
       hp,
       maxHp: hp,
       angle: Math.PI / 2,
-      speed: b.speed * (0.92 + Math.random() * 0.16),
+      speed: b.speed * (0.92 + this.random() * 0.16),
       damage: b.damage * power,
       xp: Math.round(b.xp * power),
-      gold: Math.round(b.gold * (0.7 + Math.random() * 0.7)),
+      gold: Math.round(b.gold * (0.7 + this.random() * 0.7)),
       radius: b.radius,
       state: kind === "chefao" ? "dormant" : "idle",
-      timer: Math.random() * 2,
+      timer: this.random() * 2,
       attackCd: 0,
       flash: 0,
       kx: 0,
       ky: 0,
-      walkPhase: Math.random() * 6,
+      walkPhase: this.random() * 6,
       power,
       summonStage: 0,
       specialTimer: 4,
@@ -490,7 +517,7 @@ export class Game {
       dt *= 0.1;
     }
     for (const im of this.impacts) im.life -= dt;
-    this.impacts = this.impacts.filter((im) => im.life > 0);
+    compactByLife(this.impacts);
     this.time += dt;
     this.updatePlayer(dt);
     this.updateEnemies(dt);
@@ -506,12 +533,12 @@ export class Game {
       p.vx *= drag;
       p.vy *= drag;
     }
-    this.particles = this.particles.filter((p) => p.life > 0);
+    compactByLife(this.particles);
     for (const f of this.floaters) {
       f.life -= dt;
       f.y -= 42 * dt;
     }
-    this.floaters = this.floaters.filter((f) => f.life > 0);
+    compactByLife(this.floaters);
     this.shake = Math.max(0, this.shake - dt * 26);
     // poeira dos passos e rastro do dash (desfoque de movimento)
     this.dustTimer -= dt;
@@ -519,29 +546,29 @@ export class Game {
     if ((speedNow > 0.3 || this.dashTimer > 0) && this.dustTimer <= 0) {
       this.dustTimer = this.dashTimer > 0 ? 0.02 : 0.09;
       this.particles.push({
-        x: this.px + (Math.random() - 0.5) * 18, y: this.py + 16,
-        vx: (Math.random() - 0.5) * 40, vy: -14 - Math.random() * 26,
-        life: 0.55, maxLife: 0.55, size: 5 + Math.random() * 6,
+        x: this.px + (this.random() - 0.5) * 18, y: this.py + 16,
+        vx: (this.random() - 0.5) * 40, vy: -14 - this.random() * 26,
+        life: 0.55, maxLife: 0.55, size: 5 + this.random() * 6,
         color: "rgba(150,142,128,0.35)", gravity: -30,
       });
     }
     if (this.dashTimer > 0) this.trail.push({ x: this.px, y: this.py, angle: this.angle, life: 0.28 });
     for (const t of this.trail) t.life -= dt;
-    this.trail = this.trail.filter((t) => t.life > 0);
+    compactByLife(this.trail);
     // cinzas voando pelo mundo (dispersão de luz: acendem perto das tochas)
     while (this.ash.length < 120) {
       this.ash.push({
-        x: this.px + (Math.random() - 0.5) * 1400, y: this.py + (Math.random() - 0.5) * 1000,
-        vx: -14 - Math.random() * 22, vy: 10 + Math.random() * 20,
-        size: 1.3 + Math.random() * 3, phase: Math.random() * 6.28,
+        x: this.px + (this.random() - 0.5) * 1400, y: this.py + (this.random() - 0.5) * 1000,
+        vx: -14 - this.random() * 22, vy: 10 + this.random() * 20,
+        size: 1.3 + this.random() * 3, phase: this.random() * 6.28,
       });
     }
     for (const a of this.ash) {
       a.x += (a.vx + Math.sin(this.time * 1.4 + a.phase) * 16) * dt;
       a.y += a.vy * dt;
       if (Math.abs(a.x - this.px) > 800 || Math.abs(a.y - this.py) > 600) {
-        a.x = this.px + (Math.random() - 0.5) * 1400;
-        a.y = this.py - 480 + Math.random() * 200;
+        a.x = this.px + (this.random() - 0.5) * 1400;
+        a.y = this.py - 480 + this.random() * 200;
       }
     }
     // região atual
@@ -658,7 +685,7 @@ export class Game {
         const sweepDir = this.swingStep === 1 ? -1 : 1;
         for (let i = 0; i < 12 && this.particles.length < 420; i++) {
           const a = this.angle + sweepDir * (-0.85 + (i / 11) * 1.7);
-          const r = 74 + Math.random() * 34;
+          const r = 74 + this.random() * 34;
           this.particles.push({
             x: this.px + Math.cos(a) * r, y: this.py + Math.sin(a) * r - 14,
             vx: Math.cos(a + sweepDir * Math.PI / 2) * 260, vy: Math.sin(a + sweepDir * Math.PI / 2) * 260,
@@ -780,8 +807,8 @@ export class Game {
   }
 
   private damageEnemy(e: Enemy, raw: number, angle: number, knock: number) {
-    const crit = Math.random() < this.stats.critChance;
-    const dmg = Math.round(raw * (crit ? 2 : 1) * (0.9 + Math.random() * 0.2));
+    const crit = this.random() < this.stats.critChance;
+    const dmg = Math.round(raw * (crit ? 2 : 1) * (0.9 + this.random() * 0.2));
     e.hp -= dmg;
     e.flash = 0.18;
     this.combo += 1;
@@ -802,7 +829,7 @@ export class Game {
     if (crit || finisher) this.shake = Math.max(this.shake, crit ? 4.5 : 3.5);
     this.impacts.push({ x: e.x, y: e.y, crit, kill: e.hp <= 0, life: 0.32 });
     if (this.impacts.length > 14) this.impacts.shift();
-    this.floater(e.x + (Math.random() - 0.5) * 24, e.y - e.radius - 14, crit ? `${dmg}!` : `${dmg}`, crit ? "#fbbf24" : "#f5f0e1", crit ? 26 : 17);
+    this.floater(e.x + (this.random() - 0.5) * 24, e.y - e.radius - 14, crit ? `${dmg}!` : `${dmg}`, crit ? "#fbbf24" : "#f5f0e1", crit ? 26 : 17);
     // Sangue e faíscas em cone na direção do golpe (leitura do impacto).
     this.spray(e.x, e.y, angle, crit ? 18 : 10, "#b91c1c", 300, 0.85);
     this.spray(e.x, e.y - 12, angle, crit ? 12 : 6, "#ffe9a8", 430, 0.55);
@@ -822,16 +849,16 @@ export class Game {
     this.burst(e.x, e.y, 18, "#9aa3b8", 140);
     this.onEvent({ type: "sound", name: "die" });
     // loot
-    const coins = e.kind === "chefao" ? 10 : 2 + Math.floor(Math.random() * 3);
+    const coins = e.kind === "chefao" ? 10 : 2 + Math.floor(this.random() * 3);
     for (let i = 0; i < coins; i++) {
-      const a = Math.random() * Math.PI * 2;
+      const a = this.random() * Math.PI * 2;
       this.drops.push({
         kind: "gold", x: e.x, y: e.y,
-        vx: Math.cos(a) * (60 + Math.random() * 130), vy: Math.sin(a) * (60 + Math.random() * 130),
+        vx: Math.cos(a) * (60 + this.random() * 130), vy: Math.sin(a) * (60 + this.random() * 130),
         amount: Math.max(1, Math.round(e.gold / coins)), life: 25,
       });
     }
-    if (Math.random() < 0.13 || e.kind === "bruto") {
+    if (this.random() < 0.13 || e.kind === "bruto") {
       this.drops.push({ kind: "potion", x: e.x, y: e.y, vx: 40, vy: -30, amount: 1, life: 25 });
     }
     this.gainXp(e.xp, e.x, e.y);
@@ -927,8 +954,8 @@ export class Game {
       if (e.state === "idle") {
         e.timer -= dt;
         if (e.timer <= 0) {
-          e.timer = 2 + Math.random() * 3;
-          e.angle = Math.random() * Math.PI * 2;
+          e.timer = 2 + this.random() * 3;
+          e.angle = this.random() * Math.PI * 2;
         }
         const homeDistance = dist(e.x, e.y, e.homeX, e.homeY);
         if (homeDistance > 125) e.angle = Math.atan2(e.homeY - e.y, e.homeX - e.x);
@@ -1028,7 +1055,7 @@ export class Game {
       this.onEvent({ type: "toast", text: "Malachar ergue a mão — cultistas respondem ao chamado do Eclipse!" });
       this.onEvent({ type: "sound", name: "boss" });
       for (let i = 0; i < 2; i++) {
-        const a = Math.random() * Math.PI * 2;
+        const a = this.random() * Math.PI * 2;
         const c = this.makeEnemy("cultista", e.x + Math.cos(a) * 190, e.y + Math.sin(a) * 190, 1.4);
         c.state = "chase";
         this.enemies.push(c);
@@ -1047,7 +1074,7 @@ export class Game {
     if (dPlayer > 105) {
       move(e.speed * (frac < 0.4 ? 1.25 : 1));
       // investida ocasional
-      if (dPlayer > 300 && dPlayer < 560 && e.attackCd <= 0 && Math.random() < dt * 0.35) {
+      if (dPlayer > 300 && dPlayer < 560 && e.attackCd <= 0 && this.random() < dt * 0.35) {
         e.state = "windup";
         e.timer = 0.6;
         e.chargeVx = Math.cos(e.angle);
@@ -1137,7 +1164,7 @@ export class Game {
         this.hurtPlayer(p.damage);
       }
     }
-    this.projectiles = this.projectiles.filter((p) => p.life > 0);
+    compactByLife(this.projectiles);
   }
 
   private updateDrops(dt: number) {
@@ -1166,29 +1193,29 @@ export class Game {
         }
       }
     }
-    this.drops = this.drops.filter((d) => d.life > 0);
+    compactByLife(this.drops);
   }
 
   private burst(x: number, y: number, n: number, color: string, speed: number) {
     for (let i = 0; i < n && this.particles.length < 420; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const v = speed * (0.25 + Math.random() * 0.75);
+      const a = this.random() * Math.PI * 2;
+      const v = speed * (0.25 + this.random() * 0.75);
       this.particles.push({
         x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 40,
-        life: 0.35 + Math.random() * 0.5, maxLife: 0.8,
-        size: 2 + Math.random() * 4, color, gravity: 260,
+        life: 0.35 + this.random() * 0.5, maxLife: 0.8,
+        size: 2 + this.random() * 4, color, gravity: 260,
       });
     }
   }
   /** Jato de partículas em cone (sangue/faíscas na direção do golpe). */
   private spray(x: number, y: number, angle: number, n: number, color: string, speed: number, spread: number) {
     for (let i = 0; i < n && this.particles.length < 420; i++) {
-      const a = angle + (Math.random() - 0.5) * 2 * spread;
-      const v = speed * (0.35 + Math.random() * 0.85);
+      const a = angle + (this.random() - 0.5) * 2 * spread;
+      const v = speed * (0.35 + this.random() * 0.85);
       this.particles.push({
         x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 55,
-        life: 0.3 + Math.random() * 0.4, maxLife: 0.7,
-        size: 2 + Math.random() * 3.6, color, gravity: 330,
+        life: 0.3 + this.random() * 0.4, maxLife: 0.7,
+        size: 2 + this.random() * 3.6, color, gravity: 330,
       });
     }
   }
@@ -1216,8 +1243,8 @@ export class Game {
     let camY = clamp(this.py - vh / 2, 0, Math.max(0, WORLD_H - vh));
     if (WORLD_W < vw) camX = (WORLD_W - vw) / 2;
     if (WORLD_H < vh) camY = (WORLD_H - vh) / 2;
-    const shX = (Math.random() - 0.5) * this.shake;
-    const shY = (Math.random() - 0.5) * this.shake;
+    const shX = (this.random() - 0.5) * this.shake;
+    const shY = (this.random() - 0.5) * this.shake;
 
     ctx.fillStyle = "#0b0e14";
     ctx.fillRect(0, 0, w, h);
@@ -1340,7 +1367,7 @@ export class Game {
     ctx.globalCompositeOperation = "lighter";
     for (const t of TORCHES) {
       if (t.x < view.x - 200 || t.x > view.x + view.w + 200 || t.y < view.y - 200 || t.y > view.y + view.h + 200) continue;
-      const flicker = 0.9 + Math.sin(this.time * 9 + t.x) * 0.08 + Math.random() * 0.05;
+      const flicker = 0.9 + Math.sin(this.time * 9 + t.x) * 0.08 + this.random() * 0.05;
       const g = ctx.createRadialGradient(t.x, t.y - 26, 4, t.x, t.y - 26, 168 * flicker);
       g.addColorStop(0, "rgba(255,178,72,0.42)");
       g.addColorStop(0.45, "rgba(255,128,44,0.2)");
