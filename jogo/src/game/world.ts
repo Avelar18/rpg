@@ -228,6 +228,29 @@ function buildObstacles(): Obstacle[] {
     add({ kind: "rock", x: 2150 + rnd() * 1250, y: 250 + rnd() * 950, r: 15 + rnd() * 20, seed: 300 + i });
   }
 
+
+  // Fronteiras adicionais: vegetação, pedras e ruínas geradas de forma determinística.
+  const frontier = mulberry32(20261228);
+  const frontierHouses = [
+    [5200, 650, 210, 165], [7200, 1450, 230, 170], [8900, 2550, 220, 170],
+    [900, 4300, 230, 180], [2850, 5750, 240, 180], [5400, 5200, 210, 165],
+    [7600, 3900, 250, 190], [9100, 6100, 230, 170], [6500, 6700, 220, 160],
+  ] as const;
+  frontierHouses.forEach(([x, y, w, h], i) => add({ kind: "house", x, y, w, h, r: Math.max(w, h) / 2, seed: 1200 + i }));
+  for (let i = 0; i < 1120; i++) {
+    const x = 4480 + frontier() * (WORLD_W - 4560);
+    const y = 80 + frontier() * (WORLD_H - 160);
+    const roll = frontier();
+    if (roll < 0.72) add({ kind: "tree", x, y, r: 20 + frontier() * 14, seed: 1300 + i });
+    else if (roll < 0.93) add({ kind: "rock", x, y, r: 18 + frontier() * 30, seed: 2500 + i });
+    else add({ kind: "tomb", x, y, r: 15, seed: 3800 + i });
+  }
+  for (let i = 0; i < 28; i++) {
+    const x = 4700 + frontier() * 5000;
+    const y = 120 + frontier() * 6900;
+    add({ kind: "statue", x, y, r: 34, seed: 4200 + i });
+  }
+
   return obs;
 }
 
