@@ -1092,9 +1092,11 @@ export function App() {
               <div><h3 className="inventory-heading">MOCHILA</h3><div className="mt-3 grid grid-cols-2 gap-3">
                 <div className="inventory-slot"><Glyph name="coin"/><b>{snap.gold}</b><span>Ouro</span></div>
                 <div className="inventory-slot"><Glyph name="potion"/><b>{snap.potions}</b><span>Poções de cura</span></div>
+                <div className="inventory-slot"><Glyph name="sword"/><b>{gameRef.current?.save.materials.madeira ?? 0}</b><span>Madeira antiga</span></div>
+                <div className="inventory-slot"><Glyph name="shield"/><b>{gameRef.current?.save.materials.pedra ?? 0}</b><span>Pedra</span></div>
+                <div className="inventory-slot"><Glyph name="flame"/><b>{gameRef.current?.save.materials.essencia ?? 0}</b><span>Essência do eclipse</span></div>
                 <div className="inventory-slot"><Glyph name="key"/><b>{snap.hasKey ? "1" : "0"}</b><span>Chave de Osso</span></div>
-                <div className="inventory-slot"><Glyph name="shield"/><b>{snap.kills}</b><span>Inimigos derrotados</span></div>
-              </div><p className="mt-3 text-xs leading-relaxed text-[#aeb4c1]">Itens de missão são mantidos separadamente. Baús saqueados permanecem registrados no progresso.</p></div>
+              </div><p className="mt-3 text-xs leading-relaxed text-[#aeb4c1]">Recursos são obtidos em baús e formam a base do sistema de fabricação. Itens de missão ficam separados da mochila.</p></div>
               <div><h3 className="inventory-heading">ATRIBUTOS</h3><div className="mt-3 space-y-2">
                 <div className="inventory-stat"><span>Nível</span><b>{snap.level}</b></div>
                 <div className="inventory-stat"><span>Vida</span><b>{snap.hp} / {snap.maxHp}</b></div>
