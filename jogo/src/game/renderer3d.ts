@@ -741,7 +741,8 @@ export class Renderer3D {
     this.addInstanced("arvoreA", trees[0] ?? [], true);
     this.addInstanced("arvoreB", trees[1] ?? [], true);
     this.addInstanced("arvoreC", trees[2] ?? [], true);
-    this.addInstanced("rochas", rocks, true);\n
+    this.addInstanced("rochas", rocks, true);
+
     // Praças habitadas: placas, bancos e luzes locais para dar escala humana.
     const timber = new THREE.MeshStandardMaterial({ color: 0x493323, roughness: 0.88 });
     const stone = new THREE.MeshStandardMaterial({ color: 0x555565, roughness: 0.96 });
@@ -765,7 +766,7 @@ export class Renderer3D {
       const inset = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.34, 0.025), new THREE.MeshStandardMaterial({ color: town.tint, roughness: 0.72, emissive: town.tint, emissiveIntensity: 0.12 }));
       inset.position.set(0, 1.48, 0.075);
       sign.add(post, board, inset);
-      sign.position.set(wx(town.x), 0, wz(town.y + 210));
+      sign.position.set(wx(town.x), 0, wz(town.y + 390));
       sign.rotation.y = Math.PI;
       sign.traverse((o) => { if (o instanceof THREE.Mesh) { o.castShadow = true; o.receiveShadow = true; } });
       this.scene.add(sign);
