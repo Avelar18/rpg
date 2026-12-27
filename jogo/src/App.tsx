@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./save";
 import type { SaveState } from "./save";
 import { Game, type GameEvent, type InteractTarget } from "./game/engine";
-import { Renderer3D } from "./game/renderer3d";
+import { Renderer3D, preloadModelFiles, stopModelPreload } from "./game/renderer3d";
 import { runEngineQaSuite, type QaReport } from "./game/engine.qa";
 import {
   OBJECTIVES,
@@ -73,10 +73,14 @@ export function App() {
   const [regionBanner, setRegionBanner] = useState<string | null>(null);
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [rendererUi, setRendererUi] = useState<"loading" | "ready" | "failed">("loading");
+  const [loadingLabel, setLoadingLabel] = useState("Erguendo Valdris em 3D…");
+  const [portraitDismissed, setPortraitDismissed] = useState(false);
   const [interact, setInteract] = useState<InteractTarget | null>(null);
   const [isPortrait, setIsPortrait] = useState(() => window.matchMedia("(orientation: portrait)").matches);
 
   const requestLandscape = useCallback(() => {
+    // Só em aparelho de toque: no PC não toma a tela do jogador.
+    if (!window.matchMedia("(pointer: coarse)").matches) return;
     const orientation = window.screen.orientation as ScreenOrientation & { lock?: (value: "landscape") => Promise<void> };
     const lock = () => {
       if (orientation.lock) void orientation.lock("landscape").catch(() => undefined);
@@ -100,10 +104,23 @@ export function App() {
     };
   }, []);
 
+  // Enquanto o jogador está no menu, os modelos 3D vão para o cache do
+  // navegador em segundo plano: entrar na partida fica bem mais rápido.
+  useEffect(() => {
+    if (screen !== "menu") return;
+    const idle = window.requestIdleCallback?.(() => preloadModelFiles(), { timeout: 2500 });
+    const timer = idle === undefined ? window.setTimeout(preloadModelFiles, 1200) : undefined;
+    return () => {
+      if (idle !== undefined) window.cancelIdleCallback?.(idle);
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [screen]);
+
   const gameRef = useRef<Game | null>(null);
   const rendererRef = useRef<Renderer3D | null>(null);
   const rendererStateRef = useRef<"idle" | "loading" | "ready" | "failed">("idle");
   const rendererPausedRef = useRef(false);
+  const rendererStartAtRef = useRef(0);
   const lastSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const overlayRef = useRef({ dialogue: false, levelUp: false, defeated: false, victory: false, paused: false });
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -328,11 +345,19 @@ export function App() {
       // Renderizador 3D (Three.js + GLBs). Se o WebGL falhar, volta ao 2D.
       if (rendererStateRef.current === "idle") {
         rendererStateRef.current = "loading";
+        rendererStartAtRef.current = performance.now();
+        setLoadingLabel("Erguendo Valdris em 3D…");
         setRendererUi("loading");
         if (!game.paused) {
           game.paused = true;
           rendererPausedRef.current = true;
         }
+      }
+      // Deixe a tela de carregamento pintar antes de criar o contexto WebGL.
+      // Sem esta pausa, tocar em Continuar podia congelar numa tela preta
+      // enquanto o celular construía o mundo.
+      if (rendererStateRef.current === "loading" && !rendererRef.current && performance.now() - rendererStartAtRef.current >= 90) {
+        stopModelPreload();
         try {
           const renderer = new Renderer3D(canvas);
           rendererRef.current = renderer;
@@ -341,9 +366,49 @@ export function App() {
             state: () => gameRef.current?.snapshot() ?? null,
             qa: runEngineQaSuite,
           };
+          let settled = false;
+          const failTo2d = () => {
+            if (settled || cancelled) return;
+            settled = true;
+            renderer.dispose();
+            if (rendererRef.current === renderer) {
+              rendererRef.current = null;
+              delete window.__THREE_GAME_DIAGNOSTICS__;
+            }
+            rendererStateRef.current = "failed";
+            setRendererUi("failed");
+            showToast("Modo gráfico leve ativado neste aparelho.");
+            const g = gameRef.current;
+            if (g && rendererPausedRef.current) g.paused = false;
+            rendererPausedRef.current = false;
+          };
+          // Se o 3D demorar demais ou o contexto WebGL cair (memória do
+          // celular), o jogo continua no modo leve 2D em vez de travar.
+          const initTimeout = window.setTimeout(failTo2d, 30000);
+          canvas.addEventListener("webglcontextlost", (event) => {
+            event.preventDefault();
+            window.clearTimeout(initTimeout);
+            if (!settled) {
+              failTo2d();
+              return;
+            }
+            // Contexto caiu no meio da partida: segue no modo leve 2D.
+            if (cancelled) return;
+            renderer.dispose();
+            if (rendererRef.current === renderer) {
+              rendererRef.current = null;
+              delete window.__THREE_GAME_DIAGNOSTICS__;
+            }
+            rendererStateRef.current = "failed";
+            setRendererUi("failed");
+            showToast("Modo gráfico leve ativado neste aparelho.");
+          }, { once: true });
           renderer
-            .init()
+            .init((label) => setLoadingLabel(label))
             .then(() => {
+              window.clearTimeout(initTimeout);
+              if (settled) return;
+              settled = true;
               if (cancelled) {
                 renderer.dispose();
                 if (rendererRef.current === renderer) {
@@ -362,17 +427,8 @@ export function App() {
               rendererPausedRef.current = false;
             })
             .catch(() => {
-              renderer.dispose();
-              if (rendererRef.current === renderer) {
-                rendererRef.current = null;
-                delete window.__THREE_GAME_DIAGNOSTICS__;
-              }
-              if (cancelled) return;
-              rendererStateRef.current = "failed";
-              setRendererUi("failed");
-              const g = gameRef.current;
-              if (g && rendererPausedRef.current) g.paused = false;
-              rendererPausedRef.current = false;
+              window.clearTimeout(initTimeout);
+              failTo2d();
             });
         } catch {
           rendererStateRef.current = "failed";
@@ -400,7 +456,18 @@ export function App() {
             canvas.style.height = `${h}px`;
             rendererRef.current.resize(w, h);
           }
-          rendererRef.current.render(game, frameDt);
+          try {
+            rendererRef.current.render(game, frameDt);
+          } catch {
+            // Nunca deixe o jogador numa tela preta: se um quadro 3D falhar,
+            // o mesmo mundo continua imediatamente no modo leve 2D.
+            rendererRef.current.dispose();
+            rendererRef.current = null;
+            delete window.__THREE_GAME_DIAGNOSTICS__;
+            rendererStateRef.current = "failed";
+            setRendererUi("failed");
+            showToast("Modo gráfico leve ativado neste aparelho.");
+          }
         } else if (rendererStateRef.current === "failed") {
           const fallbackCanvas = fallbackCanvasRef.current;
           if (fallbackCanvas) {
@@ -446,7 +513,7 @@ export function App() {
       setSnap(s);
       setInteract(game.interactTarget());
       drawMinimap(minimapRef.current, s);
-    }, 130);
+    }, 200);
     return () => window.clearInterval(id);
   }, [screen]);
 
@@ -772,9 +839,9 @@ export function App() {
 
       {screen === "game" && (
         <div className="game-root absolute inset-0" onContextMenu={(e) => e.preventDefault()}>
-          <canvas ref={canvasRef} className="absolute inset-0" aria-label="Mundo do jogo Cinzas de Valdris" />
+          <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" aria-label="Mundo do jogo Cinzas de Valdris" />
           {rendererUi === "failed" && (
-            <canvas ref={fallbackCanvasRef} className="absolute inset-0" aria-label="Modo gráfico alternativo 2D" />
+            <canvas ref={fallbackCanvasRef} className="absolute inset-0 h-full w-full" aria-label="Modo gráfico alternativo 2D" />
           )}
           <div
             aria-hidden
@@ -782,18 +849,29 @@ export function App() {
             style={{ background: "radial-gradient(ellipse at center, transparent 58%, rgba(4,5,12,0.55) 100%)" }}
           />
           {rendererUi === "loading" && (
-            <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-black/75 px-6 text-center">
-              <p className="font-display text-xl text-[#f3d97b]">Cinzas de Valdris</p>
-              <p className="font-body text-sm text-[var(--dim)]">Erguendo Valdris em 3D…</p>
+            <div className="absolute inset-0 z-40 overflow-hidden px-6 text-center">
+              <img src={keyart} alt="" className="absolute inset-0 h-full w-full object-cover object-[58%_42%] opacity-70" />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/45 to-black/25" />
+              <div className="relative z-10 flex h-full flex-col items-center justify-end gap-3 pb-16">
+                <p className="font-display text-2xl text-[#f3d97b] drop-shadow-[0_3px_14px_rgba(0,0,0,0.95)]">Cinzas de Valdris</p>
+                <div className="h-1 w-56 overflow-hidden rounded-full bg-white/15" aria-hidden="true">
+                  <div className="h-full w-1/2 animate-pulse rounded-full bg-[#d6b75c]" />
+                </div>
+                <p className="font-body text-sm text-[#e8e0cc] drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]" role="status">{loadingLabel}</p>
+              </div>
             </div>
           )}
 
-          {isPortrait && (
-            <div className="orientation-gate absolute inset-0 z-[60] flex flex-col items-center justify-center gap-4 bg-[#080a10]/95 px-8 text-center">
-              <Glyph name="rotate" className="rotate-glyph" />
-              <p className="font-display text-2xl text-[#f3d97b]">Gire o dispositivo</p>
-              <p className="max-w-sm text-sm text-[#cdd3e4]">Cinzas de Valdris foi projetado para jogar na horizontal. Vire o celular para continuar.</p>
-              <button type="button" className="btn-gothic btn-gothic-primary rounded-md px-5 py-3" onClick={requestLandscape}>Ativar tela cheia e horizontal</button>
+          {isPortrait && !portraitDismissed && (
+            <div className="orientation-gate absolute inset-0 z-[60] flex flex-col items-center justify-center gap-4 overflow-hidden px-8 text-center">
+              <img src={keyart} alt="" className="absolute inset-0 h-full w-full object-cover object-[58%_42%] opacity-55" />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/62 to-black/35" />
+              <Glyph name="rotate" className="rotate-glyph relative z-10" />
+              <p className="font-display relative z-10 text-2xl text-[#f3d97b]">Gire o dispositivo</p>
+              <p className="relative z-10 max-w-sm text-sm text-[#e8e0cc]">Cinzas de Valdris foi projetado para jogar na horizontal. Vire o celular para continuar.</p>
+              {rendererUi === "loading" && <p className="relative z-10 text-xs tracking-wide text-[#d6b75c]" role="status">{loadingLabel}</p>}
+              <button type="button" className="btn-gothic btn-gothic-primary relative z-10 rounded-md px-5 py-3" onClick={requestLandscape}>Ativar tela cheia e horizontal</button>
+              <button type="button" className="btn-gothic relative z-10 rounded-md px-5 py-3" onClick={() => setPortraitDismissed(true)}>Jogar na vertical mesmo assim</button>
             </div>
           )}
 

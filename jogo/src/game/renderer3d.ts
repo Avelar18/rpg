@@ -29,6 +29,7 @@ import {
   WORLD_H,
   WORLD_W,
   mulberry32,
+  obstaclesNear,
 } from "./world";
 
 import kaelUrl from "../../../modelos3d/personagens/kael.glb";
@@ -52,6 +53,37 @@ import tochaUrl from "../../../modelos3d/ambientes/tocha.glb";
 import bauUrl from "../../../modelos3d/ambientes/bau_loot.glb";
 import altarUrl from "../../../modelos3d/ambientes/altar_coracao.glb";
 import rochasUrl from "../../../modelos3d/ambientes/rochas.glb";
+
+const MODEL_URLS = [
+  kaelUrl, martaUrl, prisioneiroUrl, esqueletoUrl, cultistaUrl, brutoUrl,
+  malacharUrl, casaUrl, portaoUrl, fachadaUrl, lapideRedondaUrl, lapideCruzUrl,
+  lapideObeliscoUrl, mausoleuUrl, arvoreAUrl, arvoreBUrl, arvoreCUrl, tochaUrl,
+  bauUrl, altarUrl, rochasUrl,
+];
+
+let preloadStarted = false;
+let preloadStopped = false;
+/** Baixa os GLBs para o cache do navegador enquanto o jogador está no menu,
+ *  um por vez, para a entrada na partida não esperar a rede. */
+export function stopModelPreload() {
+  preloadStopped = true;
+}
+
+export function preloadModelFiles() {
+  if (preloadStarted || preloadStopped) return;
+  preloadStarted = true;
+  void (async () => {
+    for (const url of MODEL_URLS) {
+      if (preloadStopped) return;
+      try {
+        const res = await fetch(url);
+        await res.arrayBuffer();
+      } catch {
+        return; // sem rede/cache, o carregamento normal cuida disso
+      }
+    }
+  })();
+}
 
 // 40 unidades do mapa = 1 metro (Kael tem ~1,82 m; o mundo, 246 × 179 m).
 const S = 1 / 40;
@@ -178,7 +210,13 @@ export class Renderer3D {
   private ashVel: Float32Array | null = null;
   private eclipse: THREE.Group | null = null;
   private projPool: THREE.Mesh[] = [];
-  private dropPool: THREE.Group[] = [];
+  private dropPool: { grp: THREE.Group; coin: THREE.Object3D | null; flask: THREE.Object3D | null }[] = [];
+  private cullSprites: THREE.Sprite[] = [];
+  private beaconDiamond: THREE.Object3D | null = null;
+  private floaterTexCache = new Map<string, THREE.CanvasTexture>();
+  private particleColorCache = new Map<string, THREE.Color>();
+  private goodWindows = 0;
+  private camDesired = new THREE.Vector3();
   private particlePoints: THREE.Points | null = null;
   private slashArc: THREE.Mesh | null = null;
   private slashEcho: THREE.Mesh | null = null;
@@ -213,32 +251,50 @@ export class Renderer3D {
       const ext = probe?.getExtension("WEBGL_debug_renderer_info");
       const name = ext && probe ? String(probe.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : "";
       software = /swiftshader|llvmpipe|software/i.test(name);
+      // Não deixe o contexto de sondagem vivo: em celulares ele conta no
+      // limite de contextos WebGL e pode derrubar o renderizador real.
+      probe?.getExtension("WEBGL_lose_context")?.loseContext();
     } catch {
       software = false;
     }
-    // Perfil inicial considera aparelhos móveis modestos, não apenas WebGL por software.
-    const nav = navigator as Navigator & { deviceMemory?: number };
-    const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-    const memory = nav.deviceMemory ?? 4;
-    const cores = navigator.hardwareConcurrency || 4;
-    if (software) this.quality = 0;
-    else if (mobile && (memory <= 6 || cores <= 8)) this.quality = 1;
-    this.qualityCap = this.quality;
+    // Celular começa no perfil leve (sem sombras/AA/PMREM, pixel ratio menor)
+    // e só sobe se o FPS sustentado provar que o aparelho aguenta: começar
+    // pesado travava a entrada da partida em aparelho modesto. O teto no
+    // celular é o perfil médio; o alto (reflexos, sombras grandes) é do PC.
+    const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+      || (navigator.maxTouchPoints > 1 && Math.min(window.innerWidth, window.innerHeight) < 600);
+    if (software) {
+      this.quality = 0;
+      this.qualityCap = 0;
+    } else if (mobile) {
+      // Todo celular entra leve, mesmo os fortes: a qualidade só sobe depois
+      // de janelas de FPS sustentado. Começar médio era o caminho da tela
+      // preta/travamento ao tocar em Continuar.
+      this.quality = 0;
+      this.qualityCap = 1;
+    } else {
+      // PC também entra um degrau abaixo do máximo e sobe com FPS sustentado:
+      // o primeiro quadro não deve pagar HDR/bloom/sombras grandes de uma vez.
+      this.quality = 1;
+      this.qualityCap = 2;
+    }
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !software && this.quality > 0, powerPreference: "high-performance" });
     this.renderer.shadowMap.enabled = this.quality > 0;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.info.autoReset = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.18;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 400);
     // Bloom discreto nos realces emissivos: runas, eclipse, tochas e efeitos.
-    // Mantido em resolução adaptativa e desligado automaticamente no perfil mínimo.
-    if (this.quality > 0) {
+    // Só no perfil alto (PC): no celular (teto médio, correção do travamento)
+    // o composer nem é criado, para não pesar; se a qualidade cair a 0, o
+    // render volta ao caminho direto (gate no fim do render()).
+    if (this.quality >= 1) {
       const supportsHdr = this.renderer.capabilities.isWebGL2;
       const composerTarget = new THREE.WebGLRenderTarget(1, 1, {
         type: supportsHdr ? THREE.HalfFloatType : THREE.UnsignedByteType,
-        samples: supportsHdr && this.quality === 2 ? 4 : 0,
+        samples: supportsHdr ? 4 : 0,
         depthBuffer: true,
         stencilBuffer: false,
       });
@@ -254,8 +310,8 @@ export class Renderer3D {
       this.composer.addPass(this.bloom);
       this.composer.addPass(new OutputPass());
     }
-    this.scene.fog = new THREE.FogExp2(0x252a3a, 0.0059);
-    this.scene.background = new THREE.Color(0x11141f);
+    this.scene.fog = new THREE.FogExp2(0x252a3a, 0.0052);
+    this.scene.background = new THREE.Color(0x151a28);
 
     // Em aparelhos no perfil mínimo, evita o custo do mapa de ambiente.
     // Nos demais, gera o mapa PBR e libera o gerador temporário.
@@ -266,7 +322,7 @@ export class Renderer3D {
       pmrem.dispose();
     }
 
-    const hemi = new THREE.HemisphereLight(0xb9c8df, 0x292b2c, 1.28);
+    const hemi = new THREE.HemisphereLight(0xb9c8df, 0x292b2c, 1.42);
     this.scene.add(hemi);
     this.sun = new THREE.DirectionalLight(0xffd6a2, 2.25);
     this.sunShadowQuality();
@@ -288,6 +344,15 @@ export class Renderer3D {
       this.scene.add(l);
       this.torchLights.push(l);
     }
+    const initialWidth = canvas.parentElement?.clientWidth || canvas.clientWidth || window.innerWidth || 1;
+    const initialHeight = canvas.parentElement?.clientHeight || canvas.clientHeight || window.innerHeight || 1;
+    this.resize(Math.max(1, initialWidth), Math.max(1, initialHeight));
+  }
+
+  private async yieldToBrowser() {
+    if (this.disposed) throw new Error("renderer descartado durante o carregamento");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    if (this.disposed) throw new Error("renderer descartado durante o carregamento");
   }
 
   /**
@@ -295,7 +360,8 @@ export class Renderer3D {
    * O ruído triplanar evita esticar padrões em cilindros, pedras e peças orgânicas.
    */
   private applyProceduralSurface(material: THREE.MeshStandardMaterial) {
-    if (material.userData.valdrisSurfaceApplied) return;
+    // Perfil leve (celular modesto) fica sem o custo do shader procedural.
+    if (this.quality === 0 || material.userData.valdrisSurfaceApplied) return;
     const name = material.name.toLowerCase();
     const emissive = material.emissiveIntensity > 0.25 || /vitral|cristal|chama|glow|emissive/.test(name);
     if (emissive) return;
@@ -360,7 +426,15 @@ export class Renderer3D {
     material.needsUpdate = true;
   }
 
-  async init(): Promise<void> {
+  async init(onProgress?: (label: string) => void): Promise<void> {
+    // Cede a thread entre as etapas pesadas: a tela de carregamento pinta o
+    // progresso e o celular não congela num bloco síncrono só.
+    const step = async (label: string) => {
+      if (this.disposed) throw new Error("renderer descartado durante o carregamento");
+      onProgress?.(label);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      if (this.disposed) throw new Error("renderer descartado durante o carregamento");
+    };
     const loader = new GLTFLoader();
     const urls: Record<string, string> = {
       kael: kaelUrl, marta: martaUrl, prisioneiro: prisioneiroUrl,
@@ -372,9 +446,17 @@ export class Renderer3D {
       arvoreC: arvoreCUrl, tocha: tochaUrl, bau: bauUrl, altar: altarUrl,
       rochas: rochasUrl,
     };
-    await Promise.all(
-      Object.entries(urls).map(async ([name, url]) => {
+    const total = Object.keys(urls).length;
+    let loaded = 0;
+    onProgress?.(`Carregando modelos 3D… 0/${total}`);
+    const entries = Object.entries(urls);
+    // Lotes pequenos: 21 GLBs de uma vez saturam rede/memória no celular e
+    // competem com a pintura da tela de carregamento.
+    for (let start = 0; start < entries.length; start += 4) {
+      await Promise.all(entries.slice(start, start + 4).map(async ([name, url]) => {
         const gltf = await loader.loadAsync(url);
+        loaded += 1;
+        onProgress?.(`Carregando modelos 3D… ${loaded}/${total}`);
         const scene = gltf.scene as THREE.Group;
         scene.traverse((o) => {
           if (o instanceof THREE.Mesh) {
@@ -397,14 +479,27 @@ export class Renderer3D {
           }
         });
         this.models.set(name, scene);
-      }),
-    );
+      }));
+      await this.yieldToBrowser();
+    }
+    await step("Pintando o céu do eclipse…");
     this.buildSky();
-    this.buildGround();
-    this.buildEnvironment();
-    this.buildGroundCover();
-    this.buildActors();
-    this.buildEffects();
+    await step("Erguendo o chão de Valdris…");
+    await this.buildGround();
+    await step("Levantando vilas e ruínas…");
+    await this.buildEnvironment();
+    await step("Semeando a vegetação…");
+    await this.buildGroundCover();
+    await step("Chamando Kael e os moradores…");
+    await this.buildActors();
+    await step("Acendendo tochas e efeitos…");
+    await this.buildEffects();
+    // Compila os shaders ainda na tela de carregamento, não no primeiro
+    // quadro jogável (era um congelamento logo ao entrar).
+    await step("Acendendo o eclipse…");
+    // Não compile a cena inteira: sem compilação paralela de shaders, isso
+    // congelava a entrada numa tela preta. O primeiro quadro compila só o
+    // que está visível/perto, com o carregamento já pintado.
   }
 
   private sunShadowQuality() {
@@ -442,6 +537,8 @@ export class Renderer3D {
     this.bloom = null;
     if (this.environmentTarget) this.environmentTarget.dispose();
     else if (this.scene.environment) textures.add(this.scene.environment);
+    for (const texture of this.floaterTexCache.values()) texture.dispose();
+    this.floaterTexCache.clear();
     for (const texture of textures) texture.dispose();
     this.environmentTarget = null;
     for (const material of materials) material.dispose();
@@ -487,7 +584,7 @@ export class Renderer3D {
   resize(w: number, h: number) {
     this.width = w;
     this.height = h;
-    const dprCap = this.quality === 2 ? 1.5 : this.quality === 1 ? 1.15 : 0.8;
+    const dprCap = this.quality === 2 ? 1.5 : this.quality === 1 ? 1.0 : 0.85;
     const pixelRatio = Math.min(window.devicePixelRatio || 1, dprCap);
     this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(w, h, false);
@@ -590,7 +687,7 @@ export class Renderer3D {
    * A altura deriva do albedo do próprio bioma + microgrão determinístico,
    * evitando um normal genérico repetido sobre neve, lama e pedra.
    */
-  private makeGroundDetailMaps(albedoCanvas: HTMLCanvasElement) {
+  private async makeGroundDetailMaps(albedoCanvas: HTMLCanvasElement) {
     const width = this.quality === 2 ? 1536 : this.quality === 1 ? 1152 : 768;
     const height = Math.max(1, Math.round(width * albedoCanvas.height / albedoCanvas.width));
     const source = document.createElement("canvas");
@@ -619,6 +716,7 @@ export class Renderer3D {
       return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
     };
     for (let y = 0; y < height; y++) {
+      if (y > 0 && y % 48 === 0) await this.yieldToBrowser();
       for (let x = 0; x < width; x++) {
         const i = y * width + x;
         const p = i * 4;
@@ -647,6 +745,7 @@ export class Renderer3D {
       }
     }
     for (let y = 0; y < height; y++) {
+      if (y > 0 && y % 48 === 0) await this.yieldToBrowser();
       for (let x = 0; x < width; x++) {
         const i = y * width + x;
         const p = i * 4;
@@ -680,7 +779,7 @@ export class Renderer3D {
   }
 
   // ---- chão com textura procedural (regiões, estradas, ruído) -------------
-  private buildGround() {
+  private async buildGround() {
     // Resolução do atlas acompanha o orçamento de memória do perfil gráfico.
     const W = this.quality === 2 ? 3072 : this.quality === 1 ? 2304 : 1760;
     const H = this.quality === 2 ? 2230 : this.quality === 1 ? 1670 : 1280;
@@ -691,6 +790,7 @@ export class Renderer3D {
     const px = W / WORLD_W;
     const py = H / WORLD_H;
     for (const r of REGIONS) {
+      await this.yieldToBrowser();
       g.fillStyle = r.ground;
       g.fillRect(r.x * px, r.y * py, r.w * px, r.h * py);
       g.fillStyle = r.groundAlt;
@@ -751,7 +851,8 @@ export class Renderer3D {
             : r.id === "terras-crepusculo"
               ? ["rgba(165,124,190,0.2)", "rgba(79,60,105,0.22)", "rgba(188,143,99,0.14)"]
               : ["rgba(174,164,142,0.16)", "rgba(10,12,18,0.24)", "rgba(125,112,91,0.2)"];
-      for (let i = 0; i < 1150; i++) {
+      const microCount = this.quality === 2 ? 650 : this.quality === 1 ? 380 : 180;
+      for (let i = 0; i < microCount; i++) {
         const bx = (r.x + rnd() * r.w) * px;
         const by = (r.y + rnd() * r.h) * py;
         const radius = 0.6 + rnd() * 2.7;
@@ -845,11 +946,13 @@ export class Renderer3D {
       "costa-cinzas": ["rgba(12,18,24,0.31)", "rgba(169,184,189,0.23)", "rgba(119,133,145,0.25)", "rgba(151,118,94,0.18)"],
       "terras-crepusculo": ["rgba(19,12,27,0.31)", "rgba(157,119,181,0.22)", "rgba(102,82,126,0.26)", "rgba(191,145,103,0.17)"],
     };
-    const detailCount = this.quality === 2 ? 18500 : this.quality === 1 ? 12500 : 8000;
+    const detailCount = this.quality === 2 ? 3200 : this.quality === 1 ? 1800 : 900;
     for (const region of REGIONS) {
+      await this.yieldToBrowser();
       const palette = groundPalettes[region.id] ?? groundPalettes.floresta!;
       const regionRnd = mulberry32(region.x * 31 + region.y * 17 + 901);
       for (let i = 0; i < detailCount; i++) {
+        if (i > 0 && i % 900 === 0) await this.yieldToBrowser();
         const x = (region.x + regionRnd() * region.w) * px;
         const y = (region.y + regionRnd() * region.h) * py;
         const v = regionRnd();
@@ -921,7 +1024,7 @@ export class Renderer3D {
     tex.generateMipmaps = true;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.magFilter = THREE.LinearFilter;
-    const detail = this.makeGroundDetailMaps(c);
+    const detail = await this.makeGroundDetailMaps(c);
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(WORLD_W * S, WORLD_H * S),
       new THREE.MeshStandardMaterial({
@@ -944,11 +1047,17 @@ export class Renderer3D {
     this.scene.add(outer);
 
     // Poças: rugosidade ~0, espelham o eclipse (brilho violeta + reflexo falso).
-    const puddleMat = new THREE.MeshPhysicalMaterial({
-      color: 0x1a2036, roughness: 0.035, metalness: 0.42, envMapIntensity: 2.1,
-      clearcoat: 1, clearcoatRoughness: 0.025,
-      emissive: 0x2a1a4d, emissiveIntensity: 0.22,
-    });
+    // Clearcoat (material físico) só no perfil alto: no celular o shader é caro.
+    const puddleMat = this.quality === 2
+      ? new THREE.MeshPhysicalMaterial({
+          color: 0x1a2036, roughness: 0.035, metalness: 0.42, envMapIntensity: 2.1,
+          clearcoat: 1, clearcoatRoughness: 0.025,
+          emissive: 0x2a1a4d, emissiveIntensity: 0.22,
+        })
+      : new THREE.MeshStandardMaterial({
+          color: 0x1a2036, roughness: 0.08, metalness: 0.42, envMapIntensity: 1.6,
+          emissive: 0x2a1a4d, emissiveIntensity: 0.22,
+        });
     const ringTex = this.glowTexture("rgba(190,150,255,0.9)", "rgba(120,70,220,0)");
     for (let puddleIndex = 0; puddleIndex < PUDDLES.length; puddleIndex++) {
       const p = PUDDLES[puddleIndex]!;
@@ -976,6 +1085,7 @@ export class Renderer3D {
       glow.position.set(wx(p.x), 0.12, wz(p.y));
       glow.scale.set(p.rx * S * 1.1, p.ry * S * 1.4, 1);
       this.scene.add(glow);
+      this.cullSprites.push(glow);
     }
   }
 
@@ -1025,7 +1135,11 @@ export class Renderer3D {
           inst.setMatrixAt(i, m4);
         });
         inst.instanceMatrix.needsUpdate = true;
-        inst.computeBoundingSphere();
+        // Bounding sphere manual do bloco: frustum culling barato sem o
+        // computeBoundingSphere() varrendo instâncias na entrada.
+        let chunkRadius = 6;
+        for (const p of chunk) chunkRadius = Math.max(chunkRadius, Math.hypot(wx(p.x) - cx, wz(p.y) - cz) + 6);
+        inst.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, 2, cz), chunkRadius);
         this.scene.add(inst);
         objects.push(inst);
       }
@@ -1043,7 +1157,7 @@ export class Renderer3D {
     return g;
   }
 
-  private buildEnvironment() {
+  private async buildEnvironment() {
     const rnd = mulberry32(4242);
     const houses: Placement[] = [];
     const tombs: Placement[][] = [[], [], []];
@@ -1107,14 +1221,15 @@ export class Renderer3D {
       }
     }
 
-    this.addInstanced("casa", houses, true);
-    this.addInstanced("lapideRedonda", tombs[0] ?? [], true);
-    this.addInstanced("lapideCruz", tombs[1] ?? [], true);
-    this.addInstanced("lapideObelisco", [...(tombs[2] ?? []), ...obelisks], true);
-    this.addInstanced("arvoreA", trees[0] ?? [], true);
-    this.addInstanced("arvoreB", trees[1] ?? [], true);
-    this.addInstanced("arvoreC", trees[2] ?? [], true);
-    this.addInstanced("rochas", rocks, true);
+    const instancedGroups: [string, Placement[]][] = [
+      ["casa", houses], ["lapideRedonda", tombs[0] ?? []], ["lapideCruz", tombs[1] ?? []],
+      ["lapideObelisco", [...(tombs[2] ?? []), ...obelisks]], ["arvoreA", trees[0] ?? []],
+      ["arvoreB", trees[1] ?? []], ["arvoreC", trees[2] ?? []], ["rochas", rocks],
+    ];
+    for (const [name, placements] of instancedGroups) {
+      this.addInstanced(name, placements, true);
+      await this.yieldToBrowser();
+    }
 
     // Praças habitadas: placas, bancos e luzes locais para dar escala humana.
     const timber = new THREE.MeshStandardMaterial({ color: 0x493323, roughness: 0.88 });
@@ -1154,9 +1269,13 @@ export class Renderer3D {
         supportB.position.set(wx(town.x + side * 4.85 * 40), 0.21, wz(town.y + 2.8 * 40));
         this.scene.add(supportA, supportB);
       }
-      const plazaLight = new THREE.PointLight(town.tint, 7, 15, 2);
-      plazaLight.position.set(wx(town.x), 3.1, wz(town.y));
-      this.scene.add(plazaLight);
+      // Luz pontual de praça só no perfil alto: cada luz extra entra no
+      // shader de todos os materiais e pesa em cada pixel no celular.
+      if (this.quality === 2) {
+        const plazaLight = new THREE.PointLight(town.tint, 7, 15, 2);
+        plazaLight.position.set(wx(town.x), 3.1, wz(town.y));
+        this.scene.add(plazaLight);
+      }
 
       // Silhueta própria de cada assentamento: cais mercantil, menires boreais e obeliscos rúnicos.
       if (townIndex === 0) {
@@ -1232,7 +1351,7 @@ export class Renderer3D {
     }
     const contactMatrix = new THREE.Matrix4();
     const contactQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
-    for (const [key, entries] of contactChunks) {
+    for (const entries of contactChunks.values()) {
       const shadows = new THREE.InstancedMesh(contactGeo, contactMaterial, entries.length);
       let cx = 0, cz = 0;
       entries.forEach((tree, index) => {
@@ -1335,9 +1454,11 @@ export class Renderer3D {
         this.altarMats.push(m);
       }
     });
-    const altarLight = new THREE.PointLight(0x9a6bff, 30, 18, 1.7);
-    altarLight.position.set(wx(2850), 3.2, wz(300));
-    this.scene.add(altarLight);
+    if (this.quality === 2) {
+      const altarLight = new THREE.PointLight(0x9a6bff, 30, 18, 1.7);
+      altarLight.position.set(wx(2850), 3.2, wz(300));
+      this.scene.add(altarLight);
+    }
 
     // Portão: separa as grades de ferro do centro para afundarem ao abrir.
     const portao = this.cloneAt("portao", GATE.x, GATE.y, 0, 1.12);
@@ -1380,7 +1501,7 @@ export class Renderer3D {
 
   // Vegetação baixa procedural: dá escala e profundidade ao terreno sem assets externos.
   // Instancing por blocos mantém o custo baixo e acompanha o culling do cenário.
-  private buildGroundCover() {
+  private async buildGroundCover() {
     const rnd = mulberry32(731904);
     const chunks = new Map<string, { x: number; y: number; rot: number; scale: number; tint: number }[]>();
     const distanceToSegment = (px: number, py: number, ax: number, ay: number, bx: number, by: number) => {
@@ -1388,14 +1509,22 @@ export class Renderer3D {
       const t = clamp(((px - ax) * dx + (py - ay) * dy) / Math.max(1, dx * dx + dy * dy), 0, 1);
       return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
     };
-    const nearPath = (x: number, y: number) => PATHS.some((path) => {
+    // Segmentos pré-calculados com rejeição por caixa: antes eram 7.500
+    // tentativas × (todos os segmentos + ~1.800 obstáculos com hypot),
+    // milhões de contas síncronas congelando a entrada no celular.
+    const segments: { ax: number; ay: number; bx: number; by: number }[] = [];
+    for (const path of PATHS) {
       for (let i = 1; i < path.length; i++) {
         const a = path[i - 1]!, b = path[i]!;
-        if (distanceToSegment(x, y, a.x, a.y, b.x, b.y) < 92) return true;
+        segments.push({ ax: a.x, ay: a.y, bx: b.x, by: b.y });
       }
-      return false;
-    });
-    const nearStructure = (x: number, y: number) => OBSTACLES.some((o) =>
+    }
+    const nearPath = (x: number, y: number) => segments.some((s) =>
+      x > Math.min(s.ax, s.bx) - 92 && x < Math.max(s.ax, s.bx) + 92 &&
+      y > Math.min(s.ay, s.by) - 92 && y < Math.max(s.ay, s.by) + 92 &&
+      distanceToSegment(x, y, s.ax, s.ay, s.bx, s.by) < 92,
+    );
+    const nearStructure = (x: number, y: number) => obstaclesNear(x, y, 220).some((o) =>
       (o.kind === "house" || o.kind === "wall" || o.kind === "mausoleum" || o.kind === "forge") &&
       Math.hypot(x - o.x, y - o.y) < (o.r + 65),
     );
@@ -1404,7 +1533,9 @@ export class Renderer3D {
         .some(([cx, cy, radius]) => Math.hypot(x - cx!, y - cy!) < radius!);
     const nearWater = (x: number, y: number) =>
       PUDDLES.some((p) => ((x - p.x) / (p.rx + 24)) ** 2 + ((y - p.y) / (p.ry + 24)) ** 2 < 1);
-    for (let i = 0; i < 7500; i++) {
+    const tries = this.quality === 2 ? 7500 : this.quality === 1 ? 4500 : 2400;
+    for (let i = 0; i < tries; i++) {
+      if (i > 0 && i % 500 === 0) await this.yieldToBrowser();
       const x = 45 + rnd() * (WORLD_W - 90);
       const y = 45 + rnd() * (WORLD_H - 90);
       if (nearPath(x, y) || nearStructure(x, y) || nearPlaza(x, y) || nearWater(x, y)) continue;
@@ -1452,15 +1583,18 @@ export class Renderer3D {
     const matrix = new THREE.Matrix4();
     const quaternion = new THREE.Quaternion();
     const euler = new THREE.Euler();
+    const bladesPerEntry = this.quality === 0 ? 2 : 3;
+    let chunkIndex = 0;
     for (const entries of chunks.values()) {
       if (entries.length === 0) continue;
-      const blades = new THREE.InstancedMesh(geometry, material, entries.length * 3);
-      blades.receiveShadow = true;
+      if (++chunkIndex % 24 === 0) await this.yieldToBrowser();
+      const blades = new THREE.InstancedMesh(geometry, material, entries.length * bladesPerEntry);
+      blades.receiveShadow = this.quality > 0;
       blades.castShadow = false;
       let cx = 0, cz = 0;
       entries.forEach((entry, index) => {
         cx += wx(entry.x); cz += wz(entry.y);
-        for (let blade = 0; blade < 3; blade++) {
+        for (let blade = 0; blade < bladesPerEntry; blade++) {
           euler.set(0, entry.rot + blade * (Math.PI * 2 / 3), (rnd() - 0.5) * 0.28);
           quaternion.setFromEuler(euler);
           const scale = entry.scale * (0.78 + rnd() * 0.34);
@@ -1469,13 +1603,13 @@ export class Renderer3D {
             quaternion,
             new THREE.Vector3(scale, scale, scale),
           );
-          blades.setMatrixAt(index * 3 + blade, matrix);
-          blades.setColorAt(index * 3 + blade, new THREE.Color(entry.tint).offsetHSL((rnd() - 0.5) * 0.035, 0, (rnd() - 0.5) * 0.08));
+          blades.setMatrixAt(index * bladesPerEntry + blade, matrix);
+          blades.setColorAt(index * bladesPerEntry + blade, new THREE.Color(entry.tint).offsetHSL((rnd() - 0.5) * 0.035, 0, (rnd() - 0.5) * 0.08));
         }
       });
       blades.instanceMatrix.needsUpdate = true;
       if (blades.instanceColor) blades.instanceColor.needsUpdate = true;
-      blades.computeBoundingSphere();
+      blades.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx / entries.length, 0.4, cz / entries.length), 22);
       this.scene.add(blades);
       this.chunkCulling.push({ objects: [blades], cx: cx / entries.length, cz: cz / entries.length });
     }
@@ -1559,8 +1693,9 @@ export class Renderer3D {
     return rig;
   }
 
-  private buildActors() {
+  private async buildActors() {
     this.kael = this.makeRig("kael", true);
+    await this.yieldToBrowser();
     this.marta = this.makeRig("marta", false);
     this.marta.root.position.set(wx(NPCS.marta.x), 0, wz(NPCS.marta.y));
     this.marta.root.rotation.y = Math.PI * 0.85;
@@ -1661,14 +1796,16 @@ export class Renderer3D {
     );
     diamond.position.y = 3.1;
     diamond.name = "losango";
+    this.beaconDiamond = diamond;
     beacon.add(beam, diamond);
     this.beacon = beacon;
     this.scene.add(beacon);
   }
 
-  private buildEffects() {
+  private async buildEffects() {
     // Cinzas caindo ao redor da câmera (dispersão de luz na névoa).
-    const N = 380;
+    await this.yieldToBrowser();
+    const N = this.quality === 2 ? 380 : this.quality === 1 ? 240 : 130;
     const pos = new Float32Array(N * 3);
     this.ashVel = new Float32Array(N * 3);
     const rnd = mulberry32(99);
@@ -1716,7 +1853,7 @@ export class Renderer3D {
       grp.add(coin, flask);
       grp.visible = false;
       this.scene.add(grp);
-      this.dropPool.push(grp);
+      this.dropPool.push({ grp, coin, flask });
     }
     // Partículas do motor como pontos coloridos.
     const pgeo = new THREE.BufferGeometry();
@@ -1916,44 +2053,66 @@ export class Renderer3D {
     const px = wx(game.px);
     const pz = wz(game.py);
 
-    // Qualidade adaptativa: cai se o FPS ficar baixo, sem travar o jogo.
+    // Qualidade adaptativa agressiva: janela curta, queda dupla se o FPS
+    // desabar, e subida só com duas janelas boas seguidas (sem oscilar).
     this.fpsAcc += dt;
     this.fpsN += 1;
-    if (this.fpsAcc >= 2.5) {
+    if (this.fpsAcc >= 1.4) {
       const fps = this.fpsN / this.fpsAcc;
       this.fpsAcc = 0;
       this.fpsN = 0;
-      if (fps < 34 && this.quality > 0) {
-        this.quality -= 1;
+      const applyQuality = () => {
         this.qualityChanges += 1;
         if (this.bloom) this.bloom.strength = this.quality === 2 ? 0.32 : 0.2;
         this.sunShadowQuality();
         this.sun.shadow.map?.dispose();
         this.sun.shadow.map = null;
         this.resize(this.width, this.height);
-      } else if (fps > 56 && this.quality < this.qualityCap) {
-        // Recupera qualidade quando o aparelho aguenta (sem passar do teto inicial).
-        this.quality += 1;
-        this.qualityChanges += 1;
-        if (this.bloom) this.bloom.strength = this.quality === 2 ? 0.32 : 0.2;
-        this.sunShadowQuality();
-        this.sun.shadow.map?.dispose();
-        this.sun.shadow.map = null;
-        this.resize(this.width, this.height);
+      };
+      if (fps < 42 && this.quality > 0) {
+        this.quality = Math.max(0, this.quality - (fps < 24 ? 2 : 1));
+        this.goodWindows = 0;
+        applyQuality();
+      } else if (fps > 57 && this.quality < this.qualityCap) {
+        this.goodWindows += 1;
+        if (this.goodWindows >= 2) {
+          this.goodWindows = 0;
+          this.quality += 1;
+          applyQuality();
+        }
+      } else {
+        this.goodWindows = 0;
       }
     }
 
+    const cullRadius = this.quality === 2 ? 68 : this.quality === 1 ? 54 : 42;
     this.cullTimer -= dt;
     if (this.cullTimer <= 0) {
-      this.cullTimer = 0.22;
+      this.cullTimer = 0.25;
+      const r2 = cullRadius * cullRadius;
       for (const chunk of this.chunkCulling) {
-        const visible = Math.hypot(chunk.cx - px, chunk.cz - pz) < 76;
+        const dx = chunk.cx - px;
+        const dz = chunk.cz - pz;
+        const visible = dx * dx + dz * dz < r2;
         for (const o of chunk.objects) o.visible = visible;
       }
+      // Brilhos distantes não desenham (eram dezenas de sprites aditivos
+      // sempre ligados, mesmo do outro lado do mapa).
+      for (const glow of this.glowSprites) {
+        const dx = glow.sprite.position.x - px;
+        const dz = glow.sprite.position.z - pz;
+        glow.sprite.visible = dx * dx + dz * dz < 58 * 58;
+      }
+      for (const sprite of this.cullSprites) {
+        const dx = sprite.position.x - px;
+        const dz = sprite.position.z - pz;
+        sprite.visible = dx * dx + dz * dz < 58 * 58;
+      }
     }
-    if (this.marta) this.marta.root.visible = Math.hypot(wx(NPCS.marta.x) - px, wz(NPCS.marta.y) - pz) < 62;
-    if (this.trader) this.trader.root.visible = Math.hypot(wx(NPCS.mercador.x) - px, wz(NPCS.mercador.y) - pz) < 62;
-    if (this.cage) this.cage.visible = Math.hypot(wx(NPCS.prisioneiro.x) - px, wz(NPCS.prisioneiro.y) - pz) < 62;
+    const actorRadius = this.quality === 0 ? 48 : 62;
+    if (this.marta) this.marta.root.visible = Math.hypot(wx(NPCS.marta.x) - px, wz(NPCS.marta.y) - pz) < actorRadius;
+    if (this.trader) this.trader.root.visible = Math.hypot(wx(NPCS.mercador.x) - px, wz(NPCS.mercador.y) - pz) < actorRadius;
+    if (this.cage) this.cage.visible = Math.hypot(wx(NPCS.prisioneiro.x) - px, wz(NPCS.prisioneiro.y) - pz) < actorRadius;
 
     // --- Kael
     const kael = this.kael;
@@ -2074,7 +2233,7 @@ export class Renderer3D {
     const prisChoice = game.save.choices.prisioneiro;
     if (this.prisioneiro && this.cage) {
       const freed = prisChoice === "libertar";
-      this.prisioneiro.root.visible = !freed && Math.hypot(wx(NPCS.prisioneiro.x) - px, wz(NPCS.prisioneiro.y) - pz) < 62;
+      this.prisioneiro.root.visible = !freed && Math.hypot(wx(NPCS.prisioneiro.x) - px, wz(NPCS.prisioneiro.y) - pz) < actorRadius;
       this.cage.rotation.z = lerp(this.cage.rotation.z, freed ? 0.55 : 0, Math.min(1, dt * 3));
       this.cage.position.y = lerp(this.cage.position.y, freed ? -0.35 : 0, Math.min(1, dt * 3));
       if (!freed) {
@@ -2093,7 +2252,8 @@ export class Renderer3D {
     for (const e of game.enemies) {
       aliveIds.add(e.id);
       let rig = this.enemyRigs.get(e.id);
-      if (!rig && Math.hypot(wx(e.x) - px, wz(e.y) - pz) > 72 && e.kind !== "chefao") continue;
+      const rigRadius = this.quality === 0 ? 48 : 72;
+      if (!rig && Math.hypot(wx(e.x) - px, wz(e.y) - pz) > rigRadius && e.kind !== "chefao") continue;
       if (!rig) {
         rig = this.makeRig(ENEMY_MODEL[e.kind], true);
         rig.root.rotation.order = "YXZ";
@@ -2115,7 +2275,7 @@ export class Renderer3D {
       const ex = wx(e.x);
       const ez = wz(e.y);
       const distP = Math.hypot(ex - px, ez - pz);
-      const visible = distP < 64 || e.kind === "chefao";
+      const visible = distP < (this.quality === 0 ? 46 : 64) || e.kind === "chefao";
       rig.root.visible = visible;
       if (rig.barBg && rig.barFg) {
         const showBar = visible && e.state !== "dead" && e.hp < e.maxHp && distP < 30;
@@ -2171,6 +2331,10 @@ export class Renderer3D {
     for (const chest of CHESTS) {
       const entry = this.chests.get(chest.id);
       if (!entry) continue;
+      const chestNear = Math.hypot(wx(chest.x) - px, wz(chest.y) - pz) < 58;
+      entry.group.visible = chestNear;
+      entry.glow.visible = chestNear;
+      if (!chestNear) continue;
       const opened = game.save.chests.includes(chest.id);
       entry.openT = lerp(entry.openT, opened ? 1 : 0, Math.min(1, dt * 4));
       entry.group.rotation.x = -entry.openT * 0.16;
@@ -2191,7 +2355,7 @@ export class Renderer3D {
       this.beacon.visible = show;
       if (marker && show) {
         this.beacon.position.set(wx(marker.x), 0, wz(marker.y));
-        const diamond = this.beacon.getObjectByName("losango");
+        const diamond = this.beaconDiamond;
         if (diamond) {
           diamond.rotation.y = t * 2.2;
           diamond.position.y = 3.1 + Math.sin(t * 2.4) * 0.25;
@@ -2215,30 +2379,29 @@ export class Renderer3D {
         mesh.rotation.y = Math.atan2(p.vx, p.vy);
       }
     });
-    this.dropPool.forEach((grp, i) => {
+    this.dropPool.forEach((entry, i) => {
       const d = view.drops[i];
-      grp.visible = !!d;
+      entry.grp.visible = !!d;
       if (!d) return;
-      grp.position.set(wx(d.x), 0.45 + Math.sin(t * 3.4 + i * 1.3) * 0.12, wz(d.y));
-      grp.rotation.y = t * 2.6 + i;
-      const coin = grp.getObjectByName("moeda");
-      const flask = grp.getObjectByName("pocao");
-      if (coin) coin.visible = d.kind === "gold";
-      if (flask) flask.visible = d.kind === "potion";
+      entry.grp.position.set(wx(d.x), 0.45 + Math.sin(t * 3.4 + i * 1.3) * 0.12, wz(d.y));
+      entry.grp.rotation.y = t * 2.6 + i;
+      if (entry.coin) entry.coin.visible = d.kind === "gold";
+      if (entry.flask) entry.flask.visible = d.kind === "potion";
     });
     if (this.particlePoints) {
       const posAttr = this.particlePoints.geometry.getAttribute("position") as THREE.BufferAttribute;
       const colAttr = this.particlePoints.geometry.getAttribute("color") as THREE.BufferAttribute;
-      const col = new THREE.Color();
       const n = Math.min(view.particles.length, 900);
       for (let i = 0; i < n; i++) {
         const p = view.particles[i] as (typeof view.particles)[number];
         const prog = 1 - clamp(p.life / Math.max(0.01, p.maxLife), 0, 1);
         posAttr.setXYZ(i, wx(p.x), 0.7 + Math.sin(prog * Math.PI) * 0.9, wz(p.y));
-        try {
-          col.set(p.color);
-        } catch {
-          col.setHex(0xffffff);
+        // Cor parseada uma vez por valor (cache), não por partícula/quadro.
+        let col = this.particleColorCache.get(p.color);
+        if (!col) {
+          col = new THREE.Color();
+          try { col.set(p.color); } catch { col.setHex(0xffffff); }
+          if (this.particleColorCache.size < 64) this.particleColorCache.set(p.color, col);
         }
         colAttr.setXYZ(i, col.r, col.g, col.b);
       }
@@ -2252,19 +2415,30 @@ export class Renderer3D {
       if (!f) return;
       if (entry.text !== f.text + f.color) {
         entry.text = f.text + f.color;
-        const c = document.createElement("canvas");
-        c.width = 256;
-        c.height = 80;
-        const g = c.getContext("2d") as CanvasRenderingContext2D;
-        g.font = "700 40px Spectral, Georgia, serif";
-        g.textAlign = "center";
-        g.shadowColor = "rgba(0,0,0,0.9)";
-        g.shadowBlur = 7;
-        g.fillStyle = f.color;
-        g.fillText(f.text, 128, 52);
+        // Texturas de números repetidos vêm do cache: criar canvas+upload
+        // a cada golpe era um soluço no meio do combate.
+        let tex = this.floaterTexCache.get(entry.text);
+        if (!tex) {
+          const c = document.createElement("canvas");
+          c.width = 256;
+          c.height = 80;
+          const g = c.getContext("2d") as CanvasRenderingContext2D;
+          g.font = "700 40px Spectral, Georgia, serif";
+          g.textAlign = "center";
+          g.shadowColor = "rgba(0,0,0,0.9)";
+          g.shadowBlur = 7;
+          g.fillStyle = f.color;
+          g.fillText(f.text, 128, 52);
+          tex = new THREE.CanvasTexture(c);
+          if (this.floaterTexCache.size >= 96) {
+            const oldest = this.floaterTexCache.keys().next().value as string;
+            this.floaterTexCache.get(oldest)?.dispose();
+            this.floaterTexCache.delete(oldest);
+          }
+          this.floaterTexCache.set(entry.text, tex);
+        }
         const mat = entry.sprite.material as THREE.SpriteMaterial;
-        mat.map?.dispose();
-        mat.map = new THREE.CanvasTexture(c);
+        mat.map = tex;
         mat.needsUpdate = true;
       }
       entry.sprite.position.set(wx(f.x), 2.5 + (1.1 - clamp(f.life, 0, 1.1)) * 0.7, wz(f.y));
@@ -2282,9 +2456,15 @@ export class Renderer3D {
         .slice(0, this.torchLights.length);
     }
     const sortedTorches = this.sortedTorches;
+    // No perfil leve só duas tochas acendem de verdade (a terceira fica com
+    // intensidade 0, sem mudar a contagem de luzes do shader).
+    const activeTorchLights = this.quality === 0 ? 2 : this.torchLights.length;
     this.torchLights.forEach((light, i) => {
       const torch = sortedTorches[i];
-      if (!torch) return;
+      if (!torch || i >= activeTorchLights) {
+        light.intensity = 0;
+        return;
+      }
       light.position.set(wx(torch.x), 3.4, wz(torch.y));
       const d = Math.hypot(torch.x - game.px, torch.y - game.py) * S;
       light.intensity = d > 26 ? 0 : 30 + Math.sin(t * 11 + i * 2.4) * 5 + Math.sin(t * 23 + i) * 3;
@@ -2292,6 +2472,7 @@ export class Renderer3D {
     for (const m of this.flameMats) m.emissiveIntensity = 2.1 + Math.sin(t * 12) * 0.45;
     for (const m of this.altarMats) m.emissiveIntensity = 1.5 + Math.sin(t * 2.3) * 0.65;
     for (const glow of this.glowSprites) {
+      if (!glow.sprite.visible) continue;
       glow.sprite.scale.setScalar(glow.base * (1 + Math.sin(t * 9 + glow.phase) * 0.09));
     }
     if (this.ash && this.ashVel) {
@@ -2324,10 +2505,10 @@ export class Renderer3D {
 
     // --- Câmera inclinada atrás/acima, suave, sem blur feio
     const portrait = this.height > this.width;
-    const camH = portrait ? 10.8 : 7.8;
-    const camD = portrait ? 6.7 : 4.9;
+    const camH = portrait ? 12.6 : 8.6;
+    const camD = portrait ? 8.4 : 5.6;
     const lookAhead = view.dashTimer > 0 ? 1.6 : 0.8;
-    const desired = new THREE.Vector3(px + game.moveX * lookAhead, 1.18, pz + game.moveY * lookAhead);
+    const desired = this.camDesired.set(px + game.moveX * lookAhead, 1.18, pz + game.moveY * lookAhead);
     if (!this.camInit) {
       this.camTarget.copy(desired);
       this.camInit = true;
@@ -2338,15 +2519,16 @@ export class Renderer3D {
     // Tremor determinístico e suave: evita jitter aleatório entre máquinas.
     const shakeX = Math.sin(t * 71.3) * shakeAmt * 0.5;
     const shakeY = Math.cos(t * 83.7) * shakeAmt * 0.5;
-    this.camera.position.set(this.camTarget.x + shakeX, camH + shakeY, this.camTarget.z + camD);
+    this.camera.position.set(this.camTarget.x + (portrait ? 1.15 : 0.8) + shakeX, camH + shakeY, this.camTarget.z + camD);
     this.camera.lookAt(this.camTarget.x, 1.22, this.camTarget.z - 1.05);
-    const targetFov = view.dashTimer > 0 ? 46.5 : view.specialTimer > 0 ? 43 : moveAmt > 0.75 ? 41.5 : 40;
+    const baseFov = portrait ? 49 : 42;
+    const targetFov = view.dashTimer > 0 ? baseFov + 5 : view.specialTimer > 0 ? baseFov + 2 : moveAmt > 0.75 ? baseFov + 1 : baseFov;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = lerp(this.camera.fov, targetFov, Math.min(1, dt * 9));
       this.camera.updateProjectionMatrix();
     }
 
-    if (this.composer && this.quality > 0) this.composer.render();
+    if (this.composer && this.quality === 2) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
     this.renderFrameMs = performance.now() - renderStarted;
     this.renderFps = dt > 0 ? 1 / dt : 0;
