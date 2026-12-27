@@ -62,6 +62,27 @@ export function App() {
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [rendererUi, setRendererUi] = useState<"loading" | "ready" | "failed">("loading");
   const [interact, setInteract] = useState<InteractTarget | null>(null);
+  const [isPortrait, setIsPortrait] = useState(() => window.matchMedia("(orientation: portrait)").matches);
+
+  const requestLandscape = useCallback(() => {
+    const orientation = window.screen.orientation as ScreenOrientation & { lock?: (value: "landscape") => Promise<void> };
+    if (orientation.lock) void orientation.lock("landscape").catch(() => undefined);
+    if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+      void document.documentElement.requestFullscreen().catch(() => undefined);
+    }
+  }, []);
+
+  useEffect(() => {
+    const media = window.matchMedia("(orientation: portrait)");
+    const update = () => setIsPortrait(media.matches);
+    update();
+    media.addEventListener("change", update);
+    window.addEventListener("resize", update);
+    return () => {
+      media.removeEventListener("change", update);
+      window.removeEventListener("resize", update);
+    };
+  }, []);
 
   const gameRef = useRef<Game | null>(null);
   const rendererRef = useRef<Renderer3D | null>(null);
@@ -198,7 +219,7 @@ export function App() {
   const handleEventRef = useRef(handleEvent);
   handleEventRef.current = handleEvent;
 
-  const startGame = useCallback((save: SaveState) => {
+  const startGame = useCallback((save: SaveState) => {\n    requestLandscape();
     const game = new Game(structuredClone(save), (e) => handleEventRef.current(e));
     gameRef.current = game;
     setDefeated(false);
@@ -676,7 +697,7 @@ export function App() {
       )}
 
       {screen === "game" && (
-        <div className="absolute inset-0" onContextMenu={(e) => e.preventDefault()}>
+        <div className="game-root absolute inset-0" onContextMenu={(e) => e.preventDefault()}>
           <canvas ref={canvasRef} className="absolute inset-0" aria-label="Mundo do jogo Cinzas de Valdris" />
           {rendererUi === "failed" && (
             <canvas ref={fallbackCanvasRef} className="absolute inset-0" aria-label="Modo gráfico alternativo 2D" />
@@ -690,6 +711,15 @@ export function App() {
             <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-black/75 px-6 text-center">
               <p className="font-display text-xl text-[#f3d97b]">Cinzas de Valdris</p>
               <p className="font-body text-sm text-[var(--dim)]">Erguendo Valdris em 3D…</p>
+            </div>
+          )}
+
+          {isPortrait && (
+            <div className="orientation-gate absolute inset-0 z-[60] flex flex-col items-center justify-center gap-4 bg-[#080a10]/95 px-8 text-center">
+              <Glyph name="rotate" className="rotate-glyph" />
+              <p className="font-display text-2xl text-[#f3d97b]">Gire o dispositivo</p>
+              <p className="max-w-sm text-sm text-[#cdd3e4]">Cinzas de Valdris foi projetado para jogar na horizontal. Vire o celular para continuar.</p>
+              <button type="button" className="btn-gothic btn-gothic-primary rounded-md px-5 py-3" onClick={requestLandscape}>Ativar tela cheia e horizontal</button>
             </div>
           )}
 
@@ -726,9 +756,9 @@ export function App() {
                   </span>
                 </div>
                 <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm text-[#e8e0cc] drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
-                  <span aria-label="Ouro">🪙 {snap?.gold ?? 0}</span>
-                  <span aria-label="Poções">🧪 {snap?.potions ?? 0}</span>
-                  {snap?.hasKey && <span aria-label="Chave de Osso">🦴 Chave de Osso</span>}
+                  <span aria-label="Ouro" className="hud-stat"><Glyph name="coin" /> {snap?.gold ?? 0}</span>
+                  <span aria-label="Poções" className="hud-stat"><Glyph name="potion" /> {snap?.potions ?? 0}</span>
+                  {snap?.hasKey && <span aria-label="Chave de Osso" className="hud-stat"><Glyph name="key" /> Chave de Osso</span>}
                   {snap && snap.combo >= 3 && (
                     <span className="font-title font-bold text-[#f3d97b]">{snap.combo}× combo</span>
                   )}
@@ -801,7 +831,7 @@ export function App() {
                 onClick={doInteract}
                 className="btn-gothic btn-gothic-primary fade-up rounded-full px-5 py-3 text-base font-bold"
               >
-                ✦ {interact.label}
+                <Glyph name="interact" /> {interact.label}
               </button>
             </div>
           )}
@@ -933,7 +963,7 @@ export function App() {
                   className="btn-gothic flex items-center gap-4 rounded-md px-4 py-3.5 text-left"
                 >
                   <span className="text-3xl" aria-hidden>
-                    {u.icon}
+                    <Glyph name={u.icon} className="upgrade-glyph" />
                   </span>
                   <span>
                     <span className="font-title block text-base font-bold text-[#f3d97b]">{u.name}</span>
@@ -1107,6 +1137,22 @@ export function App() {
       )}
     </div>
   );
+}
+
+function Glyph({ name, className = "" }: { name: string; className?: string }) {
+  const paths: Record<string, string> = {
+    coin: "M12 3.5c-4.7 0-8 3.7-8 8.5s3.3 8.5 8 8.5 8-3.7 8-8.5-3.3-8.5-8-8.5ZM9 9.2c.4-1 1.3-1.6 3-1.6 1.5 0 2.6.6 3 1.7M12 7.6v8.8m-3 0c.5 1 1.5 1.6 3 1.6 1.7 0 2.8-.7 3.1-1.8",
+    potion: "M9 3h6m-5 0v5l-4.2 7.1A4.5 4.5 0 0 0 9.7 22h4.6a4.5 4.5 0 0 0 3.9-6.9L14 8V3M8 14h8",
+    key: "M14.5 7.5a5 5 0 1 1-9.9 1 5 5 0 0 1 9.9-1ZM14 10l7 7m-3-3 2-2m-5-1 2-2",
+    interact: "M12 3v18M3 12h18M6 6l12 12m0-12L6 18",
+    move: "M12 3v18m-4-4 4 4 4-4M8 7l4-4 4 4M3 12h18m-4-4 4 4-4 4",
+    dash: "M13 2 4 14h7l-1 8 10-13h-7l1-7Z",
+    eclipse: "M20 12a8 8 0 1 1-8-8 6.5 6.5 0 0 0 8 8Z",
+    sword: "m14 4 6-2-2 6-9 9-4-4 9-9ZM5 14l5 5m-7 2 4-4",
+    sunrise: "M3 18h18M5 14a7 7 0 0 1 14 0M12 2v4m-7 1 2 2m12-2-2 2M2 12h3m14 0h3",
+    rotate: "M20 7v5h-5M4 17v-5h5M5.6 9A7 7 0 0 1 18 6l2 6M4 12l2 6a7 7 0 0 0 12.4-3",
+  };
+  return <svg className={className} width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name] ?? paths.sword} /></svg>;
 }
 
 function DialogueOverlay({
