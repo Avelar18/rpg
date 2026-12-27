@@ -305,6 +305,7 @@ function buildObstacles(): Obstacle[] {
     const x = 80 + frontier() * 4200;
     const y = 3300 + frontier() * 3750;
     if (frontierRoutes.some((path) => routeDistance(x, y, path) < 150)) continue;
+    if (Math.hypot(x - 2240, y - 4920) < 430) continue;
     const roll = frontier();
     if (roll < 0.68) add({ kind: "tree", x, y, r: 20 + frontier() * 15, seed: 5000 + i });
     else if (roll < 0.92) add({ kind: "rock", x, y, r: 18 + frontier() * 28, seed: 5500 + i });
