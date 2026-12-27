@@ -750,7 +750,13 @@ export class Renderer3D {
       { x: 7040, y: 760, tint: 0x8db7cf },
       { x: 7660, y: 5660, tint: 0xa88bc9 },
     ];
-    for (const town of townSpecs) {
+    const residentCloth = [
+      new THREE.MeshStandardMaterial({ color: 0x7d5940, roughness: 0.92 }),
+      new THREE.MeshStandardMaterial({ color: 0x465b70, roughness: 0.9 }),
+      new THREE.MeshStandardMaterial({ color: 0x65506f, roughness: 0.92 }),
+    ];
+    const residentSkin = new THREE.MeshStandardMaterial({ color: 0x9a7964, roughness: 0.95 });
+    for (const [townIndex, town] of townSpecs.entries()) {
       const sign = new THREE.Group();
       const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.8, 0.14), timber);
       post.position.y = 0.9;
@@ -777,6 +783,30 @@ export class Renderer3D {
       const plazaLight = new THREE.PointLight(town.tint, 7, 15, 2);
       plazaLight.position.set(wx(town.x), 3.1, wz(town.y));
       this.scene.add(plazaLight);
+
+      // Moradores cenográficos nas praças, sem IA de combate ou colisão.
+      const residentOffsets = [[-2.6, -1.8], [2.8, 1.2], [0.8, -3.4]];
+      residentOffsets.forEach(([ox, oy], residentIndex) => {
+        const person = new THREE.Group();
+        const cloth = residentCloth[(townIndex + residentIndex) % residentCloth.length]!;
+        const body = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.34, 0.95, 7), cloth);
+        body.position.y = 0.78;
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 9, 7), residentSkin);
+        head.position.y = 1.42;
+        const hood = new THREE.Mesh(new THREE.SphereGeometry(0.205, 9, 6, 0, Math.PI * 2, 0, Math.PI * 0.58), cloth);
+        hood.position.y = 1.48;
+        const armL = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.09, 0.62, 6), cloth);
+        const armR = armL.clone();
+        armL.position.set(-0.27, 0.88, 0);
+        armR.position.set(0.27, 0.88, 0);
+        armL.rotation.z = -0.18;
+        armR.rotation.z = 0.18;
+        person.add(body, head, hood, armL, armR);
+        person.position.set(wx(town.x + ox * 40), 0, wz(town.y + oy * 40));
+        person.rotation.y = (residentIndex * 2.1 + townIndex) % (Math.PI * 2);
+        person.traverse((o) => { if (o instanceof THREE.Mesh) { o.castShadow = true; o.receiveShadow = true; } });
+        this.scene.add(person);
+      });
     }
 
 
