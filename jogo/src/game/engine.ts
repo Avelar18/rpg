@@ -739,7 +739,9 @@ export class Game {
     const solids: { x: number; y: number; r: number; w?: number; h?: number }[] = obstaclesNear(x, y, 420);
     if (!this.save.gateOpen) solids.push({ x: GATE.x, y: GATE.y, r: 90, w: GATE.w, h: GATE.h });
     for (const o of solids) {
-      if (Math.abs(o.x - x) > 420 || Math.abs(o.y - y) > 420) continue;
+      const halfW = o.w ? o.w / 2 : o.r;
+      const halfH = o.h ? o.h / 2 : o.r;
+      if (Math.abs(o.x - x) > 420 + halfW || Math.abs(o.y - y) > 420 + halfH) continue;
       if (o.w && o.h) {
         const cx = clamp(x, o.x - o.w / 2, o.x + o.w / 2);
         const cy = clamp(y, o.y - o.h / 2, o.y + o.h / 2);
