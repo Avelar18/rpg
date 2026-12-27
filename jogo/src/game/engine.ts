@@ -165,7 +165,7 @@ export class Game {
   private velocityX = 0;
   private velocityY = 0;
   private swingTimer = 0;
-  private swingStep = 0;
+  private swingStep = -1;
   private swingCd = 0;
   private swingHitDone = false;
   private dashTimer = 0;
@@ -623,7 +623,7 @@ export class Game {
         }
       }
     } else if (this.swingCd < -0.55) {
-      this.swingStep = 2; // próximo golpe recomeça o combo (0 após incremento)
+      this.swingStep = -1; // próximo golpe recomeça no primeiro estágio
     }
 
     // Movimento com aceleração/desaceleração: elimina o efeito de "liga/desliga"
@@ -691,9 +691,16 @@ export class Game {
       } else {
         const d = dist(x, y, o.x, o.y);
         const min = radius + o.r * 0.82;
-        if (d < min && d > 0.01) {
-          x = o.x + ((x - o.x) / d) * min;
-          y = o.y + ((y - o.y) / d) * min;
+        if (d < min) {
+          if (d <= 0.01) {
+            // Centro exato: escolhe uma direção estável para nunca deixar o
+            // jogador/inimigo preso dentro de uma árvore, rocha ou pilar.
+            x = o.x + min;
+            y = o.y;
+          } else {
+            x = o.x + ((x - o.x) / d) * min;
+            y = o.y + ((y - o.y) / d) * min;
+          }
         }
       }
     }
