@@ -1,6 +1,13 @@
 name: Build and deploy Cinzas de Valdris
 
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "jogo/**"
+      - "modelos3d/**"
+      - "scripts/**"
+      - ".github/workflows/pages.yml"
   push:
     branches: [main]
     paths:
@@ -29,8 +36,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: jogo/package-lock.json
       - name: Restore game assets
         run: python3 scripts/restaurar-binarios.py
       - name: Install dependencies
@@ -40,13 +45,16 @@ jobs:
         working-directory: jogo
         run: npm run build
       - name: Configure Pages
+        if: github.event_name != 'pull_request'
         uses: actions/configure-pages@v5
       - name: Upload artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
           path: jogo/dist
 
   deploy:
+    if: github.event_name != 'pull_request'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
