@@ -1578,6 +1578,11 @@ export class Renderer3D {
         if ((arr[i + 1] as number) < 0) arr[i + 1] = 20;
       }
       posAttr.needsUpdate = true;
+      const snowBiome = game.px >= 4400 && game.py < 1800;
+      const ashMaterial = this.ash.material as THREE.PointsMaterial;
+      ashMaterial.color.setHex(snowBiome ? 0xe6f2ff : 0xcac2b2);
+      ashMaterial.size = snowBiome ? 0.12 : 0.09;
+      ashMaterial.opacity = snowBiome ? 0.88 : 0.75;
     }
     if (this.eclipse) {
       this.eclipse.position.set(px - 150, 82, pz - 205);
