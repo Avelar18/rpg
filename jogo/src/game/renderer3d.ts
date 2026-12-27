@@ -1212,11 +1212,11 @@ export class Renderer3D {
       const eFacing = Math.atan2(Math.cos(e.angle), Math.sin(e.angle));
       rig.root.rotation.y = this.faceAngle(rig, eFacing, dt, 10);
       rig.root.rotation.x = -easeOut(rig.deadT) * Math.PI * 0.47;
-      const moving = e.state === "chase" || e.state === "return" || e.state === "idle";
+      const moving = e.state === "chase" || e.state === "return";
       const windupTotal = e.kind === "bruto" ? 0.75 : e.kind === "arqueiro" ? 0.55 : e.kind === "chefao" ? 0.6 : 0.38;
       this.pose(rig, {
         walk: e.walkPhase,
-        moveAmt: moving && e.state !== "dead" ? (e.state === "idle" ? 0.35 : 1) : 0,
+        moveAmt: moving && e.state !== "dead" ? 1 : 0,
         attackP: e.state === "recover" ? clamp(1 - e.timer / 0.6, 0, 1) : -1,
         attackStep: 0,
         windup: e.state === "windup" ? 1 - clamp(e.timer / windupTotal, 0, 1) : 0,
@@ -1225,6 +1225,10 @@ export class Renderer3D {
         lean: e.kind === "bruto" ? 0.3 : e.state === "chase" ? 0.12 : 0,
         phase: e.id * 1.7,
       });
+      // O cultista flutua em repouso, reforçando sua silhueta sobrenatural.
+      if (e.kind === "cultista" && rig.hips) {
+        rig.hips.position.y += Math.sin(t * 2.4 + e.id * 1.7) * 0.045;
+      }
       this.setFlash(rig, e.flash > 0 ? clamp(e.flash / 0.14, 0, 1) : 0, 0xffffff);
     }
     for (const [id, rig] of this.enemyRigs) {
