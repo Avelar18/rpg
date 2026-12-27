@@ -256,6 +256,28 @@ function buildObstacles(): Obstacle[] {
 
 export const OBSTACLES: Obstacle[] = buildObstacles();
 
+// Grade espacial de colisão: consultas locais evitam varrer todo o mapa em cada frame.
+const OBSTACLE_CELL = 420;
+const obstacleGrid = new Map<string, Obstacle[]>();
+for (const obstacle of OBSTACLES) {
+  const key = Math.floor(obstacle.x / OBSTACLE_CELL) + "," + Math.floor(obstacle.y / OBSTACLE_CELL);
+  const cell = obstacleGrid.get(key) ?? [];
+  cell.push(obstacle);
+  obstacleGrid.set(key, cell);
+}
+export function obstaclesNear(x: number, y: number, range = 420): Obstacle[] {
+  const minX = Math.floor((x - range) / OBSTACLE_CELL);
+  const maxX = Math.floor((x + range) / OBSTACLE_CELL);
+  const minY = Math.floor((y - range) / OBSTACLE_CELL);
+  const maxY = Math.floor((y + range) / OBSTACLE_CELL);
+  const found: Obstacle[] = [];
+  for (let cx = minX; cx <= maxX; cx++) for (let cy = minY; cy <= maxY; cy++) {
+    const cell = obstacleGrid.get(cx + "," + cy);
+    if (cell) found.push(...cell);
+  }
+  return found;
+}
+
 // Portão da catedral (colisão some quando aberto).
 export const GATE = { x: 2850, y: 1280, w: 180, h: 44 };
 
