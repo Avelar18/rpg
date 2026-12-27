@@ -20,7 +20,7 @@ import {
   type StoryPage,
   type Upgrade,
 } from "./game/data";
-import { REGIONS, WORLD_W, WORLD_H, RESPAWN_VILA, RESPAWN_PORTAO, NPCS } from "./game/world";
+import { REGIONS, PATHS, CHESTS, WORLD_W, WORLD_H, RESPAWN_VILA, RESPAWN_PORTAO, NPCS } from "./game/world";
 import { playSound, setMuted } from "./game/sfx";
 import keyart from "./assets/keyart.webp";
 
@@ -798,7 +798,7 @@ export function App() {
                   <Glyph name="key" /> <span>INVENTÁRIO</span> <kbd>I</kbd>
                 </button>
                 <div className="hud-map-panel">
-                  <canvas ref={minimapRef} width={160} height={112} className="minimap" aria-label="Minimapa do mundo" />
+                  <canvas ref={minimapRef} width={220} height={160} className="minimap" aria-label="Minimapa completo de Valdris" />
                   <p className="hud-region">{snap?.region ?? "Valdris"}</p>
                 </div>
               </section>
@@ -1269,43 +1269,133 @@ function drawMinimap(canvas: HTMLCanvasElement | null, s: Snapshot) {
   const h = canvas.height;
   const sx = (x: number) => (x / WORLD_W) * w;
   const sy = (y: number) => (y / WORLD_H) * h;
-  ctx.fillStyle = "#0b0e14";
-  ctx.fillRect(0, 0, w, h);
   const colors: Record<string, string> = {
-    vila: "#2a2a33",
-    cemiterio: "#22303a",
-    floresta: "#1d2b1e",
-    catedral: "#2b2440",
+    floresta: "#26382b",
+    catedral: "#343047",
+    vila: "#3a3438",
+    cemiterio: "#303b43",
+    charco: "#263c39",
+    planalto: "#493c32",
+    "coroa-boreal": "#40505a",
+    "ermos-leste": "#4b4137",
+    "costa-cinzas": "#37414a",
+    "terras-crepusculo": "#443b50",
+    estrada: "#51483d",
   };
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = "#111722";
+  ctx.fillRect(0, 0, w, h);
+
+  // Biomas em escala real, com contorno para tornar as fronteiras legíveis.
   for (const r of REGIONS) {
-    ctx.fillStyle = colors[r.id] ?? "#222";
-    ctx.fillRect(sx(r.x), sy(r.y), sx(r.w), sy(r.h));
+    const x = sx(r.x), y = sy(r.y), rw = sx(r.w), rh = sy(r.h);
+    ctx.fillStyle = colors[r.id] ?? "#30343b";
+    ctx.fillRect(x, y, rw, rh);
+    ctx.strokeStyle = "rgba(213,205,183,.16)";
+    ctx.lineWidth = 0.8;
+    ctx.strokeRect(x + .4, y + .4, rw - .8, rh - .8);
   }
-  // objetivo
-  const obj = OBJECTIVES[s.stage];
-  if (obj.marker) {
-    const pulse = 3 + Math.sin(Date.now() / 220) * 1.4;
-    ctx.fillStyle = "#f3d97b";
+
+  // Estradas: halo escuro + leito de terra claro, acompanhando todas as rotas.
+  for (const path of PATHS) {
+    if (path.length < 2) continue;
     ctx.beginPath();
-    ctx.arc(sx(obj.marker.x), sy(obj.marker.y), pulse, 0, Math.PI * 2);
+    path.forEach((p, i) => i ? ctx.lineTo(sx(p.x), sy(p.y)) : ctx.moveTo(sx(p.x), sy(p.y)));
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = "rgba(8,10,14,.72)";
+    ctx.lineWidth = 3.2;
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(194,171,124,.72)";
+    ctx.lineWidth = 1.35;
+    ctx.stroke();
+    ctx.setLineDash([2.2, 2.2]);
+    ctx.strokeStyle = "rgba(247,224,171,.28)";
+    ctx.lineWidth = .55;
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Ruínas, povoados e santuários que ajudam a ler a geografia do mundo.
+  const settlements = [
+    { x: 650, y: 2050, color: "#f0c66d" },
+    { x: 2240, y: 4920, color: "#e6b85c" },
+    { x: 7040, y: 760, color: "#8ed8ef" },
+    { x: 7660, y: 5660, color: "#c7a0ed" },
+  ];
+  for (const p of settlements) {
+    ctx.beginPath();
+    ctx.arc(sx(p.x), sy(p.y), 3.4, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(7,10,15,.85)";
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(sx(p.x), sy(p.y), 2.25, 0, Math.PI * 2);
+    ctx.fillStyle = p.color;
     ctx.fill();
   }
-  // Marta
-  ctx.fillStyle = "#fbbf24";
+
+  // Baús como pequenos pontos dourados, sem competir com o marcador principal.
+  ctx.fillStyle = "rgba(244,202,104,.72)";
+  for (const chest of CHESTS) {
+    ctx.fillRect(sx(chest.x) - .8, sy(chest.y) - .8, 1.6, 1.6);
+  }
+
+  // NPCs importantes.
+  for (const npc of [NPCS.marta, NPCS.prisioneiro, NPCS.mercador]) {
+    ctx.beginPath();
+    ctx.arc(sx(npc.x), sy(npc.y), 2.1, 0, Math.PI * 2);
+    ctx.fillStyle = "#8de0d0";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(5,10,14,.9)";
+    ctx.lineWidth = .8;
+    ctx.stroke();
+  }
+
+  // Objetivo ativo com pulso e halo para ser encontrado sem confundir com o jogador.
+  const obj = OBJECTIVES[s.stage];
+  if (obj.marker) {
+    const pulse = 3.1 + Math.sin(Date.now() / 220) * 1.1;
+    ctx.beginPath();
+    ctx.arc(sx(obj.marker.x), sy(obj.marker.y), pulse + 2.1, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(243,217,123,.17)";
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(sx(obj.marker.x), sy(obj.marker.y), pulse, 0, Math.PI * 2);
+    ctx.fillStyle = "#ffe28a";
+    ctx.fill();
+    ctx.strokeStyle = "#fff6d5";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+
+  // Jogador: aro branco/dourado e centro escuro para manter contraste em qualquer bioma.
+  const px = sx(s.x), py = sy(s.y);
   ctx.beginPath();
-  ctx.arc(sx(NPCS.marta.x), sy(NPCS.marta.y), 2.4, 0, Math.PI * 2);
+  ctx.arc(px, py, 5.2, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(5,8,13,.82)";
   ctx.fill();
-  // Ivar, mercador da Coroa Boreal.
-  ctx.fillStyle = "#7dd3fc";
   ctx.beginPath();
-  ctx.arc(sx(NPCS.mercador.x), sy(NPCS.mercador.y), 2.8, 0, Math.PI * 2);
+  ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+  ctx.fillStyle = "#fff";
   ctx.fill();
-  // jogador
-  ctx.fillStyle = "#ffffff";
-  ctx.strokeStyle = "#c9a227";
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.arc(sx(s.x), sy(s.y), 3.6, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.strokeStyle = "#e6c66e";
+  ctx.lineWidth = 1.25;
   ctx.stroke();
+
+  // Bússola discreta e moldura interna.
+  ctx.fillStyle = "rgba(245,235,211,.82)";
+  ctx.font = "bold 8px Georgia, serif";
+  ctx.textAlign = "right";
+  ctx.fillText("N", w - 7, 10);
+  ctx.beginPath();
+  ctx.moveTo(w - 10, 13);
+  ctx.lineTo(w - 7, 17);
+  ctx.lineTo(w - 4, 13);
+  ctx.closePath();
+  ctx.fillStyle = "rgba(229,194,112,.85)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(235,220,180,.18)";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(.5, .5, w - 1, h - 1);
 }
