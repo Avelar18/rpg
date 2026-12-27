@@ -9,6 +9,7 @@ import {
   REGIONS,
   PATHS,
   OBSTACLES,
+  obstaclesNear,
   GATE,
   PUDDLES,
   TORCHES,
@@ -168,6 +169,7 @@ export class Game {
   private swingStep = -1;
   private swingCd = 0;
   private swingHitDone = false;
+  private attackBuffer = 0;
   private dashTimer = 0;
   private dashCd = 0;
   private dashVx = 0;
@@ -536,6 +538,8 @@ export class Game {
   private updatePlayer(dt: number) {
     const s = this.stats;
     this.swingCd -= dt;
+    this.attackBuffer = Math.max(0, this.attackBuffer - dt);
+    if (this.queuedAttack) { this.queuedAttack = false; this.attackBuffer = 0.34; }
     this.dashCd -= dt;
     this.iframes -= dt;
     this.hurtFlash -= dt;
@@ -601,9 +605,7 @@ export class Game {
     }
 
     // combo de espada (3 golpes)
-    if (this.queuedAttack) {
-      this.queuedAttack = false;
-      if (this.swingCd <= 0 && this.dashTimer <= 0) {
+    if (this.attackBuffer > 0 && this.swingCd <= 0 && this.dashTimer <= 0) {
         // mira assistida: vira para o inimigo mais próximo no alcance
         let best: Enemy | null = null;
         let bestD = 190;
@@ -617,13 +619,15 @@ export class Game {
         }
         if (best) this.angle = Math.atan2(best.y - this.py, best.x - this.px);
         this.swingStep = (this.swingStep + 1) % 3;
-        this.swingTimer = 0.22;
-        this.swingCd = this.swingStep === 2 ? 0.42 : 0.3;
+        this.attackBuffer = 0;
+        this.swingTimer = 0.26;
+        this.swingCd = this.swingStep === 2 ? 0.46 : 0.32;
         this.swingHitDone = false;
         this.onEvent({ type: "sound", name: "swing" });
         // pequeno avanço no golpe
-        this.px += Math.cos(this.angle) * 14;
-        this.py += Math.sin(this.angle) * 14;
+        const lunge = this.swingStep === 2 ? 30 : 22;
+        this.px += Math.cos(this.angle) * lunge;
+        this.py += Math.sin(this.angle) * lunge;
       }
     }
     if (this.swingTimer > 0) {
@@ -661,11 +665,11 @@ export class Game {
         life: 0.32, maxLife: 0.32, size: 13, color: "rgba(167,139,250,0.5)", gravity: 0,
       });
     } else {
-      const slow = this.swingTimer > 0 ? 0.58 : 1;
+      const slow = this.swingTimer > 0 ? 0.72 : 1;
       const targetX = this.moveX * s.speed * slow;
       const targetY = this.moveY * s.speed * slow;
       const accelerating = Math.hypot(this.moveX, this.moveY) > 0.08;
-      const response = accelerating ? 13.5 : 18;
+      const response = accelerating ? 17 : 22;
       const blend = 1 - Math.exp(-response * dt);
       this.velocityX += (targetX - this.velocityX) * blend;
       this.velocityY += (targetY - this.velocityY) * blend;
@@ -692,7 +696,7 @@ export class Game {
     let y = isPlayer ? this.py : (body.y ?? 0);
     x = clamp(x, 60, WORLD_W - 60);
     y = clamp(y, 60, WORLD_H - 60);
-    const solids: { x: number; y: number; r: number; w?: number; h?: number }[] = [...OBSTACLES];
+    const solids: { x: number; y: number; r: number; w?: number; h?: number }[] = obstaclesNear(x, y, 420);
     if (!this.save.gateOpen) solids.push({ x: GATE.x, y: GATE.y, r: 90, w: GATE.w, h: GATE.h });
     for (const o of solids) {
       if (Math.abs(o.x - x) > 420 || Math.abs(o.y - y) > 420) continue;
