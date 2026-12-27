@@ -187,3 +187,17 @@ button:focus-visible { outline: 2px solid #f3d97b; outline-offset: 3px; }
   .menu-brand { max-width:680px; }
   .menu-panel { max-width:440px; justify-self:end; }
 }
+
+/* Inventário de campanha: painéis e slots com linguagem visual de Valdris. */
+.inventory-trigger { display:flex; align-items:center; gap:7px; margin:0 0 8px auto; padding:7px 10px; border:1px solid rgba(201,169,87,.48); background:rgba(8,11,17,.78); color:#e5d7b7; font:10px var(--font-title); letter-spacing:.12em; backdrop-filter:blur(8px); }
+.inventory-trigger svg { width:16px; height:16px; }
+.inventory-trigger kbd { padding:2px 5px; border:1px solid rgba(255,255,255,.2); color:#c7a957; font-size:9px; }
+.inventory-panel { max-height:min(90dvh,760px); overflow:auto; border:1px solid rgba(201,169,87,.48); background:linear-gradient(145deg,rgba(23,27,37,.98),rgba(8,10,16,.98)); box-shadow:0 28px 90px rgba(0,0,0,.65),inset 0 1px rgba(255,255,255,.04); }
+.inventory-heading { color:#c9a957; font:10px var(--font-title); letter-spacing:.22em; }
+.inventory-slot { min-height:100px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; border:1px solid rgba(196,176,135,.24); background:linear-gradient(145deg,rgba(55,54,52,.48),rgba(13,17,25,.85)); color:#d9d0c1; }
+.inventory-slot svg { width:21px; height:21px; color:#d1b76e; }
+.inventory-slot b { color:#f2e8d6; font:600 20px var(--font-title); }
+.inventory-slot span { color:#aeb4c1; font-size:11px; }
+.inventory-stat { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:7px 0; border-bottom:1px solid rgba(255,255,255,.08); color:#aeb4c1; font-size:12px; }
+.inventory-stat b { color:#e9e0d0; font-weight:600; text-align:right; }
+@media (max-width:640px) { .inventory-panel { padding:14px; } .inventory-slot { min-height:78px; } .inventory-slot b { font-size:17px; } .inventory-stat { font-size:11px; } }
