@@ -1311,6 +1311,11 @@ function drawMinimap(canvas: HTMLCanvasElement | null, s: Snapshot) {
   ctx.beginPath();
   ctx.arc(sx(NPCS.marta.x), sy(NPCS.marta.y), 2.4, 0, Math.PI * 2);
   ctx.fill();
+  // Ivar, mercador da Coroa Boreal.
+  ctx.fillStyle = "#7dd3fc";
+  ctx.beginPath();
+  ctx.arc(sx(NPCS.mercador.x), sy(NPCS.mercador.y), 2.8, 0, Math.PI * 2);
+  ctx.fill();
   // jogador
   ctx.fillStyle = "#ffffff";
   ctx.strokeStyle = "#c9a227";
