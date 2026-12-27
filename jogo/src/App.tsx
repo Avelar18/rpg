@@ -499,6 +499,27 @@ export function App() {
     if (!game || game.paused) return;
     const target = game.interactTarget();
     if (!target) return;
+    if (target.kind === "mercador") {
+      game.paused = true;
+      setDialogue({
+        title: "Ivar, o andarilho",
+        pages: [{ speaker: "Ivar", text: "As estradas estão cheias de gente faminta e lâminas quebradas. Tenho alguns frascos que ainda não foram tocados pela corrupção. Trinta e cinco moedas cada." }],
+        choices: [{ id: "pocao", title: "Comprar poção · 35 de ouro", desc: "Adiciona uma poção de cura à mochila." }, { id: "sair", title: "Deixar para depois", desc: "Guardar suas moedas." }],
+        onChoice: (id) => {
+          if (id === "pocao") {
+            if (game.save.gold >= 35 && game.save.potions < 20) {
+              game.save.gold -= 35;
+              game.save.potions += 1;
+              persist(game.save);
+              showToast("Poção adicionada à mochila.");
+            } else if (game.save.potions >= 20) showToast("Sua mochila já está cheia de poções.");
+            else showToast("Você precisa de mais 35 moedas.");
+          }
+          game.paused = false;
+        },
+      });
+      return;
+    }
     if (target.kind === "marta") {
       game.paused = true;
       if (!game.save.choices.marta) {
