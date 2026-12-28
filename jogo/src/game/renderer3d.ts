@@ -15,6 +15,7 @@ import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js"
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import type { Enemy, Game } from "./engine";
 import { OBJECTIVES } from "./data";
+import { buildGothicStructures } from "./structures";
 import {
   CHESTS,
   GATE,
@@ -1565,6 +1566,17 @@ export class Renderer3D {
     forgeGlow.scale.setScalar(3.4);
     this.scene.add(forgeGlow);
     this.glowSprites.push({ sprite: forgeGlow, phase: 3, base: 3.4 });
+
+    // Arquitetura gótica densa (arcos, torres, estátuas, pontes, aqueduto,
+    // criptas e props por bioma), instanciada por bloco com culling igual
+    // ao resto do cenário; perfil leve mantém as silhuetas sem os detalhes.
+    await this.yieldToBrowser();
+    await buildGothicStructures(this.scene, {
+      quality: this.quality,
+      registerChunk: (objects, cx, cz) => this.chunkCulling.push({ objects, cx, cz }),
+      applySurface: (material) => this.applyProceduralSurface(material),
+      yieldControl: () => this.yieldToBrowser(),
+    });
   }
 
   // Vegetação baixa procedural: dá escala e profundidade ao terreno sem assets externos.
@@ -1593,7 +1605,7 @@ export class Renderer3D {
       distanceToSegment(x, y, s.ax, s.ay, s.bx, s.by) < 92,
     );
     const nearStructure = (x: number, y: number) => obstaclesNear(x, y, 220).some((o) =>
-      (o.kind === "house" || o.kind === "wall" || o.kind === "mausoleum" || o.kind === "forge") &&
+      (o.kind === "house" || o.kind === "wall" || o.kind === "mausoleum" || o.kind === "forge" || o.kind === "structure") &&
       Math.hypot(x - o.x, y - o.y) < (o.r + 65),
     );
     const nearPlaza = (x: number, y: number) =>

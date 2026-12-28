@@ -2159,7 +2159,50 @@ export class Game {
   private drawObstacle(ctx: CanvasRenderingContext2D, o: Obstacle) {
     ctx.save();
     ctx.translate(o.x, o.y);
-    if (o.kind === "house") {
+    if (o.kind === "structure") {
+      // Marco gótico no modo leve: bloco de pedra com arco ogival e flecha.
+      const w = o.w ?? o.r * 2;
+      const h = o.h ?? o.r * 2;
+      this.longRectShadow(ctx, w, h, 170);
+      const grad = ctx.createLinearGradient(-w / 2, 0, w / 2, 0);
+      grad.addColorStop(0, "#3a4054");
+      grad.addColorStop(0.5, "#272c3c");
+      grad.addColorStop(1, "#141824");
+      ctx.fillStyle = grad;
+      ctx.fillRect(-w / 2, -h / 2, w, h);
+      ctx.strokeStyle = "rgba(0,0,0,0.55)";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-w / 2, -h / 2, w, h);
+      // Arco ogival com vitral violeta na face sul.
+      const aw = Math.min(54, w * 0.34);
+      const ah = Math.min(96, h * 0.72);
+      ctx.fillStyle = "rgba(139,92,246,0.75)";
+      ctx.beginPath();
+      ctx.moveTo(-aw / 2, h / 2);
+      ctx.lineTo(-aw / 2, h / 2 - ah * 0.55);
+      ctx.quadraticCurveTo(-aw * 0.4, h / 2 - ah * 0.9, 0, h / 2 - ah);
+      ctx.quadraticCurveTo(aw * 0.4, h / 2 - ah * 0.9, aw / 2, h / 2 - ah * 0.55);
+      ctx.lineTo(aw / 2, h / 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "rgba(232,224,204,0.5)";
+      ctx.stroke();
+      // Flecha/pináculo deslocado para o norte (altura na vista inclinada).
+      ctx.fillStyle = "#1d2130";
+      ctx.beginPath();
+      ctx.moveTo(-26, -h / 2 - 6);
+      ctx.lineTo(0, -h / 2 - 92);
+      ctx.lineTo(26, -h / 2 - 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255,196,120,0.45)";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(-26, -h / 2 - 6);
+      ctx.lineTo(0, -h / 2 - 92);
+      ctx.lineTo(26, -h / 2 - 6);
+      ctx.stroke();
+    } else if (o.kind === "house") {
       const w = o.w ?? 200;
       const h = o.h ?? 160;
       this.longRectShadow(ctx, w, h, 150);

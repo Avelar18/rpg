@@ -121,7 +121,7 @@ export const PATHS: { x: number; y: number }[][] = [
 ];
 
 export interface Obstacle {
-  kind: "house" | "tomb" | "tree" | "pillar" | "wall" | "rock" | "mausoleum" | "forge" | "cage" | "altar" | "statue";
+  kind: "house" | "tomb" | "tree" | "pillar" | "wall" | "rock" | "mausoleum" | "forge" | "cage" | "altar" | "statue" | "structure";
   x: number;
   y: number;
   r: number; // raio de colisão
@@ -319,6 +319,53 @@ function buildObstacles(): Obstacle[] {
     const y = 120 + frontier() * 6900;
     add({ kind: "statue", x, y, r: 34, seed: 4200 + i });
   }
+
+  // ---- Arquitetura gótica (structures.ts): colisão dos marcos novos.
+  // Só o sólido principal colide; vãos de arco/ponte continuam transitáveis
+  // e nenhuma estrada, NPC, baú ou objetivo fica bloqueado.
+  const S_ = (x: number, y: number, r: number, seed: number) =>
+    add({ kind: "structure", x, y, r, seed });
+  const SR = (x: number, y: number, w: number, h: number, seed: number) =>
+    add({ kind: "structure", x, y, r: Math.max(w, h) / 2, w, h, seed });
+  SR(540, 1560, 300, 260, 9101); // igreja arruinada da vila (trilha passa a leste)
+  S_(346, 1664, 62, 9102); // torre sineira da igreja
+  S_(1700, 1935, 44, 9103); S_(1700, 2185, 44, 9104); // portal da estrada sul
+  S_(2748, 1900, 42, 9105); S_(2952, 1900, 42, 9106); // portaria do cemitério
+  SR(2310, 1515, 760, 110, 9107); // fileira de criptas norte
+  SR(3465, 1680, 110, 270, 9108); SR(3465, 2160, 110, 270, 9129); // criptas leste (vão na trilha)
+  S_(2480, 1700, 40, 9109); S_(3230, 2280, 40, 9110); S_(2150, 2320, 36, 9111); // anjos
+  S_(2320, 150, 84, 9112); S_(3380, 150, 84, 9113); // flechas gêmeas da catedral
+  S_(2705, 1445, 46, 9114); S_(2995, 1445, 46, 9115); // guardiões do portão
+  S_(2728, 1560, 44, 9116); S_(2972, 1560, 44, 9117); // portal do pátio
+  for (const py of [380, 640, 900, 1120]) {
+    S_(1850, py, 46, 9120 + py); S_(3650, py, 46, 9130 + py); // contrafortes voadores
+  }
+  S_(1400, 330, 42, 9141); S_(1640, 330, 42, 9142); // arco do prisioneiro
+  SR(545, 905, 250, 250, 9143); // capela da floresta
+  SR(3935, 640, 270, 270, 9144); // capela afundada do charco
+  S_(2430, 2745, 78, 9145); // torre de vigia do planalto
+  SR(2050, 2720, 520, 60, 9146); SR(2820, 2735, 440, 60, 9147); // muralha do forte
+  for (const town of [{ x: 2240, y: 4920 }, { x: 7040, y: 760 }, { x: 7660, y: 5660 }]) {
+    S_(town.x - 395, town.y - 330, 82, 9150 + town.x); // torre de menagem
+    S_(town.x + 405, town.y - 300, 60, 9160 + town.x);
+    S_(town.x - 128, town.y + 455, 46, 9170 + town.x); // portal da cidade
+    S_(town.x + 128, town.y + 455, 46, 9180 + town.x);
+    SR(town.x - 330, town.y + 455, 340, 55, 9190 + town.x); // muros do portal
+    SR(town.x + 330, town.y + 455, 340, 55, 9200 + town.x);
+  }
+  S_(8450, 880, 76, 9211); // torre nevada boreal
+  SR(6250, 2330, 1040, 60, 9212); // aqueduto (vão quebrado continua aberto)
+  SR(7080, 2330, 360, 60, 9213);
+  S_(8776, 2330, 70, 9214); S_(9024, 2330, 70, 9215); // pilonos do templo
+  S_(1480, 4580, 80, 9216); // farol quebrado
+  S_(8200, 4120, 86, 9217); // observatório do crepúsculo
+  S_(5050, 2150, 70, 9218); S_(5050, 6050, 70, 9219); // torres de fronteira
+  S_(5654, 539, 46, 9220); S_(5906, 631, 46, 9221); // portal de gelo (só os pilares)
+  S_(736, 1424, 52, 9222); // torre leste da igreja da vila
+  S_(431, 1049, 54, 9223); // torre da capela da floresta
+  S_(2430, 3030, 44, 9224); // pilar sul do portal do planalto
+  S_(2694, 144, 30, 9225); S_(3006, 144, 30, 9226); // colunas do baldaquino do altar
+  S_(2694, 456, 30, 9227); S_(3006, 456, 30, 9228);
 
   return obs;
 }
