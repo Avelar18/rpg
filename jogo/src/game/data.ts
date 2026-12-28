@@ -138,7 +138,7 @@ export const ITEM_BASES: ItemBase[] = [
   { baseId: "manto-sombras", slot: "armor", name: "Manto das Sombras", damage: 2, defense: 3, hp: 14, crit: 4, weight: 7 },
   { baseId: "placas-negras", slot: "armor", name: "Placas Negras", damage: 0, defense: 6, hp: 26, crit: 0, weight: 7 },
   { baseId: "armadura-osso", slot: "armor", name: "Armadura de Ossos", damage: 2, defense: 5, hp: 22, crit: 2, weight: 5 },
-  { baseId: "couraça-eclipse", slot: "armor", name: "Couraça do Eclipse", damage: 3, defense: 7, hp: 30, crit: 3, weight: 4 },
+  { baseId: "couraca-eclipse", slot: "armor", name: "Couraça do Eclipse", damage: 3, defense: 7, hp: 30, crit: 3, weight: 4 },
   { baseId: "armadura-aurora", slot: "armor", name: "Armadura da Aurora", damage: 3, defense: 8, hp: 38, crit: 2, weight: 2 },
 ];
 
