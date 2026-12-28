@@ -7,7 +7,7 @@ import { DUNGEON, ENEMY_SPAWNS, ENTERABLE_HOUSES, NPCS, OBSTACLES, PATHS, REGION
 import { Game } from "./engine";
 import { itemPower, newSave, REGION_HOOKS, rollItem, weaponStyleFor } from "./data";
 import { buildCharacter, type CharacterKind } from "./characters";
-import { angleDiff, resolveAnchoredMove, stepCameraYaw, type InputAnchor } from "./camera";
+import { angleDiff, applyOrbitDrag, applyOrbitZoom, newOrbitState, recenterOrbit, resolveAnchoredMove, stepOrbitCamera, type InputAnchor } from "./camera";
 
 export interface QaCheck {
   name: string;
@@ -185,7 +185,7 @@ export function runEngineQaSuite(): QaReport {
     return `${kinds.size} tipos de mob; nível ${game.save.level} sem pausa/modal`;
   });
 
-  check("Cidade viva: NPCs andam e guardas interceptam mob na safe", () => {
+  check("Cidade viva: NPCs andam, guardas socorrem na borda e voltam à base", () => {
     const save = newSave();
     const game = new Game(save, () => undefined);
     assert(game.ambientNpcs.length >= 40, `poucos moradores: ${game.ambientNpcs.length}`);
@@ -197,22 +197,40 @@ export function runEngineQaSuite(): QaReport {
     const moved = game.ambientNpcs.filter((n) => n.town === zone.name)
       .filter((n, i) => Math.hypot(n.x - before[i]!.x, n.y - before[i]!.y) > 35).length;
     assert(moved >= 5, `moradores não andaram (${moved})`);
+    // Kael logo fora da borda leste, sendo atacado: o guarda sai da cidade
+    // para ajudar (socorro), fere o mob fora da safe...
     const mob = game.enemies.find((e) => e.kind === "cultista")!;
     game.enemies = [mob];
-    mob.x = zone.x + 40; mob.y = zone.y + zone.r + 70;
+    game.px = zone.x + zone.r + 90; game.py = zone.y + 120;
+    mob.x = game.px + 130; mob.y = game.py;
     mob.homeX = mob.x; mob.homeY = mob.y; mob.state = "chase";
     const hpBefore = mob.hp;
-    let guardReacted = false;
-    for (let i = 0; i < 900; i++) {
+    let guardLeftSafe = false;
+    let guardHelped = false;
+    for (let i = 0; i < 1200; i++) {
       game.update(1 / 60);
-      if (game.cityGuards.some((g) => g.town === zone.name && g.state !== "patrulha")) guardReacted = true;
-      if (mob.hp < hpBefore) break;
+      if (game.cityGuards.some((g) => g.town === zone.name
+        && Math.hypot(g.x - g.zoneX, g.y - g.zoneY) > g.zoneR + 30)) guardLeftSafe = true;
+      if (mob.hp < hpBefore) { guardHelped = true; break; }
+      if (game.dead) break;
     }
-    assert(guardReacted, "guarda não reagiu ao mob na borda da safe");
-    assert(mob.hp < hpBefore, "guarda não atacou o mob");
+    assert(guardLeftSafe, "guarda não saiu da cidade para socorrer na borda");
+    assert(guardHelped, "guarda não feriu o mob que atacava o Kael");
     assert(!isSafeZone(mob.x, mob.y), "mob entrou na safe");
-    assert(game.cityGuards.every((g) => Math.hypot(g.x - g.zoneX, g.y - g.zoneY) <= g.zoneR), "guarda saiu da safe");
-    return `${moved} moradores andaram; guarda interceptou e feriu o mob na borda`;
+    const helpers = game.cityGuards.filter((g) => g.town === zone.name && g.assisting).length;
+    assert(helpers <= 3, `guardas demais socorrendo: ${helpers}`);
+    // ...e quando o Kael se distancia muito, eles voltam à base/patrulha.
+    game.px = zone.x + zone.r + 1600; game.py = zone.y;
+    mob.state = "return"; mob.x = mob.homeX; mob.y = mob.homeY;
+    let backHome = false;
+    for (let i = 0; i < 2400; i++) {
+      game.update(1 / 60);
+      const townGuards = game.cityGuards.filter((g) => g.town === zone.name);
+      if (townGuards.every((g) => !g.assisting
+        && Math.hypot(g.x - g.homeX, g.y - g.homeY) < 90)) { backHome = true; break; }
+    }
+    assert(backHome, "guardas não voltaram à base depois que o Kael afastou");
+    return `${moved} moradores andaram; guarda saiu, socorreu na borda e voltou à base`;
   });
 
   check("Arquiteto: árvores fora de ruas/casas/safe e dungeon conectada", () => {
@@ -361,9 +379,19 @@ export function runEngineQaSuite(): QaReport {
     return "6 tipos de arma com ataque/especial próprios; cajado projétil; adaga teleporte";
   });
 
-  check("Diversão: emboscada na saída da vila, aggro em bando, especial a 40", () => {
+  check("Mobs estratégicos: poucos, espaçados, emboscada pequena, especial a 40", () => {
+    // Densidade: total enxuto e nenhum enxame (máx. 2 num raio de 250,
+    // máx. 3 num raio de 350 — grupos pequenos em pontos estratégicos).
+    assert(ENEMY_SPAWNS.length >= 60 && ENEMY_SPAWNS.length <= 74,
+      `total de mobs fora do alvo: ${ENEMY_SPAWNS.length}`);
+    for (const sp of ENEMY_SPAWNS) {
+      const near250 = ENEMY_SPAWNS.filter((o) => Math.hypot(o.x - sp.x, o.y - sp.y) <= 250).length;
+      const near350 = ENEMY_SPAWNS.filter((o) => Math.hypot(o.x - sp.x, o.y - sp.y) <= 350).length;
+      assert(near250 <= 2, `enxame em ${sp.x},${sp.y}: ${near250} mobs num raio de 250`);
+      assert(near350 <= 3, `grupo grande em ${sp.x},${sp.y}: ${near350} mobs num raio de 350`);
+    }
     const ambush = ENEMY_SPAWNS.filter((sp) => sp.x > 1400 && sp.x < 1700 && sp.y > 1850 && sp.y < 2300);
-    assert(ambush.length >= 3, `emboscada fraca: ${ambush.length} mobs`);
+    assert(ambush.length === 2, `emboscada deveria ser um grupo pequeno de 2: ${ambush.length} mobs`);
     assert(ambush.every((sp) => !isSafeZone(sp.x, sp.y)), "emboscada dentro da safe zone");
     const save = newSave();
     save.x = 1450; save.y = 2060; // fora da safe, colado na emboscada
@@ -373,7 +401,7 @@ export function runEngineQaSuite(): QaReport {
     assert(chasing >= 2, `bando não reagiu: ${chasing} perseguindo`);
     game.energy = 40;
     assert(game.snapshot().specialReady, "especial não libera com 40 de energia");
-    return `emboscada com ${ambush.length} mobs fora da safe; ${chasing} perseguindo em bando; especial a 40`;
+    return `${ENEMY_SPAWNS.length} mobs estratégicos sem enxame; emboscada de ${ambush.length} fora da safe; ${chasing} perseguindo; especial a 40`;
   });
 
 
@@ -417,44 +445,50 @@ export function runEngineQaSuite(): QaReport {
     return `${kinds.length} bonecos angulares articulados, média ${Math.round(totalMeshes / kinds.length)} meshes, zero esfera/cápsula`;
   });
 
-  check("Câmera atrás: virada de 360° e joystick ancorado sem inverter", () => {
-    // Kael gira 360° em 4 s; a câmera persegue e assenta atrás dele.
-    let state = { yaw: -Math.PI / 2, vel: 0 };
-    let maxLag = 0;
-    for (let i = 0; i <= 240; i++) {
-      const target = -Math.PI / 2 + (i / 240) * Math.PI * 2;
-      state = stepCameraYaw(state, target, 1 / 60, 5.2);
-      maxLag = Math.max(maxLag, Math.abs(angleDiff(target, state.yaw)));
+  check("Câmera orbital livre: arrasto gira, virar o Kael não gira a vista", () => {
+    // Virar o personagem (até 180°) não move a câmera: nada de trava.
+    let orbit = newOrbitState(-Math.PI / 2);
+    for (let i = 0; i < 120; i++) orbit = stepOrbitCamera(orbit, Math.PI / 2, false, 1 / 60);
+    assert(Math.abs(angleDiff(orbit.yaw, -Math.PI / 2)) < 0.001,
+      `câmera girou sozinha ao virar o Kael: ${orbit.yaw.toFixed(3)}`);
+    // Andando direto por pouco tempo também não prende: a tendência leve
+    // só entra após 6 s sem mexer na câmera + 3 s andando, e é lenta.
+    orbit = newOrbitState(-Math.PI / 2);
+    for (let i = 0; i < 180; i++) orbit = stepOrbitCamera(orbit, 0, true, 1 / 60);
+    assert(Math.abs(angleDiff(orbit.yaw, -Math.PI / 2)) < 0.001,
+      "tendência de alinhar entrou cedo demais");
+    for (let i = 0; i < 600; i++) orbit = stepOrbitCamera(orbit, 0, true, 1 / 60);
+    const driftDeg = Math.abs(angleDiff(orbit.yaw, -Math.PI / 2)) * 180 / Math.PI;
+    assert(driftDeg > 3 && driftDeg < 45, `tendência leve fora do esperado: ${driftDeg.toFixed(0)}° em 10 s andando`);
+    // Arrasto do jogador manda: gira ao redor, sobe/desce com limites,
+    // pinça aproxima/afasta com limites e cancela qualquer tendência.
+    orbit = applyOrbitDrag(newOrbitState(0), 200, 0);
+    assert(Math.abs(orbit.yaw - 200 * 0.0052) < 0.001, "arrasto horizontal não girou a câmera");
+    orbit = applyOrbitDrag(orbit, 0, 10000);
+    assert(orbit.pitch <= 1.02 && orbit.pitch > 0.9, `pitch sem limite: ${orbit.pitch}`);
+    orbit = applyOrbitDrag(orbit, 0, -10000);
+    assert(orbit.pitch >= 0.16 && orbit.pitch < 0.25, `pitch mínimo errado: ${orbit.pitch}`);
+    assert(applyOrbitZoom(orbit, 100).dist >= 5.2, "zoom aproximou além do limite");
+    assert(applyOrbitZoom(orbit, 0.001).dist <= 12.5, "zoom afastou além do limite");
+    // Toque duplo recentraliza atrás do Kael, suave.
+    orbit = recenterOrbit(newOrbitState(0));
+    for (let i = 0; i < 240 && orbit.recentering; i++) {
+      orbit = stepOrbitCamera(orbit, Math.PI / 2, false, 1 / 60);
     }
-    for (let i = 0; i < 180; i++) state = stepCameraYaw(state, Math.PI * 1.5, 1 / 60, 5.2);
-    const settled = Math.abs(angleDiff(Math.PI * 1.5, state.yaw));
-    assert(settled < 0.01, `câmera não assentou atrás: ${(settled * 180 / Math.PI).toFixed(1)}°`);
-    assert(maxLag < 1.35, `câmera atrasou demais na virada: ${(maxLag * 180 / Math.PI).toFixed(0)}°`);
-    // Virada brusca de 180° (apontar para a câmera): assenta em < 1,6 s.
-    state = { yaw: -Math.PI / 2, vel: 0 };
-    let frames = 0;
-    while (Math.abs(angleDiff(Math.PI / 2, state.yaw)) > 0.05 && frames < 240) {
-      state = stepCameraYaw(state, Math.PI / 2, 1 / 60, 5.2);
-      frames++;
-    }
-    assert(frames < 84, `virada de 180° demorou ${(frames / 60).toFixed(2)}s`);
-    // Segurar "para baixo" com a câmera girando junto: o mundo não inverte.
+    assert(Math.abs(angleDiff(Math.PI / 2, orbit.yaw)) < 0.03,
+      `recentralizar não assentou atrás: ${orbit.yaw.toFixed(3)}`);
+    // Joystick relativo à câmera atual: cima = longe da câmera, sem inverter,
+    // e girar a câmera (arrasto) recalcula para a tela continuar coerente.
     let anchor: InputAnchor | null = null;
-    let yaw = -Math.PI / 2; // olhando para o norte
-    let firstMove = { x: 0, y: 0 };
-    for (let i = 0; i <= 120; i++) {
-      const resolved = resolveAnchoredMove(anchor, 0, 1, yaw);
-      anchor = resolved.anchor;
-      if (i === 0) firstMove = { x: resolved.moveX, y: resolved.moveY };
-      assert(Math.abs(resolved.moveX - firstMove.x) < 0.001 && Math.abs(resolved.moveY - firstMove.y) < 0.001,
-        "segurar para baixo inverteu o movimento enquanto a câmera girava");
-      yaw = -Math.PI / 2 + (i / 120) * Math.PI; // câmera gira até olhar para o sul
-    }
-    assert(firstMove.y > 0.99, "para baixo deveria andar para o sul (em direção à câmera)");
-    // Mudar de lado recalcula relativo à câmera atual (olhando sul, direita = oeste).
-    const turned = resolveAnchoredMove(anchor, 1, 0, Math.PI / 2);
-    assert(turned.moveX < -0.99, `direita olhando para o sul deveria ser oeste (${turned.moveX.toFixed(2)})`);
-    return `360° com atraso máx ${(maxLag * 180 / Math.PI).toFixed(0)}°, 180° em ${(frames / 60).toFixed(2)}s, joystick ancorado estável`;
+    let resolved = resolveAnchoredMove(anchor, 0, -1, -Math.PI / 2); // câmera olhando norte
+    anchor = resolved.anchor;
+    assert(resolved.moveY < -0.99, "cima olhando para o norte deveria andar para o norte");
+    resolved = resolveAnchoredMove(anchor, 0, -1, Math.PI / 2); // jogador orbitou até olhar sul
+    anchor = resolved.anchor;
+    assert(resolved.moveY > 0.99, "cima olhando para o sul deveria andar para o sul");
+    resolved = resolveAnchoredMove(anchor, 1, 0, Math.PI / 2);
+    assert(resolved.moveX < -0.99, `direita olhando para o sul deveria ser oeste (${resolved.moveX.toFixed(2)})`);
+    return `orbital livre: virar não gira a vista, tendência leve ${driftDeg.toFixed(0)}°/10s, arrasto/pinça/recentralizar e joystick relativo OK`;
   });
 
   const failures = checks.filter((item) => !item.passed).length;

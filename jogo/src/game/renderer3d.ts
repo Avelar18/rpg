@@ -17,7 +17,14 @@ import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import type { Enemy, Game } from "./engine";
 import { OBJECTIVES, RARITY_COLOR, type WeaponKind } from "./data";
 import { buildCharacter, type CharacterKind, type CharacterRig } from "./characters";
-import { stepCameraYaw } from "./camera";
+import {
+  applyOrbitDrag,
+  applyOrbitZoom,
+  newOrbitState,
+  recenterOrbit,
+  stepOrbitCamera,
+  type OrbitState,
+} from "./camera";
 import { buildGothicStructures } from "./structures";
 import {
   CHESTS,
@@ -166,8 +173,8 @@ function slashRibbonMaterial(core: number, edge: number): THREE.ShaderMaterial {
   });
 }
 
-// Correção de cor de filme (técnica 12): sombras frias azul-violeta, altas
-// luzes quentes de fim de tarde, saturação contida e vinheta suave. Roda em
+// Correção de cor limpa (técnica 12): sombras frias azul-violeta, altas
+// luzes quentes de fim de tarde, contraste sem granulado nem véu. Roda em
 // HDR linear antes do OutputPass no perfil alto; no celular o mesmo visual
 // vem do overlay CSS (.game-root::after) + ACES, sem passe extra.
 const FilmGradeShader = {
@@ -181,13 +188,12 @@ const FilmGradeShader = {
       // Split-tone: sombra fria do eclipse, luz quente do pôr do sol.
       c += vec3(-0.012, -0.004, 0.030) * (1.0 - smoothstep(0.0, 0.55, luma));
       c += vec3(0.045, 0.018, -0.020) * smoothstep(0.45, 1.15, luma);
-      // Saturação de filme: cores ricas sem estourar o neon.
-      c = mix(vec3(luma), c, 1.14);
-      // Curva S leve (contraste cinematográfico).
-      c = mix(c, c * c * (3.0 - 2.0 * clamp(c, 0.0, 1.0)), 0.16);
-      // Vinheta.
+      // Saturação contida e contraste limpo (sem granulado, sem véu).
+      c = mix(vec3(luma), c, 1.1);
+      c = mix(c, c * c * (3.0 - 2.0 * clamp(c, 0.0, 1.0)), 0.2);
+      // Vinheta bem leve, só nas bordas extremas.
       float d = distance(vUv, vec2(0.5, 0.46));
-      c *= 1.0 - 0.34 * smoothstep(0.42, 0.92, d);
+      c *= 1.0 - 0.18 * smoothstep(0.55, 0.98, d);
       gl_FragColor = vec4(max(c, 0.0), 1.0);
     }`,
 };
@@ -342,11 +348,10 @@ export class Renderer3D {
   }[] = [];
   private interiorLight: THREE.PointLight | null = null;
   private camInterior = 0;
-  // Câmera atrás do personagem: yaw (direção de visão no mapa) perseguindo
-  // a direção do Kael com mola amortecida — ele fica sempre de costas e o
-  // mapa à frente dele é o que se vê. Sem salto, sem enjoo.
-  private camYaw = -Math.PI / 2;
-  private camYawVel = 0;
+  // Câmera orbital livre: quem manda no ângulo é o jogador (arrastar na
+  // tela/mouse, pinça/roda para zoom, toque duplo recentraliza). Virar o
+  // Kael não gira a câmera; só há tendência leve após andar sem mexer nela.
+  private orbit: OrbitState = newOrbitState(-Math.PI / 2);
   private camYawInit = false;
   private lastPlayerAngle = -Math.PI / 2;
   private skyDome: THREE.Mesh | null = null;
@@ -403,12 +408,12 @@ export class Renderer3D {
       this.quality = 1;
       this.qualityCap = 2;
     }
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !software && this.quality > 0, powerPreference: "high-performance" });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !software, powerPreference: "high-performance" });
     this.renderer.shadowMap.enabled = this.quality > 0;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.info.autoReset = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.24;
+    this.renderer.toneMappingExposure = 1.16;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 400);
     // Bloom discreto nos realces emissivos: runas, eclipse, tochas e efeitos.
@@ -428,17 +433,17 @@ export class Renderer3D {
       // Bloom seletivo: apenas núcleos realmente emissivos ultrapassam o limiar HDR.
       this.bloom = new UnrealBloomPass(
         new THREE.Vector2(1, 1),
-        this.quality === 2 ? 0.38 : 0.24,
-        0.28,
-        supportsHdr ? 1.05 : 0.88,
+        this.quality === 2 ? 0.2 : 0.13,
+        0.22,
+        supportsHdr ? 1.18 : 0.95,
       );
       this.composer.addPass(this.bloom);
       this.gradePass = new ShaderPass(FilmGradeShader);
       this.composer.addPass(this.gradePass);
       this.composer.addPass(new OutputPass());
     }
-    // Névoa violeta do fim de tarde: o horizonte acende em vez de apagar.
-    this.scene.fog = new THREE.FogExp2(0x2a2138, 0.0031);
+    // Névoa leve do fim de tarde: profundidade no horizonte sem lavar a imagem.
+    this.scene.fog = new THREE.FogExp2(0x241d31, 0.002);
     this.scene.background = new THREE.Color(0x1a1526);
 
     // Em aparelhos no perfil mínimo, evita o custo do mapa de ambiente.
@@ -530,7 +535,7 @@ export class Renderer3D {
       : /ferro|metal|aco|aço|prata|ouro|iron|steel/.test(name) ? "metal"
       : /couro|leather|tecido|tunica|túnica|capa|cloth|vestido|avental/.test(name) ? "fabric"
       : "surface";
-    const strength = style === "stone" ? 0.055 : style === "organic" ? 0.065 : style === "metal" ? 0.02 : style === "fabric" ? 0.025 : 0.03;
+    const strength = style === "stone" ? 0.028 : style === "organic" ? 0.032 : style === "metal" ? 0.01 : style === "fabric" ? 0.013 : 0.016;
     material.onBeforeCompile = (shader) => {
       shader.vertexShader = shader.vertexShader.replace(
         "#include <common>",
@@ -569,11 +574,11 @@ export class Renderer3D {
       shader.fragmentShader = shader.fragmentShader.replace(
         "#include <color_fragment>",
         `#include <color_fragment>
-         vec3 valdrisP = vValdrisWorldPosition * ${style === "organic" ? "vec3(2.2, 8.0, 2.2)" : "vec3(3.4)"};
-         // Ruído procedural em oitavas (técnica 1): manchas grandes de
-         // desgaste + grão médio; sem oitava fina = sem granulado feio.
-         float valdrisBroad = valdrisNoise(valdrisP) * 0.68
-           + valdrisNoise(valdrisP * 3.1 + 17.0) * 0.32;
+         vec3 valdrisP = vValdrisWorldPosition * ${style === "organic" ? "vec3(1.3, 3.2, 1.3)" : "vec3(1.5)"};
+         // Ruído procedural limpo (técnica 1): só manchas largas de
+         // desgaste, sem oitava fina — nada de granulado na imagem.
+         float valdrisBroad = valdrisNoise(valdrisP) * 0.82
+           + valdrisNoise(valdrisP * 1.9 + 17.0) * 0.18;
          float valdrisGrain = (valdrisBroad - 0.5) * ${strength.toFixed(3)} * 2.0;
          diffuseColor.rgb *= 1.0 + valdrisGrain;`,
       );
@@ -601,31 +606,17 @@ export class Renderer3D {
     // outra escala, quebrando a repetição sem hex/stochastic tiling (caro
     // no celular) e sem triplanar (o chão é plano; triplanar é 3x o custo
     // e só compensa em rocha inclinada).
-    const fineOctave = this.quality > 0
-      ? `vec2 valdrisRot = mat2(0.8, -0.6, 0.6, 0.8) * valdrisP;
-         float valdrisFine = mix(valdrisGroundNoise(valdrisP * 6.5),
-           valdrisGroundNoise(valdrisRot * 8.9 + 19.4), 0.5);
-         float valdrisGrain = valdrisGroundNoise(valdrisRot * 23.0 + 7.3);
-         float valdrisMicro = valdrisGroundNoise(valdrisP * 52.0 + 13.1);`
-      : `vec2 valdrisRot = mat2(0.8, -0.6, 0.6, 0.8) * valdrisP;
-         float valdrisFine = mix(valdrisGroundNoise(valdrisP * 6.5),
-           valdrisGroundNoise(valdrisRot * 8.9 + 19.4), 0.5);
-         float valdrisGrain = 0.5;
-         float valdrisMicro = 0.5;`;
-    const speckle = this.quality > 0
-      ? `float valdrisCell = valdrisGroundHash(floor(valdrisP * 16.0));
-         float valdrisCell2 = valdrisGroundHash(floor(valdrisP * 34.0) + 41.0);
-         float valdrisPebble = smoothstep(0.88, 0.97, valdrisCell) * 0.22
-           - smoothstep(0.05, 0.0, valdrisCell) * 0.16
-           + smoothstep(0.93, 0.99, valdrisCell2) * 0.13;
-         // Folhas/cascalho miúdo: pontinhos com matiz própria sobre a terra.
-         float valdrisLeaf = smoothstep(0.965, 0.995, valdrisCell2);
-         // Rachaduras finas (ruído em crista) só onde o solo é seco/rochoso.
-         float valdrisCrack = smoothstep(0.035, 0.0, abs(valdrisGroundNoise(valdrisP * 2.6 + 57.0) - 0.5))
-           * smoothstep(0.45, 0.75, valdrisBroad);`
-      : `float valdrisPebble = 0.0;
+    // Imagem limpa: nenhuma oitava fina — o detalhe vive em manchas
+    // largas/médias suaves, sem grão, sem pontilhado, sem cintilar.
+    const fineOctave = `vec2 valdrisRot = mat2(0.8, -0.6, 0.6, 0.8) * valdrisP;
+         float valdrisFine = mix(valdrisGroundNoise(valdrisP * 2.6),
+           valdrisGroundNoise(valdrisRot * 3.4 + 19.4), 0.5);
+         float valdrisGrain = 0.5;`;
+    const speckle = `float valdrisPebble = 0.0;
          float valdrisLeaf = 0.0;
-         float valdrisCrack = 0.0;`;
+         // Rachadura larga e rara, só no solo seco — sem fio fino granulado.
+         float valdrisCrack = smoothstep(0.02, 0.0, abs(valdrisGroundNoise(valdrisP * 1.4 + 57.0) - 0.5))
+           * smoothstep(0.55, 0.85, valdrisBroad);`;
     material.onBeforeCompile = (shader) => {
       shader.vertexShader = shader.vertexShader.replace(
         "#include <common>",
@@ -674,24 +665,21 @@ export class Renderer3D {
          // as depressões e assenta o chão.
          float valdrisHeightMix = smoothstep(0.42, 0.72,
            valdrisBroad * 0.55 + valdrisMid * 0.45);
-         float valdrisDetail = (valdrisMacro - 0.5) * 0.15
-           + (valdrisBroad - 0.5) * 0.11
-           + (valdrisMid - 0.5) * (0.045 + 0.05 * valdrisFade)
-           + (valdrisFine - 0.5) * 0.028 * valdrisFade
-           + (valdrisGrain - 0.5) * 0.006 * valdrisFade
-           + valdrisPebble * 0.12 * valdrisFade
-           - valdrisCrack * 0.07 * valdrisFade;
+         float valdrisDetail = (valdrisMacro - 0.5) * 0.13
+           + (valdrisBroad - 0.5) * 0.09
+           + (valdrisMid - 0.5) * (0.03 + 0.03 * valdrisFade)
+           + (valdrisFine - 0.5) * 0.016 * valdrisFade
+           - valdrisCrack * 0.045 * valdrisFade;
          diffuseColor.rgb *= 1.0 + valdrisDetail;
          // Paleta dessaturada e fria por cima do albedo do bioma: cinza-azul
          // nas depressões, pedra/cinza clara nos altos — sem o véu marrom.
          diffuseColor.rgb *= mix(vec3(0.86, 0.92, 1.04), vec3(1.07, 1.05, 1.0), valdrisHeightMix);
          diffuseColor.rgb *= mix(vec3(0.94, 0.97, 1.05), vec3(1.05, 1.01, 0.95), valdrisMacro);
          diffuseColor.rgb *= mix(vec3(1.0), vec3(1.06, 0.97, 0.86), valdrisLeaf * valdrisFade * 0.7);
-         float valdrisContactAO = smoothstep(0.62, 0.18, valdrisFine) * 0.1 * valdrisFade;
+         float valdrisContactAO = smoothstep(0.62, 0.18, valdrisFine) * 0.055 * valdrisFade;
          diffuseColor.rgb *= 1.0 - valdrisContactAO;
          // Altura procedural p/ relevo na normal (pedra, grão e rachadura).
-         float valdrisHeight = valdrisFine * 0.45 + valdrisGrain * 0.35
-           + valdrisPebble * 1.4 - valdrisCrack * 0.8;`,
+         float valdrisHeight = valdrisFine * 0.5 - valdrisCrack * 0.5;`,
       );
       shader.fragmentShader = shader.fragmentShader.replace(
         "#include <roughnessmap_fragment>",
@@ -699,9 +687,8 @@ export class Renderer3D {
          // Rugosidade viva (técnica 3): depressão úmida vira espelho fosco
          // do céu, alto seco continua fosco — o chão brilha em placas.
          float valdrisWet = smoothstep(0.6, 0.28, valdrisBroad * 0.6 + valdrisMacro * 0.4);
-         roughnessFactor = clamp(roughnessFactor - valdrisWet * 0.3
-           + (valdrisMid - 0.5) * 0.12 + (valdrisFine - 0.5) * 0.05 * valdrisFade
-           + valdrisPebble * 0.1, 0.06, 1.0);`,
+         roughnessFactor = clamp(roughnessFactor - valdrisWet * 0.26
+           + (valdrisMid - 0.5) * 0.08, 0.06, 1.0);`,
       );
       // Relevo PBR fino: perturba a normal com o gradiente da altura
       // procedural — pedras e grão pegam luz sem geometria nem textura nova.
@@ -711,8 +698,8 @@ export class Renderer3D {
          {
            vec3 valdrisQ0 = dFdx(vValdrisGroundPos);
            vec3 valdrisQ1 = dFdy(vValdrisGroundPos);
-           float valdrisH0 = dFdx(valdrisHeight) * ${this.quality > 0 ? "0.36" : "0.2"} * valdrisFade;
-           float valdrisH1 = dFdy(valdrisHeight) * ${this.quality > 0 ? "0.36" : "0.2"} * valdrisFade;
+           float valdrisH0 = dFdx(valdrisHeight) * 0.13 * valdrisFade;
+           float valdrisH1 = dFdy(valdrisHeight) * 0.13 * valdrisFade;
            vec3 valdrisR1 = cross(valdrisQ1, normal);
            vec3 valdrisR2 = cross(normal, valdrisQ0);
            float valdrisDet = dot(valdrisQ0, valdrisR1);
@@ -721,7 +708,7 @@ export class Renderer3D {
          }`,
       );
     };
-    material.customProgramCacheKey = () => `valdris-ground-v6-12tecnicas-${this.quality > 0 ? "full" : "light"}`;
+    material.customProgramCacheKey = () => "valdris-ground-v7-limpo";
   }
 
   private async loadTextureImages() {
@@ -760,7 +747,7 @@ export class Renderer3D {
     if (pick[1]) {
       material.normalMap = this.threeTexture(pick[1] as string, false);
       material.normalMap.repeat.set(2, 2);
-      material.normalScale = new THREE.Vector2(0.72, 0.72);
+      material.normalScale = new THREE.Vector2(0.42, 0.42);
     }
     // Textura fotográfica clara demais para o eclipse: tinge para a paleta.
     material.color.multiply(new THREE.Color(0x7d8492));
@@ -894,7 +881,22 @@ export class Renderer3D {
 
   /** Direção de visão da câmera no mapa (rad): o joystick é relativo a ela. */
   getCameraYaw(): number {
-    return this.camYaw;
+    return this.orbit.yaw;
+  }
+
+  /** Arrasto do jogador gira a câmera ao redor do Kael (orbital livre). */
+  orbitBy(dx: number, dy: number) {
+    this.orbit = applyOrbitDrag(this.orbit, dx, dy);
+  }
+
+  /** Pinça/roda do mouse aproxima ou afasta a câmera. */
+  zoomBy(factor: number) {
+    this.orbit = applyOrbitZoom(this.orbit, factor);
+  }
+
+  /** Toque duplo: recentraliza atrás do Kael, a pedido do jogador. */
+  recenterCamera() {
+    this.orbit = recenterOrbit(this.orbit);
   }
 
   getDiagnostics() {
@@ -922,16 +924,20 @@ export class Renderer3D {
         textures: info.memory.textures,
       },
       camera: {
-        yaw: Number(this.camYaw.toFixed(3)),
+        mode: "orbital-livre",
+        yaw: Number(this.orbit.yaw.toFixed(3)),
+        pitch: Number(this.orbit.pitch.toFixed(3)),
+        dist: Number(this.orbit.dist.toFixed(2)),
+        idleSec: Number(this.orbit.idle.toFixed(1)),
         playerAngle: Number(this.lastPlayerAngle.toFixed(3)),
         behindDiffDeg: Number((Math.abs(Math.atan2(
-          Math.sin(this.lastPlayerAngle - this.camYaw),
-          Math.cos(this.lastPlayerAngle - this.camYaw),
+          Math.sin(this.lastPlayerAngle - this.orbit.yaw),
+          Math.cos(this.lastPlayerAngle - this.orbit.yaw),
         )) * 180 / Math.PI).toFixed(1)),
       },
       shadowMapSize: this.sun.shadow.mapSize.x,
       postProcessing: this.composer ? ["RenderPass", "UnrealBloomPass", "FilmGradePass", "OutputPass"] : ["DirectRender+CSSGrade"],
-      techniques12: ["ruido-procedural-oitavas","normal-maps-relevo","roughness-contraste","ao-contato","ceu-hdri-eclipse","sombras-suaves-longas","reflexo-planar-pocas","dispersao-nevoa","particulas-passo-dash-brasas","volumetrica-fachos","motion-blur-sutil-rastro","color-grade-filme-vinheta"],
+      techniques12: ["ruido-procedural-limpo","normal-maps-suaves","roughness-contraste","ao-contato","ceu-hdri-eclipse","sombras-suaves-longas","reflexo-planar-pocas","dispersao-nevoa-leve","particulas-passo-dash-brasas","volumetrica-fachos-leves","motion-blur-sutil-rastro","color-grade-limpo-sem-granulado"],
       bloom: this.bloom ? {
         strength: this.bloom.strength,
         radius: this.bloom.radius,
@@ -943,7 +949,7 @@ export class Renderer3D {
   resize(w: number, h: number) {
     this.width = w;
     this.height = h;
-    const dprCap = this.quality === 2 ? 1.5 : this.quality === 1 ? 1.0 : 0.85;
+    const dprCap = this.quality === 2 ? 1.75 : this.quality === 1 ? 1.35 : 1.0;
     const pixelRatio = Math.min(window.devicePixelRatio || 1, dprCap);
     this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(w, h, false);
@@ -1089,15 +1095,14 @@ export class Renderer3D {
         const g = sourcePixels[p + 1] as number;
         const b = sourcePixels[p + 2] as number;
         const luminance = (r * 0.2126 + g * 0.7152 + b * 0.0722) / 255;
-        const grain = hash(x, y);
-        const fine = hash(x * 3 + 19, y * 3 + 7);
-        // O albedo contribui com relevo amplo; grão fino impede aspecto plástico.
-        heightField[i] = luminance * 0.72 + grain * 0.06 + fine * 0.03;
+        const grain = hash(Math.floor(x / 6), Math.floor(y / 6));
+        // Relevo amplo do albedo + variação em blocos largos: sem grão por pixel.
+        heightField[i] = luminance * 0.8 + grain * 0.025;
         // Neve e gelo: ligeiramente menos ásperos; húmus/vegetação: mais rugosos.
         const isCold = b > r * 1.06 && b > g * 0.98;
         const isOrganic = g > r * 1.08 && g > b * 0.82;
         const baseRoughness = isCold ? 112 : isOrganic ? 242 : 202;
-        const roughValue = clamp(baseRoughness + (grain - 0.5) * 22 + (fine - 0.5) * 8, 64, 252);
+        const roughValue = clamp(baseRoughness + (grain - 0.5) * 10, 64, 252);
         rough.data[p] = roughValue;
         rough.data[p + 1] = roughValue;
         rough.data[p + 2] = roughValue;
@@ -1118,8 +1123,8 @@ export class Renderer3D {
         const right = heightField[y * width + Math.min(width - 1, x + 1)] as number;
         const up = heightField[Math.max(0, y - 1) * width + x] as number;
         const down = heightField[Math.min(height - 1, y + 1) * width + x] as number;
-        const nx = clamp((left - right) * 1.6, -0.58, 0.58);
-        const ny = clamp((up - down) * 1.6, -0.58, 0.58);
+        const nx = clamp((left - right) * 0.85, -0.34, 0.34);
+        const ny = clamp((up - down) * 0.85, -0.34, 0.34);
         const nz = Math.sqrt(Math.max(0.08, 1 - nx * nx - ny * ny));
         normal.data[p] = Math.round((nx * 0.5 + 0.5) * 255);
         normal.data[p + 1] = Math.round((ny * 0.5 + 0.5) * 255);
@@ -1311,11 +1316,11 @@ export class Renderer3D {
             : r.id === "terras-crepusculo"
               ? ["rgba(165,124,190,0.2)", "rgba(79,60,105,0.22)", "rgba(188,143,99,0.14)"]
               : ["rgba(174,164,142,0.16)", "rgba(10,12,18,0.24)", "rgba(125,112,91,0.2)"];
-      const microCount = this.quality === 2 ? 70 : this.quality === 1 ? 45 : 24;
+      const microCount = this.quality === 2 ? 34 : this.quality === 1 ? 24 : 14;
       for (let i = 0; i < microCount; i++) {
         const bx = (r.x + rnd() * r.w) * px;
         const by = (r.y + rnd() * r.h) * py;
-        const radius = 0.6 + rnd() * 2.7;
+        const radius = 2.4 + rnd() * 5.2;
         g.fillStyle = palette[Math.floor(rnd() * palette.length)] as string;
         g.beginPath();
         g.ellipse(bx, by, radius * (0.7 + rnd()), radius * (0.35 + rnd() * 0.45), rnd() * Math.PI, 0, Math.PI * 2);
@@ -1619,8 +1624,8 @@ export class Renderer3D {
     tex.magFilter = THREE.LinearFilter;
     const detail = await this.makeGroundDetailMaps(c);
     const groundMaterial = new THREE.MeshStandardMaterial({
-      map: tex, normalMap: detail.normal, normalScale: new THREE.Vector2(0.46, 0.46),
-      roughnessMap: detail.roughness, bumpMap: detail.bump, bumpScale: 0.007,
+      map: tex, normalMap: detail.normal, normalScale: new THREE.Vector2(0.28, 0.28),
+      roughnessMap: detail.roughness, bumpMap: detail.bump, bumpScale: 0.003,
       roughness: 0.92, metalness: 0, vertexColors: true,
     });
     this.applyGroundDetail(groundMaterial);
@@ -1742,7 +1747,7 @@ export class Renderer3D {
       map: this.threeTexture(cobbleDiff),
       normalMap: this.threeTexture(cobbleNor, false),
       roughnessMap: this.threeTexture(cobbleRough, false),
-      normalScale: new THREE.Vector2(0.85, 0.85),
+      normalScale: new THREE.Vector2(0.52, 0.52),
       color: 0x7c8492, roughness: 0.94, metalness: 0,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     });
@@ -2200,7 +2205,7 @@ export class Renderer3D {
       });
       const barkMat = new THREE.MeshStandardMaterial({
         map: this.threeTexture(barkDiff), normalMap: this.threeTexture(barkNor, false),
-        normalScale: new THREE.Vector2(0.95, 0.95), roughness: 0.96,
+        normalScale: new THREE.Vector2(0.55, 0.55), roughness: 0.96,
       });
       const leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96, vertexColors: true });
       const geos: Record<string, { geo: THREE.BufferGeometry; mat: THREE.Material }> = {
@@ -2451,7 +2456,7 @@ export class Renderer3D {
       // queda suave, aceso só perto da câmera (culling no render).
       const beam = new THREE.Mesh(
         new THREE.ConeGeometry(1.55, 3.5, 20, 1, true),
-        volumetricBeamMaterial(0xff9a4d, this.quality === 2 ? 0.34 : 0.24),
+        volumetricBeamMaterial(0xff9a4d, this.quality === 2 ? 0.19 : 0.13),
       );
       beam.position.set(wx(t.x), gy(t.x, t.y) + 1.62, wz(t.y));
       beam.renderOrder = 3;
@@ -3225,7 +3230,7 @@ export class Renderer3D {
     // reciclando ao redor do jogador; perto de tocha acendem âmbar, longe
     // ficam violeta do eclipse — a luz "entra" na névoa.
     const mistTex = this.glowTexture("rgba(255,255,255,0.5)", "rgba(255,255,255,0)");
-    const mistCount = this.quality === 2 ? 30 : this.quality === 1 ? 22 : 14;
+    const mistCount = this.quality === 2 ? 18 : this.quality === 1 ? 13 : 8;
     for (let i = 0; i < mistCount; i++) {
       const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
         map: mistTex, transparent: true, opacity: 0.1, depthWrite: false,
@@ -3671,7 +3676,7 @@ export class Renderer3D {
       this.fpsN = 0;
       const applyQuality = () => {
         this.qualityChanges += 1;
-        if (this.bloom) this.bloom.strength = this.quality === 2 ? 0.38 : 0.24;
+        if (this.bloom) this.bloom.strength = this.quality === 2 ? 0.2 : 0.13;
         this.sunShadowQuality();
         this.sun.shadow.map?.dispose();
         this.sun.shadow.map = null;
@@ -3894,7 +3899,7 @@ export class Renderer3D {
           states.push({
             x: guard.x, y: guard.y, angle: guard.angle, walkPhase: guard.walkPhase,
             moving: guard.moving, guard: true,
-            alert: guard.state === "interceptando" || guard.state === "atacando", hue: 222,
+            alert: guard.state === "interceptando" || guard.state === "atacando" || guard.state === "socorrendo", hue: 222,
           });
         }
       }
@@ -4277,7 +4282,7 @@ export class Renderer3D {
       }
       const mat = sp.material as THREE.SpriteMaterial;
       mat.color.setRGB(0.42 + warm * 0.55, 0.36 + warm * 0.22, 0.62 - warm * 0.34);
-      mat.opacity = 0.07 + warm * 0.13 + Math.sin(t * 0.5 + mist.phase) * 0.02;
+      mat.opacity = 0.03 + warm * 0.055 + Math.sin(t * 0.5 + mist.phase) * 0.01;
     }
     // Ondulação das poças perto da câmera.
     for (const ripple of this.puddleRipples) {
@@ -4350,28 +4355,23 @@ export class Renderer3D {
     this.sun.position.set(px - 58, playerGround + 34, pz - 38);
     this.sun.target.position.set(px, playerGround, pz);
 
-    // --- Câmera atrás do personagem ---------------------------------------
-    // O Kael fica sempre de costas: a câmera persegue a direção dele com
-    // mola criticamente amortecida (sem salto e sem enjoo), então ao virar
-    // para qualquer lado a vista gira junto e mostra o mapa à frente dele
-    // — e os mobs em volta. O joystick é relativo a esta câmera (App.tsx).
+    // --- Câmera orbital livre ---------------------------------------------
+    // O ângulo é do jogador (arrasto/pinça no App.tsx): virar o Kael não
+    // gira a vista nem trava nada. Só a tendência leve após andar sem
+    // mexer nela, ou o recentralizar do toque duplo, movem o yaw sozinhos.
     const portrait = this.height > this.width;
     this.lastPlayerAngle = game.angle;
     if (!this.camYawInit) {
-      this.camYaw = game.angle;
-      this.camYawVel = 0;
+      this.orbit = newOrbitState(game.angle);
       this.camYawInit = true;
     } else {
-      const inCombat = view.swingTimer > 0 || view.specialTimer > 0;
-      const omega = game.dead ? 1.4 : moveAmt > 0.15 ? 5.2 : inCombat ? 3.0 : 2.4;
-      const next = stepCameraYaw({ yaw: this.camYaw, vel: this.camYawVel }, game.angle, dt, omega);
-      this.camYaw = next.yaw;
-      this.camYawVel = next.vel;
+      this.orbit = stepOrbitCamera(this.orbit, game.angle, moveAmt > 0.15 && !game.dead, dt);
     }
-    const fwdX = Math.cos(this.camYaw);
-    const fwdZ = Math.sin(this.camYaw);
-    const rightX = -Math.sin(this.camYaw);
-    const rightZ = Math.cos(this.camYaw);
+    const camYaw = this.orbit.yaw;
+    const fwdX = Math.cos(camYaw);
+    const fwdZ = Math.sin(camYaw);
+    const rightX = -Math.sin(camYaw);
+    const rightZ = Math.cos(camYaw);
     if (this.skyDome) this.skyDome.position.set(px, 0, pz);
     if (this.eclipse) {
       // Eclipse fixo a noroeste no céu: entra e sai da vista ao girar.
@@ -4380,19 +4380,21 @@ export class Renderer3D {
     }
 
     const bossNear = game.bossActive();
-    const camDist = lerp(portrait ? 8.5 : 7.8, 4.9, this.camInterior) + (bossNear ? 0.9 : 0);
-    const camH = lerp(portrait ? 4.45 : 3.7, 3.5, this.camInterior);
-    const desired = this.camDesired.set(px + fwdX * 0.35, playerGround + 1.3, pz + fwdZ * 0.35);
+    // Distância/elevação vêm do orbital do jogador; interior aproxima e o
+    // chefão afasta um pouco, sem tomar o ângulo dele.
+    const orbitDist = this.orbit.dist * (portrait ? 1.08 : 1) * lerp(1, 0.62, this.camInterior)
+      + (bossNear ? 0.7 : 0);
+    const camDist = Math.cos(this.orbit.pitch) * orbitDist;
+    const camH = 1.3 + Math.sin(this.orbit.pitch) * orbitDist;
+    const desired = this.camDesired.set(px, playerGround + 1.3, pz);
     if (!this.camInit || this.camTarget.distanceTo(desired) > 12) {
-      // Teleporte (adaga/respawn): assenta atrás dele de uma vez.
+      // Teleporte (adaga/respawn): só o alvo salta; o ângulo continua do jogador.
       this.camTarget.copy(desired);
-      this.camYaw = game.angle;
-      this.camYawVel = 0;
       this.camInit = true;
     } else {
       this.camTarget.lerp(desired, Math.min(1, dt * 7.5));
     }
-    const shoulder = portrait ? 0.42 : 0.58;
+    const shoulder = portrait ? 0.22 : 0.3;
     const baseCamX = this.camTarget.x - fwdX * camDist + rightX * shoulder;
     const baseCamZ = this.camTarget.z - fwdZ * camDist + rightZ * shoulder;
     const baseCamY = playerGround + camH;
@@ -4471,7 +4473,7 @@ export class Renderer3D {
     const camGround = gy(camX / S + WORLD_W / 2, camZ / S + WORLD_H / 2);
     const camY = Math.max(baseCamY + this.camAvoid.y + shakeY, camGround + 1.15);
     this.camera.position.set(camX, camY, camZ);
-    const lookAhead = view.dashTimer > 0 ? 3.6 : portrait ? 2.3 : 2.7;
+    const lookAhead = view.dashTimer > 0 ? 2.6 : portrait ? 1.4 : 1.7;
     this.camera.lookAt(
       this.camTarget.x + fwdX * lookAhead + rightX * 0.16,
       playerGround + 1.34,

@@ -135,9 +135,11 @@ export function App() {
   const minimapRef = useRef<HTMLCanvasElement | null>(null);
   const keysRef = useRef<Set<string>>(new Set());
   const joyRef = useRef<{ id: number; ox: number; oy: number; dx: number; dy: number } | null>(null);
-  // Joystick relativo à câmera atrás do Kael, com âncora: a direção do
-  // mundo é fixada quando o jogador aponta; enquanto ele segura o mesmo
-  // lado, a câmera gira para trás dele sem inverter o movimento.
+  // Câmera orbital: ponteiros arrastando na tela (1 = gira, 2 = pinça/zoom).
+  const orbitPointersRef = useRef(new Map<number, { x: number; y: number }>());
+  const orbitPinchRef = useRef(0);
+  // Joystick relativo à câmera orbital livre: cima é sempre para longe da
+  // câmera na tela; girar o Kael não gira a vista nem inverte o movimento.
   const inputAnchorRef = useRef<InputAnchor | null>(null);
   const [camYawUi, setCamYawUi] = useState(-Math.PI / 2);
   const [joyKnob, setJoyKnob] = useState<{ x: number; y: number } | null>(null);
@@ -773,6 +775,41 @@ export function App() {
     gameRef.current?.setMove(0, 0);
   };
 
+  // Câmera orbital livre: arrastar na tela gira ao redor do Kael, pinça
+  // (ou roda do mouse) aproxima/afasta, toque duplo recentraliza atrás dele.
+  const orbitStart = (ev: React.PointerEvent<HTMLDivElement>) => {
+    orbitPointersRef.current.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (orbitPointersRef.current.size === 2) {
+      const [a, b] = [...orbitPointersRef.current.values()];
+      if (a && b) orbitPinchRef.current = Math.hypot(a.x - b.x, a.y - b.y);
+    }
+    ev.currentTarget.setPointerCapture(ev.pointerId);
+  };
+  const orbitMove = (ev: React.PointerEvent<HTMLDivElement>) => {
+    const pointers = orbitPointersRef.current;
+    const prev = pointers.get(ev.pointerId);
+    if (!prev) return;
+    const dx = ev.clientX - prev.x;
+    const dy = ev.clientY - prev.y;
+    pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    const renderer = rendererRef.current;
+    if (!renderer) return;
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      if (a && b) {
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        if (orbitPinchRef.current > 0 && dist > 0) renderer.zoomBy(dist / orbitPinchRef.current);
+        orbitPinchRef.current = dist;
+      }
+      return;
+    }
+    renderer.orbitBy(dx, dy);
+  };
+  const orbitEnd = (ev: React.PointerEvent<HTMLDivElement>) => {
+    orbitPointersRef.current.delete(ev.pointerId);
+    if (orbitPointersRef.current.size < 2) orbitPinchRef.current = 0;
+  };
+
   const saved = saveQuery.data?.save ?? null;
   const objective = snap ? OBJECTIVES[snap.stage] : null;
 
@@ -784,7 +821,6 @@ export function App() {
         <div className="valdris-menu absolute inset-0 overflow-hidden">
           <img src={keyart} alt="Kael diante da Catedral do Eclipse" className="menu-art absolute inset-0 h-full w-full object-cover object-[58%_42%]" />
           <div className="menu-vignette absolute inset-0" />
-          <div className="menu-grain absolute inset-0" />
           <div className="relative z-10 grid h-full grid-cols-1 items-center gap-5 px-5 py-5 sm:px-10 lg:grid-cols-[minmax(0,1.15fr)_minmax(320px,440px)] lg:gap-12 lg:px-[8vw]">
             <section className="menu-brand fade-up flex min-h-0 flex-col justify-center">
               <div className="mb-4 flex items-center gap-3 text-[#d6b75c]">
@@ -826,7 +862,7 @@ export function App() {
                 <span className="menu-action-detail">Controles, combate e habilidades.</span>
               </button>
               <div className="mt-1 flex items-center justify-between border-t border-[#c7a957]/20 pt-3 text-[10px] tracking-wider text-[#9da2ae]">
-                <span>PC · WASD / J / ESPAÇO / K</span><span>TOQUE · JOYSTICK + AÇÕES</span>
+                <span>PC · WASD + ARRASTAR O MOUSE</span><span>TOQUE · JOYSTICK + ARRASTAR A TELA</span>
               </div>
             </section>
           </div>
@@ -849,8 +885,23 @@ export function App() {
           <div
             aria-hidden
             className="pointer-events-none absolute inset-0"
-            style={{ background: "radial-gradient(ellipse at 50% 42%, rgba(255,206,140,0.05) 0%, transparent 48%, rgba(4,6,13,0.58) 100%)" }}
+            style={{ background: "radial-gradient(ellipse at 50% 42%, transparent 62%, rgba(4,6,13,0.28) 100%)" }}
           />
+          {/* camada da câmera orbital: fica sob HUD/controles, então o
+              joystick e os botões continuam recebendo o toque primeiro */}
+          {rendererUi === "ready" && (
+            <div
+              role="application"
+              aria-label="Câmera orbital: arraste para girar ao redor do Kael, pinça para aproximar, toque duplo para voltar atrás dele"
+              className="absolute inset-0 z-[6] touch-none"
+              onPointerDown={orbitStart}
+              onPointerMove={orbitMove}
+              onPointerUp={orbitEnd}
+              onPointerCancel={orbitEnd}
+              onWheel={(ev) => rendererRef.current?.zoomBy(ev.deltaY < 0 ? 1.09 : 0.92)}
+              onDoubleClick={() => rendererRef.current?.recenterCamera()}
+            />
+          )}
           {rendererUi === "loading" && (
             <div className="absolute inset-0 z-40 overflow-hidden px-6 text-center">
               <img src={keyart} alt="" className="absolute inset-0 h-full w-full object-cover object-[58%_42%] opacity-70" />
@@ -1244,11 +1295,11 @@ export function App() {
                 catedral exige a Chave de Osso. O marcador dourado e o minimapa mostram o objetivo.
               </p>
               <p>
-                <strong className="text-[#f3d97b]">Celular:</strong> joystick à esquerda move e a câmera fica atrás do Kael, girando suave junto quando ele vira (empurre para baixo e ele vira para você, com a câmera acompanhando até ele ficar de costas de novo); botões à direita atacam,
+                <strong className="text-[#f3d97b]">Celular:</strong> joystick à esquerda move em relação à câmera; <b>arraste na tela</b> para girar a câmera ao redor do Kael (ela é livre — virar ele não gira a vista), pinça aproxima/afasta e toque duplo volta atrás dele; botões à direita atacam,
                 dão dash (esquiva com invencibilidade), soltam o especial quando a barra violeta enche e usam poção.
               </p>
               <p>
-                <strong className="text-[#f3d97b]">PC:</strong> WASD ou setas movem em relação à câmera atrás do Kael · <b>J</b> ataca · <b>Espaço/Shift</b>{" "}
+                <strong className="text-[#f3d97b]">PC:</strong> WASD ou setas movem em relação à câmera · arraste com o mouse para girar ao redor do Kael, roda aproxima/afasta, clique duplo volta atrás dele · <b>J</b> ataca · <b>Espaço/Shift</b>{" "}
                 dash · <b>K</b> especial · <b>Q</b> poção · <b>E</b> interagir · <b>Esc</b> pausa.
               </p>
               <p>

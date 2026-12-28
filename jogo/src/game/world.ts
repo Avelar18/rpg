@@ -777,115 +777,91 @@ export interface EnemySpawn {
 }
 
 export const ENEMY_SPAWNS: EnemySpawn[] = [
-  // Vila (início gentil)
-  { kind: "cultista", x: 1420, y: 1780, power: 0.85 },
+  // Distribuição estratégica (pedido do Luiz: menos mobs e nada de enxame):
+  // grupos pequenos de 1–3 guardando saídas, estradas, pontes, ruínas,
+  // baús e entradas — o resto do mapa respira para explorar.
+  // Arredores da vila: um vigia a oeste, a emboscada da saída leste (2 mobs)
+  // e um arqueiro vigiando a estrada sul mais adiante.
   { kind: "espectro", x: 120, y: 1510, power: 0.8 },
-  { kind: "cultista", x: 1420, y: 2320, power: 0.9 },
-  { kind: "arqueiro", x: 1350, y: 2000, power: 0.9 },
-  // Emboscada na saída leste da vila: a primeira luta acontece a poucos
-  // passos do portão, não depois de uma caminhada vazia.
+  { kind: "cultista", x: 1420, y: 1780, power: 0.85 },
   { kind: "cultista", x: 1500, y: 2060, power: 0.8 },
-  { kind: "cultista", x: 1590, y: 2190, power: 0.85 },
-  { kind: "espectro", x: 1540, y: 1930, power: 0.8 },
-  // Estrada sul
-  { kind: "cultista", x: 1650, y: 1980, power: 1 },
-  { kind: "cultista", x: 1750, y: 2140, power: 1 },
+  { kind: "espectro", x: 1590, y: 2220, power: 0.8 },
   { kind: "arqueiro", x: 1900, y: 1950, power: 1 },
-  // Cemitério
-  { kind: "cultista", x: 2250, y: 1850, power: 1.05 },
-  { kind: "cultista", x: 2450, y: 2200, power: 1.05 },
+  // Cemitério: necromante na entrada norte, arqueiro entre os túmulos,
+  // o bruto da Chave de Osso e o cavaleiro na saída leste.
+  { kind: "necromante", x: 2380, y: 1620, power: 1.1 },
   { kind: "arqueiro", x: 2600, y: 1750, power: 1.05 },
-  { kind: "cultista", x: 3200, y: 2100, power: 1.1 },
-  { kind: "arqueiro", x: 3300, y: 1850, power: 1.1 },
+  { kind: "cultista", x: 2450, y: 2200, power: 1.05 },
   { kind: "bruto", x: 3050, y: 1850, power: 1.1 }, // guarda a Chave de Osso
-  { kind: "cultista", x: 2900, y: 2350, power: 1.1 },
-  // Floresta morta
+  { kind: "cavaleiro", x: 3350, y: 2280, power: 1.15 },
+  // Floresta morta: caçador e cultista na trilha, arqueiro no alto,
+  // espectro no fundo e o bruto barrando a estrada do eclipse.
   { kind: "cultista", x: 700, y: 1150, power: 1.15 },
+  { kind: "cacador", x: 620, y: 820, power: 1.2 },
   { kind: "arqueiro", x: 1050, y: 900, power: 1.15 },
   { kind: "cultista", x: 1150, y: 650, power: 1.2 },
-  { kind: "cultista", x: 450, y: 600, power: 1.2 },
-  { kind: "arqueiro", x: 500, y: 350, power: 1.25 },
+  { kind: "espectro", x: 1320, y: 320, power: 1.25 },
   { kind: "bruto", x: 1750, y: 850, power: 1.25 },
-  { kind: "cultista", x: 1650, y: 420, power: 1.25 },
-  // Estrada do eclipse / arredores da catedral
-  { kind: "cultista", x: 2150, y: 700, power: 1.3 },
-  { kind: "arqueiro", x: 2450, y: 900, power: 1.3 },
+  // Catedral: necromante no caminho, cultista no portão, cavaleiro no
+  // pátio, arqueiro na nave e Malachar no altar.
+  { kind: "necromante", x: 2280, y: 980, power: 1.35 },
   { kind: "cultista", x: 2620, y: 1120, power: 1.35 },
-  { kind: "arqueiro", x: 3080, y: 1120, power: 1.35 },
-  // Dentro da catedral
-  { kind: "cultista", x: 2500, y: 950, power: 1.4 },
-  { kind: "cultista", x: 3200, y: 950, power: 1.4 },
+  { kind: "cavaleiro", x: 3180, y: 760, power: 1.4 },
   { kind: "arqueiro", x: 2850, y: 820, power: 1.4 },
   { kind: "chefao", x: 2850, y: 470, power: 1 },
-  // Charco das Lamentações: inimigos de patrulha e emboscada.
+  // Charco das Lamentações: golem na passagem norte, patrulhas espaçadas
+  // e o bruto na saída sul.
+  { kind: "golem", x: 3980, y: 980, power: 1.5 },
   { kind: "cultista", x: 3820, y: 1320, power: 1.35 },
   { kind: "arqueiro", x: 4050, y: 1840, power: 1.4 },
-  { kind: "bruto", x: 4160, y: 2700, power: 1.5 },
   { kind: "cultista", x: 3740, y: 2380, power: 1.35 },
-  { kind: "arqueiro", x: 4210, y: 680, power: 1.45 },
-  // Planalto dos Exilados: área de maior risco e recompensa.
-  { kind: "bruto", x: 2700, y: 3000, power: 1.55 },
-  { kind: "cultista", x: 1980, y: 2810, power: 1.45 },
-  { kind: "arqueiro", x: 1160, y: 3000, power: 1.45 },
+  { kind: "bruto", x: 4160, y: 2700, power: 1.5 },
+  // Planalto dos Exilados: estrada de altitude com vigias e o passo do bruto.
   { kind: "cultista", x: 520, y: 2780, power: 1.4 },
-  { kind: "cultista", x: 5200, y: 820, power: 1.45 },
-  { kind: "arqueiro", x: 5900, y: 1050, power: 1.5 },
-  { kind: "golem", x: 6500, y: 1250, power: 1.65 },
-  { kind: "cultista", x: 8100, y: 1450, power: 1.55 },
-  { kind: "arqueiro", x: 9200, y: 850, power: 1.65 },
-  { kind: "bruto", x: 5000, y: 2450, power: 1.6 },
-  { kind: "cultista", x: 6200, y: 2200, power: 1.55 },
-  { kind: "arqueiro", x: 7600, y: 2850, power: 1.65 },
-  { kind: "cultista", x: 8900, y: 2150, power: 1.7 },
-  { kind: "bruto", x: 9500, y: 2950, power: 1.8 },
-  { kind: "cultista", x: 700, y: 3850, power: 1.45 },
-  { kind: "arqueiro", x: 1450, y: 4550, power: 1.55 },
-  { kind: "bruto", x: 3000, y: 3800, power: 1.65 },
-  { kind: "cultista", x: 3600, y: 5100, power: 1.6 },
-  { kind: "arqueiro", x: 850, y: 6200, power: 1.7 },
-  { kind: "bruto", x: 2800, y: 6600, power: 1.8 },
-  { kind: "cultista", x: 5000, y: 3650, power: 1.55 },
-  { kind: "arqueiro", x: 6100, y: 4400, power: 1.65 },
-  { kind: "bruto", x: 7500, y: 3600, power: 1.7 },
-  { kind: "cultista", x: 8700, y: 4800, power: 1.75 },
-  { kind: "arqueiro", x: 9300, y: 5700, power: 1.8 },
-  { kind: "bruto", x: 6700, y: 6350, power: 1.85 },
-  { kind: "cultista", x: 4800, y: 6400, power: 1.65 },
-  { kind: "arqueiro", x: 8200, y: 6750, power: 1.9 },
-  // Patrulhas nas estradas e fronteiras; as praças permanecem como zonas seguras.
-  { kind: "cultista", x: 1620, y: 4440, power: 1.55 },
-  { kind: "arqueiro", x: 2920, y: 4520, power: 1.6 },
-  { kind: "bruto", x: 3050, y: 5200, power: 1.75 },
-  { kind: "cultista", x: 6380, y: 430, power: 1.6 },
-  { kind: "arqueiro", x: 7720, y: 420, power: 1.7 },
-  { kind: "bruto", x: 8100, y: 1050, power: 1.8 },
-  { kind: "cultista", x: 6980, y: 5220, power: 1.7 },
-  { kind: "arqueiro", x: 8350, y: 5400, power: 1.8 },
-  { kind: "bruto", x: 8700, y: 6200, power: 1.9 },
-  // Novos tipos espalhados pelas regiões (fora das zonas seguras).
-  { kind: "espectro", x: 1550, y: 2380, power: 0.95 },
-  { kind: "necromante", x: 2380, y: 1620, power: 1.1 },
-  { kind: "cavaleiro", x: 3350, y: 2280, power: 1.15 },
-  { kind: "cacador", x: 620, y: 820, power: 1.2 },
-  { kind: "espectro", x: 1320, y: 320, power: 1.25 },
-  { kind: "necromante", x: 2280, y: 980, power: 1.35 },
-  { kind: "cavaleiro", x: 3180, y: 760, power: 1.4 },
-  { kind: "golem", x: 3980, y: 980, power: 1.5 },
+  { kind: "arqueiro", x: 1160, y: 3000, power: 1.45 },
+  { kind: "cultista", x: 1980, y: 2810, power: 1.45 },
   { kind: "cacador", x: 2420, y: 2980, power: 1.5 },
+  { kind: "bruto", x: 2700, y: 3000, power: 1.55 },
+  // Estrada norte e Coroa Boreal: postos isolados nas aproximações.
+  { kind: "cultista", x: 5200, y: 820, power: 1.45 },
   { kind: "necromante", x: 5750, y: 760, power: 1.55 },
+  { kind: "cultista", x: 6380, y: 430, power: 1.6 },
+  { kind: "golem", x: 6500, y: 1250, power: 1.65 },
+  { kind: "arqueiro", x: 7720, y: 420, power: 1.7 },
   { kind: "cavaleiro", x: 8550, y: 1050, power: 1.7 },
+  { kind: "arqueiro", x: 9200, y: 850, power: 1.65 },
+  // Centro e Ermos do Leste: um guardião por cruzamento/ruína.
+  { kind: "bruto", x: 5000, y: 2450, power: 1.6 },
   { kind: "golem", x: 5850, y: 2550, power: 1.65 },
   { kind: "espectro", x: 7050, y: 2380, power: 1.65 },
+  { kind: "arqueiro", x: 7600, y: 2850, power: 1.65 },
+  { kind: "cultista", x: 8900, y: 2150, power: 1.7 },
   { kind: "cacador", x: 9250, y: 2450, power: 1.75 },
+  { kind: "bruto", x: 9500, y: 2950, power: 1.8 },
+  // Oeste e Costa das Cinzas: patrulhas raras na estrada do porto.
+  { kind: "cultista", x: 700, y: 3850, power: 1.45 },
   { kind: "necromante", x: 1650, y: 4200, power: 1.55 },
-  { kind: "cavaleiro", x: 3350, y: 4850, power: 1.65 },
+  { kind: "bruto", x: 3000, y: 3800, power: 1.65 },
+  { kind: "arqueiro", x: 2920, y: 4520, power: 1.6 },
+  { kind: "cultista", x: 3600, y: 5100, power: 1.6 },
   { kind: "golem", x: 1250, y: 5750, power: 1.75 },
+  { kind: "arqueiro", x: 850, y: 6200, power: 1.7 },
+  { kind: "bruto", x: 2800, y: 6600, power: 1.8 },
+  // Sul e Terras do Crepúsculo: guardiões de baú, estrada e aproximação.
+  { kind: "cultista", x: 5000, y: 3650, power: 1.55 },
   { kind: "espectro", x: 5200, y: 4350, power: 1.65 },
+  { kind: "bruto", x: 7500, y: 3600, power: 1.7 },
   { kind: "necromante", x: 7950, y: 4450, power: 1.8 },
-  { kind: "cavaleiro", x: 6950, y: 6100, power: 1.85 },
+  { kind: "cultista", x: 8700, y: 4800, power: 1.75 },
   { kind: "golem", x: 9050, y: 5050, power: 1.9 },
+  { kind: "arqueiro", x: 8350, y: 5400, power: 1.8 },
+  { kind: "arqueiro", x: 9300, y: 5700, power: 1.8 },
+  { kind: "cavaleiro", x: 6950, y: 6100, power: 1.85 },
   { kind: "cacador", x: 6050, y: 6650, power: 1.8 },
-  // Cripta do Arquiteto: guardiões por sala.
+  { kind: "cultista", x: 4800, y: 6400, power: 1.65 },
+  { kind: "arqueiro", x: 8200, y: 6750, power: 1.9 },
+  // Cripta do Arquiteto: caçador na estrada da entrada e um guardião por sala.
+  { kind: "cacador", x: 6180, y: 5080, power: 1.7 },
   { kind: "cultista", x: 5530, y: 4780, power: 1.75 },
   { kind: "arqueiro", x: 6270, y: 4780, power: 1.8 },
   { kind: "cavaleiro", x: 5580, y: 4380, power: 1.9 },

@@ -108,8 +108,12 @@ export interface AmbientNpc {
 export interface CityGuard {
   id: number; town: string;
   x: number; y: number; homeX: number; homeY: number; angle: number;
-  state: "patrulha" | "interceptando" | "atacando" | "voltando";
+  state: "patrulha" | "interceptando" | "atacando" | "voltando" | "socorrendo";
   targetId: number | null; attackCd: number; walkPhase: number; moving: boolean;
+  // Socorrendo o Kael fora da borda (com leash: longe demais, volta à base).
+  assisting: boolean;
+  // Tempo preso em obstáculo (para contornar deslizando e trocar de lado).
+  stuck: number;
   zoneX: number; zoneY: number; zoneR: number;
 }
 
@@ -320,7 +324,7 @@ export class Game {
         this.cityGuards.push({
           id: id++, town: city.zone.name,
           x: post.x, y: post.y, homeX: post.x, homeY: post.y, angle: post.angle,
-          state: "patrulha", targetId: null, attackCd: 0,
+          state: "patrulha", targetId: null, attackCd: 0, assisting: false, stuck: 0,
           walkPhase: this.random() * 6, moving: false,
           zoneX: city.zone.x, zoneY: city.zone.y, zoneR: city.zone.r,
         });
@@ -356,45 +360,111 @@ export class Game {
     for (const guard of this.cityGuards) {
       guard.attackCd -= dt;
       guard.moving = false;
-      // Mob ameaçando a safe: perto da borda ou tentando entrar.
-      let threat: Enemy | null = null;
-      let threatScore = Infinity;
-      for (const e of this.enemies) {
-        if (e.state === "dead" || e.state === "dormant" || e.kind === "chefao") continue;
-        const zoneDist = dist(e.x, e.y, guard.zoneX, guard.zoneY);
-        // Só ameaça de verdade: perseguindo ou colado na borda da safe.
-        const threatening = e.state === "chase" || e.state === "windup" || zoneDist < guard.zoneR + 135;
-        if (!threatening || zoneDist > guard.zoneR + 330) continue;
-        if (dist(guard.homeX, guard.homeY, e.x, e.y) > 620) continue;
-        const score = dist(guard.x, guard.y, e.x, e.y) + Math.max(0, zoneDist - guard.zoneR) * 0.35;
-        if (score < threatScore) { threatScore = score; threat = e; }
+      const playerZoneDist = dist(this.px, this.py, guard.zoneX, guard.zoneY);
+      // Leash do socorro: Kael afastou demais da cidade, o guarda volta à base.
+      if (guard.assisting && playerZoneDist > guard.zoneR + 780) {
+        guard.assisting = false;
+        guard.targetId = null;
       }
+      // Ameaça de socorro: Kael sendo atacado perto da borda (fora da safe,
+      // mas ainda ao alcance da cidade) — o guarda pode sair para ajudar.
+      let assistThreat: Enemy | null = null;
+      if (guard.assisting && guard.targetId !== null) {
+        const current = this.enemies.find((e) => e.id === guard.targetId);
+        if (current && current.state !== "dead" && current.state !== "dormant"
+          && dist(current.x, current.y, guard.zoneX, guard.zoneY) <= guard.zoneR + 860) {
+          assistThreat = current;
+        } else {
+          guard.assisting = false;
+          guard.targetId = null;
+        }
+      }
+      if (!assistThreat && !this.dead && playerZoneDist > guard.zoneR - 40
+        && playerZoneDist <= guard.zoneR + 430) {
+        let best = Infinity;
+        for (const e of this.enemies) {
+          if (e.state === "dead" || e.state === "dormant" || e.kind === "chefao") continue;
+          if (e.state !== "chase" && e.state !== "windup") continue;
+          if (dist(e.x, e.y, this.px, this.py) > 560) continue;
+          if (dist(e.x, e.y, guard.zoneX, guard.zoneY) > guard.zoneR + 600) continue;
+          const score = dist(guard.homeX, guard.homeY, e.x, e.y);
+          if (score < best) { best = score; assistThreat = e; }
+        }
+        if (assistThreat && best > 820) assistThreat = null;
+        if (assistThreat) {
+          // Só os 3 guardas mais perto do posto saem; a cidade não fica vazia.
+          const closer = this.cityGuards.filter((other) => other !== guard
+            && other.zoneX === guard.zoneX && other.zoneY === guard.zoneY
+            && dist(other.homeX, other.homeY, assistThreat!.x, assistThreat!.y) < best).length;
+          if (closer >= 3) assistThreat = null;
+        }
+      }
+      // Mob ameaçando a safe: perto da borda ou tentando entrar.
+      let threat: Enemy | null = assistThreat;
+      let threatScore = assistThreat ? 0 : Infinity;
+      if (!threat) {
+        for (const e of this.enemies) {
+          if (e.state === "dead" || e.state === "dormant" || e.kind === "chefao") continue;
+          const zoneDist = dist(e.x, e.y, guard.zoneX, guard.zoneY);
+          const threatening = e.state === "chase" || e.state === "windup" || zoneDist < guard.zoneR + 135;
+          if (!threatening || zoneDist > guard.zoneR + 330) continue;
+          if (dist(guard.homeX, guard.homeY, e.x, e.y) > 620) continue;
+          const score = dist(guard.x, guard.y, e.x, e.y) + Math.max(0, zoneDist - guard.zoneR) * 0.35;
+          if (score < threatScore) { threatScore = score; threat = e; }
+        }
+      }
+      const moveGuard = (tx: number, ty: number, speed: number) => {
+        const td = dist(guard.x, guard.y, tx, ty);
+        if (td <= 10) return;
+        const a = Math.atan2(ty - guard.y, tx - guard.x);
+        const beforeX = guard.x, beforeY = guard.y;
+        guard.x += Math.cos(a) * Math.min(td, speed * dt);
+        guard.y += Math.sin(a) * Math.min(td, speed * dt);
+        this.collide(guard, 17);
+        // Contorna casa/muro deslizando de lado em vez de travar; se ficar
+        // preso, troca o lado do desvio até achar a passagem.
+        if (Math.hypot(guard.x - beforeX, guard.y - beforeY) < speed * dt * 0.35) {
+          guard.stuck += dt;
+          // Lado do desvio: o que aproxima do destino; preso por muito
+          // tempo num bolso entre obstáculos, tenta o outro lado.
+          const step = speed * 1.05 * dt;
+          const candA = { x: guard.x + Math.cos(a + Math.PI / 2) * step, y: guard.y + Math.sin(a + Math.PI / 2) * step };
+          const candB = { x: guard.x + Math.cos(a - Math.PI / 2) * step, y: guard.y + Math.sin(a - Math.PI / 2) * step };
+          let side = dist(candA.x, candA.y, tx, ty) <= dist(candB.x, candB.y, tx, ty) ? 1 : -1;
+          if (guard.stuck > 1.8) side = -side;
+          guard.x += Math.cos(a + side * Math.PI / 2) * step;
+          guard.y += Math.sin(a + side * Math.PI / 2) * step;
+          this.collide(guard, 17);
+        } else {
+          guard.stuck = 0;
+        }
+        guard.moving = true;
+      };
       if (threat && threatScore < 760) {
+        const assisting = threat === assistThreat;
+        if (assisting && !guard.assisting) {
+          this.floater(guard.x, guard.y - 52, "Guarda: segura, Kael!", "#f3d97b", 15);
+        }
+        guard.assisting = assisting;
         guard.targetId = threat.id;
         const d = dist(guard.x, guard.y, threat.x, threat.y);
         guard.angle = this.turnToward(guard.angle, Math.atan2(threat.y - guard.y, threat.x - guard.x), dt, 8);
-        if (d > 128) {
-          guard.state = "interceptando";
-          // Intercepta na borda: nunca abandona a cidade atrás do mob.
-          const ux = (threat.x - guard.zoneX) / Math.max(1, dist(threat.x, threat.y, guard.zoneX, guard.zoneY));
-          const uy = (threat.y - guard.zoneY) / Math.max(1, dist(threat.x, threat.y, guard.zoneX, guard.zoneY));
-          const sideOffset = guard.id % 2 === 0 ? 58 : -58;
-          const tx = guard.zoneX + ux * (guard.zoneR - 18) - uy * sideOffset;
-          const ty = guard.zoneY + uy * (guard.zoneR - 18) + ux * sideOffset;
-          const td = dist(guard.x, guard.y, tx, ty);
-          if (td > 18) {
-            const a = Math.atan2(ty - guard.y, tx - guard.x);
-            const beforeX = guard.x, beforeY = guard.y;
-            guard.x += Math.cos(a) * Math.min(td, 238 * dt);
-            guard.y += Math.sin(a) * Math.min(td, 238 * dt);
-            this.collide(guard, 17);
-            // Contorna casa/muro deslizando de lado em vez de travar.
-            if (Math.hypot(guard.x - beforeX, guard.y - beforeY) < 238 * dt * 0.35) {
-              const side = guard.id % 2 === 0 ? 1 : -1;
-              guard.x += Math.cos(a + side * Math.PI / 2) * 190 * dt;
-              guard.y += Math.sin(a + side * Math.PI / 2) * 190 * dt;
-            }
-            guard.moving = true;
+        const reach = assisting ? 104 : 128;
+        if (d > reach) {
+          if (assisting) {
+            // Socorro: sai da cidade e vai direto no mob que ataca o Kael.
+            guard.state = "socorrendo";
+            moveGuard(threat.x, threat.y, 278);
+          } else {
+            guard.state = "interceptando";
+            // Intercepta na borda da safe.
+            const zoneDist = Math.max(1, dist(threat.x, threat.y, guard.zoneX, guard.zoneY));
+            const ux = (threat.x - guard.zoneX) / zoneDist;
+            const uy = (threat.y - guard.zoneY) / zoneDist;
+            const sideOffset = guard.id % 2 === 0 ? 58 : -58;
+            const tx = guard.zoneX + ux * (guard.zoneR - 18) - uy * sideOffset;
+            const ty = guard.zoneY + uy * (guard.zoneR - 18) + ux * sideOffset;
+            if (dist(guard.x, guard.y, tx, ty) > 18) moveGuard(tx, ty, 238);
           }
         } else {
           guard.state = "atacando";
@@ -409,18 +479,21 @@ export class Game {
             this.floater(threat.x, threat.y - threat.radius - 18, "Guarda: recue!", "#f3d97b", 15);
             this.burst(threat.x, threat.y, 8, "#f3d97b", 170);
             this.onEvent({ type: "sound", name: "hit" });
-            if (threat.hp <= 0 && threat.state !== "dead") this.killEnemy(threat);
+            if (threat.hp <= 0 && threat.state !== "dead") {
+              guard.assisting = false;
+              guard.targetId = null;
+              this.killEnemy(threat);
+            }
           }
         }
       } else {
+        guard.assisting = false;
         guard.targetId = null;
         const d = dist(guard.x, guard.y, guard.homeX, guard.homeY);
         if (d > 24) {
           guard.state = "voltando";
           guard.angle = this.turnToward(guard.angle, Math.atan2(guard.homeY - guard.y, guard.homeX - guard.x), dt, 6);
-          guard.x += Math.cos(guard.angle) * Math.min(d, 150 * dt);
-          guard.y += Math.sin(guard.angle) * Math.min(d, 150 * dt);
-          guard.moving = true;
+          moveGuard(guard.homeX, guard.homeY, 218);
         } else {
           guard.state = "patrulha";
           // Patrulha curta ao redor do posto, olhando para fora da cidade.
@@ -428,22 +501,21 @@ export class Game {
           const outward = Math.atan2(guard.homeY - guard.zoneY, guard.homeX - guard.zoneX);
           const tx = guard.homeX + Math.cos(outward + Math.PI / 2) * sway;
           const ty = guard.homeY + Math.sin(outward + Math.PI / 2) * sway;
-          const td = dist(guard.x, guard.y, tx, ty);
-          if (td > 8) {
-            guard.x += ((tx - guard.x) / td) * Math.min(td, 58 * dt);
-            guard.y += ((ty - guard.y) / td) * Math.min(td, 58 * dt);
-            guard.moving = true;
-          }
+          if (dist(guard.x, guard.y, tx, ty) > 8) moveGuard(tx, ty, 58);
           guard.angle = this.turnToward(guard.angle, outward + Math.sin(this.time * 0.3 + guard.id) * 0.35, dt, 3.5);
         }
       }
       if (guard.moving) guard.walkPhase += dt * 9;
       this.collide(guard, 17);
-      // Guarda nunca sai da safe zone.
+      // Leash absoluto: socorrendo, o guarda pode sair até bem além da borda;
+      // patrulhando/interceptando, fica na cidade e na beira dela.
+      const maxZoneDist = guard.state === "socorrendo" || guard.state === "atacando" || guard.state === "voltando"
+        ? guard.zoneR + 860
+        : guard.zoneR + 170;
       const zd = dist(guard.x, guard.y, guard.zoneX, guard.zoneY);
-      if (zd > guard.zoneR - 14) {
-        guard.x = guard.zoneX + ((guard.x - guard.zoneX) / zd) * (guard.zoneR - 14);
-        guard.y = guard.zoneY + ((guard.y - guard.zoneY) / zd) * (guard.zoneR - 14);
+      if (zd > maxZoneDist) {
+        guard.x = guard.zoneX + ((guard.x - guard.zoneX) / zd) * maxZoneDist;
+        guard.y = guard.zoneY + ((guard.y - guard.zoneY) / zd) * maxZoneDist;
       }
     }
   }
@@ -688,8 +760,8 @@ export class Game {
   afterPrisioneiro(libertou: boolean) {
     if (libertou) {
       // A floresta acorda: cultistas surgem ao redor.
-      for (let i = 0; i < 3; i++) {
-        const a = (i / 3) * Math.PI * 2 + 0.6;
+      for (let i = 0; i < 2; i++) {
+        const a = (i / 2) * Math.PI * 2 + 0.6;
         const e = this.makeEnemy("cultista", NPCS.prisioneiro.x + Math.cos(a) * 260, NPCS.prisioneiro.y + Math.sin(a) * 260, 1.2);
         e.state = "chase";
         this.enemies.push(e);
@@ -1338,7 +1410,7 @@ export class Game {
         continue;
       }
       const dPlayer = dist(e.x, e.y, this.px, this.py);
-      const aggroRange = e.kind === "chefao" ? 620 : e.kind === "arqueiro" || e.kind === "cacador" || e.kind === "necromante" ? 540 : e.kind === "espectro" ? 520 : 470;
+      const aggroRange = e.kind === "chefao" ? 620 : e.kind === "arqueiro" || e.kind === "cacador" || e.kind === "necromante" ? 500 : e.kind === "espectro" ? 480 : 430;
       // Zona segura: mob nunca fica dentro da cidade. Se um empurrão ou
       // patrulha o colocar lá dentro, ele é devolvido para a borda e
       // desiste da perseguição.
@@ -1415,7 +1487,7 @@ export class Game {
           e.state = "chase";
           for (const ally of this.enemies) {
             if (ally !== e && (ally.state === "idle" || ally.state === "return")
-              && dist(ally.x, ally.y, e.x, e.y) < 340) ally.state = "chase";
+              && dist(ally.x, ally.y, e.x, e.y) < 250) ally.state = "chase";
           }
         }
       } else if (e.state === "return") {
@@ -2291,7 +2363,7 @@ export class Game {
               h = Math.imul(h ^ (h >> 13), 1274126177);
               return ((h ^ (h >> 16)) % 1000) / 1000;
             };
-            const v = cell(64) * 0.5 + cell(16) * 0.32 + cell(4) * 0.18;
+            const v = cell(64) * 0.62 + cell(16) * 0.38;
             const g = 52 + Math.floor(v * 168);
             const i = (py * 512 + px) * 4;
             img.data[i] = g;
@@ -2316,7 +2388,7 @@ export class Game {
           tctx.fill();
         }
         // grão grosso: pedrinhas claras e escuras com ponto de luz
-        for (let i = 0; i < 500; i++) {
+        for (let i = 0; i < 130; i++) {
           const x = rnd() * 512;
           const y = rnd() * 512;
           const r = 1 + rnd() * 3.2;
@@ -2330,11 +2402,11 @@ export class Game {
     }
     if (this.noisePattern) {
       ctx.save();
-      ctx.globalAlpha = 0.07;
+      ctx.globalAlpha = 0.035;
       ctx.globalCompositeOperation = "overlay";
       ctx.fillStyle = this.noisePattern;
       ctx.fillRect(view.x, view.y, view.w, view.h);
-      ctx.globalAlpha = 0.02;
+      ctx.globalAlpha = 0.012;
       ctx.globalCompositeOperation = "soft-light";
       ctx.fillRect(view.x + 173, view.y + 97, view.w, view.h);
       ctx.restore();

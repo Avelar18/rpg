@@ -145,7 +145,6 @@ button:focus-visible { outline: 2px solid #f3d97b; outline-offset: 3px; }
 .valdris-menu { background:#090b12; color:#eee5d3; }
 .menu-art { filter:saturate(.78) contrast(1.08) brightness(.72); transform:scale(1.025); }
 .menu-vignette { background:linear-gradient(90deg,rgba(5,7,12,.96) 0%,rgba(5,7,12,.78) 34%,rgba(5,7,12,.26) 68%,rgba(5,7,12,.68) 100%),linear-gradient(0deg,rgba(4,5,9,.92),transparent 48%); }
-.menu-grain { opacity:.025; pointer-events:none; background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.22'/%3E%3C/svg%3E"); mix-blend-mode:soft-light; }
 .menu-sigil { display:grid; place-items:center; width:42px; height:42px; border:1px solid rgba(214,183,92,.55); transform:rotate(45deg); }
 .menu-sigil svg { width:30px; height:30px; transform:rotate(-45deg); fill:none; stroke:#e1c46d; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
 .menu-title { letter-spacing:-.045em; text-shadow:0 8px 32px rgba(0,0,0,.75); }
@@ -654,18 +653,14 @@ button:focus-visible { outline: 2px solid #f3d97b; outline-offset: 3px; }
   .game-controls { transform:scale(.82); transform-origin:bottom center; }
 }
 
-.pb-safe { padding-bottom: env(safe-area-inset-bottom); }
-.pt-safe { padding-top: env(safe-area-inset-top); }
-
-/* Correção de cor de filme (técnica 12) em todos os perfis, inclusive o
-   celular sem composer: vinheta + véu quente do fim de tarde em cima e
-   sombra fria embaixo. Só sobre o mundo — HUD e controles ficam acima. */
+/* Correção de cor limpa (técnica 12) em todos os perfis, inclusive o
+   celular sem composer: só uma vinheta bem leve nas bordas extremas —
+   sem granulado, sem véu quente ofuscando o centro. HUD/controles acima. */
 .game-root::after {
   content: "";
   position: absolute; inset: 0; z-index: 5; pointer-events: none;
   background:
-    radial-gradient(ellipse 118% 92% at 50% 44%, transparent 58%, rgba(4,3,10,.42) 100%),
-    linear-gradient(180deg, rgba(255,140,60,.07), transparent 34%, transparent 72%, rgba(24,18,54,.16));
+    radial-gradient(ellipse 125% 100% at 50% 46%, transparent 68%, rgba(4,3,10,.22) 100%);
   mix-blend-mode: normal;
 }
 .game-root .hud-layout, .game-root .game-controls { position: relative; z-index: 10; }
