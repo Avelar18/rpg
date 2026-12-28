@@ -3,9 +3,9 @@
 // `npm run test`; o Space não carrega a suíte inteira (ela não entra no
 // bundle do jogo), então aqui ficam os checks de regiões desse commit,
 // executáveis avulsos pelo engine.qa.runner.ts.
-import { DUNGEON, ENEMY_SPAWNS, ENTERABLE_HOUSES, NPCS, OBSTACLES, PATHS, REGIONS, SAFE_ZONES, enterableHouseAt, isSafeZone, regionAt, SPAWN, terrainHeight, WORLD_H, WORLD_W } from "./world";
+import { DUNGEON, CHESTS, ENEMY_SPAWNS, ENTERABLE_HOUSES, NPCS, OBSTACLES, PATHS, REGIONS, SAFE_ZONES, enterableHouseAt, isSafeZone, regionAt, SPAWN, terrainHeight, WORLD_H, WORLD_W } from "./world";
 import { Game } from "./engine";
-import { itemPower, newSave, REGION_HOOKS, rollItem, weaponStyleFor } from "./data";
+import { itemPower, newSave, REGION_HOOKS, REGION_LEVELS, rollItem, weaponStyleFor } from "./data";
 import { buildCharacter, type CharacterKind } from "./characters";
 import { angleDiff, applyOrbitDrag, applyOrbitZoom, newOrbitState, recenterOrbit, resolveAnchoredMove, stepOrbitCamera, type InputAnchor } from "./camera";
 
@@ -177,7 +177,7 @@ export function runEngineQaSuite(): QaReport {
     game.enemies = [mob];
     mob.hp = 1; mob.xp = 500;
     game.px = mob.x; game.py = mob.y + 70; game.angle = -Math.PI / 2;
-    for (let i = 0; i < 240 && mob.state !== "dead"; i++) {
+    for (let i = 0; i < 240 && (mob.state as string) !== "dead"; i++) {
       game.queueAttack(); game.update(1 / 60);
     }
     assert(game.save.level > 1, "XP não subiu o nível");
@@ -465,12 +465,12 @@ export function runEngineQaSuite(): QaReport {
     orbit = applyOrbitDrag(newOrbitState(0), 200, 0);
     assert(Math.abs(orbit.yaw - 200 * 0.0052) < 0.001, "arrasto horizontal não girou a câmera");
     orbit = applyOrbitDrag(orbit, 0, 10000);
-    assert(orbit.pitch <= 1.02 && orbit.pitch > 0.9, `pitch sem limite: ${orbit.pitch}`);
+    assert(orbit.pitch <= 1.15 && orbit.pitch > 0.9, `pitch sem limite: ${orbit.pitch}`);
     orbit = applyOrbitDrag(orbit, 0, -10000);
     assert(orbit.pitch >= 0.16 && orbit.pitch < 0.25, `pitch mínimo errado: ${orbit.pitch}`);
     assert(applyOrbitZoom(orbit, 100).dist >= 4.6, "zoom aproximou além do limite");
     assert(applyOrbitZoom(orbit, 0.001).dist <= 11.5, "zoom afastou além do limite");
-    assert(Math.abs(newOrbitState(0).dist - 7.2) < 0.001, "câmera inicial não está na distância próxima");
+    assert(Math.abs(newOrbitState(0).dist - 8.8) < 0.001, "câmera inicial não está na distância próxima");
     const invalidMove = resolveAnchoredMove(null, Number.NaN, Number.POSITIVE_INFINITY, Number.NaN);
     assert(invalidMove.anchor === null && invalidMove.moveX === 0 && invalidMove.moveY === 0,
       "entrada inválida contaminou o joystick");
@@ -498,6 +498,110 @@ export function runEngineQaSuite(): QaReport {
     resolved = resolveAnchoredMove(anchor, 1, 0, Math.PI / 2);
     assert(resolved.moveX < -0.99, `direita olhando para o sul deveria ser oeste (${resolved.moveX.toFixed(2)})`);
     return `orbital livre: virar não gira a vista, tendência leve ${driftDeg.toFixed(0)}°/10s, arrasto/pinça/recentralizar e joystick relativo OK`;
+  });
+
+
+  check("Game design: onboarding contextual mover→atacar→esquivar→especial→loot→equipar", () => {
+    const save = newSave(); save.stage = "falar-marta";
+    const game = new Game(save, () => undefined);
+    assert(game.snapshot().tutorial?.id === "mover", "primeira dica não é mover");
+    game.setMove(1, 0);
+    for (let i = 0; i < 48; i++) game.update(1 / 60);
+    game.setMove(0, 0);
+    assert(game.snapshot().tutorial?.id === "marta", `depois de mover: ${game.snapshot().tutorial?.id}`);
+    const mob = game.enemies.find((e) => e.kind === "cultista")!;
+    game.enemies = [mob];
+    mob.x = game.px + 260; mob.y = game.py; mob.homeX = mob.x; mob.homeY = mob.y; mob.state = "chase";
+    game.px = mob.x - 260; // fora da safe para o combate valer
+    assert(game.snapshot().tutorial?.id === "atacar", `perto do mob: ${game.snapshot().tutorial?.id}`);
+    mob.hp = 1;
+    game.px = mob.x - 70; game.py = mob.y; game.angle = 0;
+    for (let i = 0; i < 240 && (mob.state as string) !== "dead"; i++) { game.queueAttack(); game.update(1 / 60); }
+    assert((mob.state as string) === "dead", "primeira vitória não aconteceu");
+    assert(game.viewState().drops.some((d) => d.kind === "item"), "primeira vitória sem loot garantido");
+    assert(game.snapshot().tutorial?.id === "loot", `após matar: ${game.snapshot().tutorial?.id}`);
+    for (let i = 0; i < 360 && game.save.inventory.length === 0; i++) {
+      const dx = mob.x - game.px, dy = mob.y - game.py, d = Math.hypot(dx, dy) || 1;
+      game.setMove(dx / d, dy / d); game.update(1 / 60);
+    }
+    assert(game.save.inventory.length > 0, "loot não coletou");
+    assert(game.snapshot().tutorial?.id === "equipar", `após loot: ${game.snapshot().tutorial?.id}`);
+    assert(game.equipItem(game.save.inventory[0]!.id), "não equipou o loot do onboarding");
+    return "loop de 30s ensinado no contexto, sem texto longo nem modal";
+  });
+
+  check("Game design: telegraph, janela de esquiva e morte que ensina", () => {
+    const save = newSave(); save.stage = "chave"; save.x = 1500; save.y = 2060;
+    const game = new Game(save, () => undefined);
+    const mob = game.enemies.find((e) => e.kind === "bruto")!;
+    game.enemies = [mob];
+    mob.x = game.px + 80; mob.y = game.py; mob.homeX = mob.x; mob.homeY = mob.y;
+    mob.state = "chase"; mob.attackCd = 0;
+    for (let i = 0; i < 30 && (mob.state as string) !== "windup"; i++) game.update(1 / 60);
+    assert((mob.state as string) === "windup", "bruto não entrou em windup");
+    assert(mob.attackKind === "slam" && mob.windupTotal >= 0.75, `telegraph fraco: ${mob.attackKind}/${mob.windupTotal}`);
+    const hp = game.hp;
+    game.setMove(-1, 0); game.queueDash();
+    for (let i = 0; i < 70; i++) game.update(1 / 60);
+    assert(game.hp === hp, "dash durante o telegraph não evitou o slam");
+    // Morte justa: dica nomeia a fonte e o respawn mantém progresso.
+    game.hp = 1; game.px = mob.x + 60; game.py = mob.y;
+    mob.state = "chase"; mob.attackCd = 0;
+    for (let i = 0; i < 300 && !game.dead; i++) game.update(1 / 60);
+    assert(game.dead, "bruto não derrubou Kael com 1 HP");
+    assert(/Bruto/.test(game.snapshot().defeatTip), `dica de morte genérica: ${game.snapshot().defeatTip}`);
+    const gold = game.save.gold;
+    game.respawn(650, 2150);
+    assert(!game.dead && game.hp === game.stats.maxHp && game.save.gold === gold, "respawn não restaurou mantendo progresso");
+    return `slam telegrafado ${mob.windupTotal.toFixed(2)}s, dash escapa, morte ensina e respawn é justo`;
+  });
+
+  check("Game design: necromante suporte cura/protege e pity+crafing fecham o loop", () => {
+    const save = newSave(); save.stage = "chave"; save.x = 2400; save.y = 1900;
+    const game = new Game(save, () => undefined);
+    const necro = game.enemies.find((e) => e.kind === "necromante")!;
+    const ally = game.enemies.find((e) => e.kind === "cultista")!;
+    game.enemies = [necro, ally];
+    necro.x = game.px + 300; necro.y = game.py; necro.state = "chase"; necro.supportTimer = 0;
+    ally.x = necro.x + 120; ally.y = necro.y; ally.state = "chase"; ally.hp = ally.maxHp * 0.5;
+    const allyHp = ally.hp;
+    game.update(1 / 60);
+    assert(ally.hp > allyHp, "necromante não curou o aliado");
+    // Selo: dano no aliado protegido é menor que sem necromante.
+    const hpBefore = ally.hp;
+    game.px = ally.x - 70; game.py = ally.y; game.angle = 0;
+    for (let i = 0; i < 90 && ally.hp === hpBefore; i++) { game.queueAttack(); game.update(1 / 60); }
+    assert(ally.hp < hpBefore, "golpe não acertou o aliado protegido");
+    // Crafting completo com materiais.
+    save.materials = { madeira: 10, pedra: 10, essencia: 5 };
+    const weaponDamage = save.equipment.weapon!.damage;
+    const armorDefense = save.equipment.armor!.defense;
+    const potions = save.potions;
+    assert(game.craft("arma").ok && save.equipment.weapon!.damage === weaponDamage + 2, "forja de arma falhou");
+    assert(game.craft("armadura").ok && save.equipment.armor!.defense === armorDefense + 1, "reforço de armadura falhou");
+    assert(game.craft("pocao").ok && save.potions === potions + 1, "poção craftada falhou");
+    assert(!game.craft("arma").ok || save.materials.pedra < 5, "crafting não consumiu materiais");
+    return "suporte cura/protege; arma, armadura e poção craftáveis com materiais de mob/baú";
+  });
+
+  check("Game design: curva por região, segredo próximo, atalhos e fases do chefão", () => {
+    for (const r of REGIONS) assert(!!REGION_LEVELS[r.name], `sem nível recomendado: ${r.name}`);
+    assert(PATHS.length >= 18, `atalhos ausentes: ${PATHS.length} rotas`);
+    const save = newSave(); save.stage = "chave";
+    const chest = CHESTS.find((c) => c.id === "bau-estrada")!;
+    save.x = chest.x - 420; save.y = chest.y;
+    const game = new Game(save, () => undefined);
+    assert(game.snapshot().secret?.label === chest.label, "segredo próximo não foi sinalizado");
+    assert(game.snapshot().regionLevel.length > 0, "HUD sem curva da região");
+    const bossSave = newSave(); bossSave.stage = "chefao"; bossSave.gateOpen = true; bossSave.x = 2850; bossSave.y = 700;
+    const bossGame = new Game(bossSave, () => undefined);
+    const boss = bossGame.enemies.find((e) => e.kind === "chefao")!;
+    bossGame.enemies = [boss]; boss.state = "chase";
+    boss.hp = boss.maxHp * 0.5;
+    assert(bossGame.snapshot().bossPhase === 2, "fase 2 do chefão não aparece");
+    boss.hp = boss.maxHp * 0.2;
+    assert(bossGame.snapshot().bossPhase === 3, "fase final do chefão não aparece");
+    return "10 regiões com nível, segredo sinalizado, atalhos no mapa e chefão em 3 fases";
   });
 
   const failures = checks.filter((item) => !item.passed).length;

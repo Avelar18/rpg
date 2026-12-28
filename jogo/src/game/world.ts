@@ -18,16 +18,16 @@ export interface Region {
 }
 
 export const REGIONS: Region[] = [
-  { id: "floresta", name: "Floresta Morta", x: 0, y: 0, w: 2000, h: 1400, ground: "#27402a", groundAlt: "#1c2f20" },
-  { id: "catedral", name: "Catedral do Eclipse", x: 2000, y: 0, w: 1600, h: 1400, ground: "#2b3350", groundAlt: "#20263c" },
-  { id: "vila", name: "Vila em Ruínas", x: 0, y: 1400, w: 1700, h: 1200, ground: "#3d4034", groundAlt: "#2e3128" },
-  { id: "cemiterio", name: "Cemitério dos Sem-Nome", x: 1700, y: 1400, w: 1900, h: 1200, ground: "#273d33", groundAlt: "#1d2f28" },
-  { id: "charco", name: "Charco das Lamentações", x: 3600, y: 0, w: 800, h: 3200, ground: "#23473a", groundAlt: "#1a362c" },
-  { id: "planalto", name: "Planalto dos Exilados", x: 0, y: 2600, w: 3600, h: 600, ground: "#4d3f2c", groundAlt: "#3a2f21" },
-  { id: "coroa-boreal", name: "Coroa Boreal", x: 4400, y: 0, w: 5440, h: 1800, ground: "#46586e", groundAlt: "#37485c" },
-  { id: "ermos-leste", name: "Ermos do Leste", x: 4400, y: 1800, w: 5440, h: 1400, ground: "#52402c", groundAlt: "#40311f" },
-  { id: "costa-cinzas", name: "Costa das Cinzas", x: 0, y: 3200, w: 4400, h: 3955, ground: "#37434f", groundAlt: "#2b353f" },
-  { id: "terras-crepusculo", name: "Terras do Crepúsculo", x: 4400, y: 3200, w: 5440, h: 3955, ground: "#443858", groundAlt: "#352b47" },
+  { id: "floresta", name: "Floresta Morta", x: 0, y: 0, w: 2000, h: 1400, ground: "#2e5233", groundAlt: "#213b27" },
+  { id: "catedral", name: "Catedral do Eclipse", x: 2000, y: 0, w: 1600, h: 1400, ground: "#35406b", groundAlt: "#252d4d" },
+  { id: "vila", name: "Vila em Ruínas", x: 0, y: 1400, w: 1700, h: 1200, ground: "#4a4a38", groundAlt: "#383b2e" },
+  { id: "cemiterio", name: "Cemitério dos Sem-Nome", x: 1700, y: 1400, w: 1900, h: 1200, ground: "#2f5244", groundAlt: "#243f35" },
+  { id: "charco", name: "Charco das Lamentações", x: 3600, y: 0, w: 800, h: 3200, ground: "#27604c", groundAlt: "#1d4638" },
+  { id: "planalto", name: "Planalto dos Exilados", x: 0, y: 2600, w: 3600, h: 600, ground: "#654f31", groundAlt: "#4a3a25" },
+  { id: "coroa-boreal", name: "Coroa Boreal", x: 4400, y: 0, w: 5440, h: 1800, ground: "#5b7a99", groundAlt: "#435f7d" },
+  { id: "ermos-leste", name: "Ermos do Leste", x: 4400, y: 1800, w: 5440, h: 1400, ground: "#6d5334", groundAlt: "#513d26" },
+  { id: "costa-cinzas", name: "Costa das Cinzas", x: 0, y: 3200, w: 4400, h: 3955, ground: "#45606e", groundAlt: "#334854" },
+  { id: "terras-crepusculo", name: "Terras do Crepúsculo", x: 4400, y: 3200, w: 5440, h: 3955, ground: "#5a4678", groundAlt: "#44345e" },
 ];
 
 // Poças grandes em pontos-chave: superfície lisa (rugosidade ~0) que espelha
@@ -198,6 +198,11 @@ export const PATHS: { x: number; y: number }[][] = [
   [{ x: 6500, y: 5200 }, { x: 7050, y: 5480 }, { x: 7660, y: 5660 }, { x: 8500, y: 6100 }],
   // Estrada da Cripta do Arquiteto (dungeon).
   [{ x: 6500, y: 5200 }, { x: 6180, y: 5080 }, { x: 5900, y: 4990 }],
+  // Atalhos de exploração: trilhas fora da estrada principal que recompensam
+  // sair do caminho (baú/segredo perto de cada um) e encurtam a volta.
+  [{ x: 1180, y: 1760 }, { x: 1620, y: 1580 }, { x: 2140, y: 1660 }, { x: 2620, y: 1760 }], // vila -> cemitério pelo norte
+  [{ x: 1520, y: 540 }, { x: 1960, y: 430 }, { x: 2380, y: 520 }, { x: 2720, y: 760 }], // floresta -> pátio da catedral
+  [{ x: 2240, y: 4920 }, { x: 3300, y: 5120 }, { x: 4550, y: 5200 }, { x: 5600, y: 5100 }, { x: 5900, y: 4990 }], // porto -> cripta pela costa
 ];
 
 
@@ -387,11 +392,11 @@ function buildObstacles(): Obstacle[] {
   const houses: [number, number, number, number][] = [
     [205, 1785, 180, 140],
     [185, 2195, 185, 145],
-    [355, 2460, 190, 145],
+    [235, 2540, 190, 145],
     [1025, 1645, 190, 145],
     [1270, 1975, 195, 150],
     [1175, 2395, 200, 150],
-    [775, 2490, 185, 140],
+    [930, 2560, 185, 140],
   ];
   houses.forEach(([x, y, w, h], i) => addHouse(x, y, w, h, i * 7 + 1));
   // Forja da Marta + estátua da praça

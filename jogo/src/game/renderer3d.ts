@@ -264,6 +264,21 @@ const ENEMY_TINT: Record<Enemy["kind"], number> = {
   golem: 0x9aa3b8, cacador: 0x65a30d,
 };
 
+
+// Paleta de luz/névoa por bioma (identidade visual sem custo por quadro).
+const BIOME_AMBIENCE: Record<string, { fog: number; hemi: number; ground: number; sun: number; fill: number; exposure: number }> = {
+  vila: { fog: 0x2a2233, hemi: 0xa8b6e8, ground: 0x4a3826, sun: 0xffb066, fill: 0x9b83ef, exposure: 1.18 },
+  floresta: { fog: 0x1d2b26, hemi: 0x8fc7a8, ground: 0x24351f, sun: 0xffc27d, fill: 0x6ee7b7, exposure: 1.14 },
+  cemiterio: { fog: 0x1e2e33, hemi: 0x9fd8d2, ground: 0x26332b, sun: 0xffb98a, fill: 0x67e8f9, exposure: 1.15 },
+  catedral: { fog: 0x2b2145, hemi: 0xb7a6ff, ground: 0x2c2438, sun: 0xff9d6b, fill: 0xa78bfa, exposure: 1.17 },
+  charco: { fog: 0x18332e, hemi: 0x8fe3c0, ground: 0x1e3328, sun: 0xffcf8f, fill: 0x34d399, exposure: 1.13 },
+  planalto: { fog: 0x33261f, hemi: 0xc7b299, ground: 0x4a3421, sun: 0xffa95e, fill: 0xf59e0b, exposure: 1.2 },
+  "coroa-boreal": { fog: 0x243447, hemi: 0xcfe8ff, ground: 0x3d4c5c, sun: 0xffd9a8, fill: 0x7dd3fc, exposure: 1.22 },
+  "ermos-leste": { fog: 0x36271e, hemi: 0xd8bd93, ground: 0x503a24, sun: 0xff9e57, fill: 0xfb923c, exposure: 1.19 },
+  "costa-cinzas": { fog: 0x22333d, hemi: 0xa9d6e5, ground: 0x33424a, sun: 0xffc38f, fill: 0x38bdf8, exposure: 1.16 },
+  "terras-crepusculo": { fog: 0x2e2142, hemi: 0xc4b5fd, ground: 0x382a4a, sun: 0xff8f70, fill: 0xc084fc, exposure: 1.17 },
+};
+
 export class Renderer3D {
   private renderer: THREE.WebGLRenderer;
   private composer: EffectComposer | null = null;
@@ -321,6 +336,10 @@ export class Renderer3D {
   private dashAura: THREE.Mesh | null = null;
   private seenImpacts = new WeakSet<object>();
   private dashGhosts: THREE.Mesh[] = [];
+  private hemiLight: THREE.HemisphereLight | null = null;
+  private eclipseFill: THREE.DirectionalLight | null = null;
+  private telegraphs: { group: THREE.Group; fill: THREE.Mesh; edge: THREE.Mesh }[] = [];
+  private ambienceColor = new THREE.Color(0x241d31);
   private cullTimer = 0;
   private torchTimer = 0;
   private sortedTorches: typeof TORCHES = [];
@@ -479,6 +498,7 @@ export class Renderer3D {
     }
 
     const hemi = new THREE.HemisphereLight(0xb9d8df, 0x51402d, 1.05);
+    this.hemiLight = hemi;
     this.scene.add(hemi);
     this.sun = new THREE.DirectionalLight(0xffca7a, 2.65);
     this.sunShadowQuality();
@@ -494,6 +514,7 @@ export class Renderer3D {
     // Preenchimento frio violeta do eclipse, sem sombra.
     const fill = new THREE.DirectionalLight(0x9fb7bd, 0.24);
     fill.position.set(30, 40, 20);
+    this.eclipseFill = fill;
     this.scene.add(fill);
     for (let i = 0; i < 3; i++) {
       const l = new THREE.PointLight(0xff9a4d, 0, 13, 1.8);
@@ -2295,12 +2316,6 @@ export class Renderer3D {
       { x: 7040, y: 760, tint: 0x8db7cf },
       { x: 7660, y: 5660, tint: 0xa88bc9 },
     ];
-    const residentCloth = [
-      new THREE.MeshStandardMaterial({ color: 0x5d4634, roughness: 0.92 }),
-      new THREE.MeshStandardMaterial({ color: 0x465b70, roughness: 0.9 }),
-      new THREE.MeshStandardMaterial({ color: 0x65506f, roughness: 0.92 }),
-    ];
-    const residentSkin = new THREE.MeshStandardMaterial({ color: 0x9a7964, roughness: 0.95 });
     for (const [townIndex, town] of townSpecs.entries()) {
       const sign = new THREE.Group();
       const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.8, 0.14), timber);
@@ -3381,6 +3396,30 @@ export class Renderer3D {
       this.scene.add(ghost);
       this.dashGhosts.push(ghost);
     }
+    // Telegraphs de ataque (game design): área vermelha/violeta no chão que
+    // enche durante o windup. Pool fixo de 12 — zero alocação por golpe e
+    // custo igual no celular. Setor para melee/ranged/carga, círculo p/ slam.
+    const sectorGeo = new THREE.CircleGeometry(1, 28, -0.62, 1.24);
+    sectorGeo.rotateX(-Math.PI / 2);
+    const discGeo = new THREE.CircleGeometry(1, 36);
+    discGeo.rotateX(-Math.PI / 2);
+    const edgeGeo = new THREE.RingGeometry(0.94, 1, 36);
+    edgeGeo.rotateX(-Math.PI / 2);
+    for (let i = 0; i < 12; i++) {
+      const group = new THREE.Group();
+      const fill = new THREE.Mesh(sectorGeo, new THREE.MeshBasicMaterial({
+        color: 0xdc2626, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide,
+      }));
+      const edge = new THREE.Mesh(edgeGeo, new THREE.MeshBasicMaterial({
+        color: 0xff6b5e, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide,
+      }));
+      fill.renderOrder = 3; edge.renderOrder = 4;
+      fill.userData.sectorGeo = sectorGeo; fill.userData.discGeo = discGeo;
+      group.add(fill, edge);
+      group.visible = false;
+      this.scene.add(group);
+      this.telegraphs.push({ group, fill, edge });
+    }
     // Textos flutuantes (dano, ouro) como sprites.
     for (let i = 0; i < 24; i++) {
       const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false }));
@@ -3759,17 +3798,17 @@ export class Renderer3D {
       else this.playerFill.color.setHex(view.specialTimer > 0 ? 0xb79aff : 0x9b9fe8);
     }
     if (this.dashAura) {
-      const activeAura = view.dashTimer > 0 || view.specialTimer > 0;
+      const activeAura = view.dashTimer > 0 || view.specialTimer > 0 || view.levelUpTimer > 0;
       this.dashAura.visible = activeAura;
       if (activeAura) {
         const pulse = 1 + Math.sin(t * 24) * 0.08;
-        const scale = (view.specialTimer > 0 ? 2.35 : 1.7) * pulse;
+        const scale = (view.levelUpTimer > 0 ? 2.8 : view.specialTimer > 0 ? 2.35 : 1.7) * pulse;
         this.dashAura.position.set(px, playerGround + 0.075, pz);
         this.dashAura.scale.setScalar(scale);
         this.dashAura.rotation.z = t * (view.specialTimer > 0 ? 2.2 : 1.35);
         const auraMat = this.dashAura.material as THREE.MeshBasicMaterial;
-        auraMat.color.setHex(view.specialTimer > 0 ? 0xb69aff : 0x8b9cff);
-        auraMat.opacity = view.specialTimer > 0 ? 0.34 : 0.24;
+        auraMat.color.setHex(view.levelUpTimer > 0 ? 0xf3d97b : view.specialTimer > 0 ? 0xb69aff : 0x8b9cff);
+        auraMat.opacity = view.levelUpTimer > 0 ? 0.5 : view.specialTimer > 0 ? 0.34 : 0.24;
       }
     }
     kael.root.visible = game.dead || view.iframes <= 0 || Math.floor(t * 16) % 2 === 0;
@@ -3934,6 +3973,57 @@ export class Renderer3D {
       });
     }
 
+    // Identidade visual por bioma: névoa/luz deslizam para a paleta da
+    // região (transição suave, imagem limpa, sem granulado nem véu).
+    {
+      const regionId = regionAt(game.px, game.py).id;
+      const target = BIOME_AMBIENCE[regionId] ?? BIOME_AMBIENCE.vila!;
+      const k = Math.min(1, dt * 1.6);
+      this.ambienceColor.setHex(target.fog);
+      if (this.scene.fog instanceof THREE.FogExp2) this.scene.fog.color.lerp(this.ambienceColor, k);
+      if (this.scene.background instanceof THREE.Color) this.scene.background.lerp(this.ambienceColor, k);
+      if (this.hemiLight) {
+        this.hemiLight.color.lerp(this.ambienceColor.setHex(target.hemi), k);
+        this.hemiLight.groundColor.lerp(this.ambienceColor.setHex(target.ground), k);
+      }
+      this.sun.color.lerp(this.ambienceColor.setHex(target.sun), k);
+      if (this.eclipseFill) this.eclipseFill.color.lerp(this.ambienceColor.setHex(target.fill), k);
+      this.renderer.toneMappingExposure = lerp(this.renderer.toneMappingExposure, target.exposure, k);
+    }
+    // Telegraphs: mostra exatamente onde o golpe vai cair e quanto falta.
+    {
+      let slot = 0;
+      for (const e of game.enemies) {
+        if (slot >= this.telegraphs.length) break;
+        if (e.state !== "windup") continue;
+        const d = Math.hypot(wx(e.x) - px, wz(e.y) - pz);
+        if (d > 34) continue;
+        const entry = this.telegraphs[slot++]!;
+        const progress = clamp(1 - e.timer / Math.max(0.05, e.windupTotal), 0, 1);
+        const ranged = e.attackKind === "ranged";
+        const slam = e.attackKind === "slam" || e.attackKind === "radial";
+        const radius = e.kind === "chefao" ? (e.attackKind === "radial" ? 7.5 : 4.8)
+          : e.kind === "golem" ? 4.0 : e.kind === "bruto" ? 3.5
+          : ranged ? 8.5 : e.kind === "cavaleiro" ? 2.9 : 2.45;
+        entry.group.visible = true;
+        entry.group.position.set(wx(e.x), gy(e.x, e.y) + 0.07, wz(e.y));
+        entry.group.rotation.y = Math.atan2(Math.cos(e.angle), Math.sin(e.angle)) - Math.PI / 2;
+        entry.fill.geometry = (slam ? entry.fill.userData.discGeo : entry.fill.userData.sectorGeo) as THREE.BufferGeometry;
+        const fillScale = radius * (0.25 + 0.75 * progress);
+        entry.fill.scale.set(fillScale, 1, fillScale);
+        entry.edge.scale.set(radius, 1, radius);
+        entry.edge.visible = slam;
+        const fillMat = entry.fill.material as THREE.MeshBasicMaterial;
+        const edgeMat = entry.edge.material as THREE.MeshBasicMaterial;
+        const color = e.kind === "necromante" || e.kind === "chefao" ? 0x8b5cf6 : 0xdc2626;
+        fillMat.color.setHex(color);
+        edgeMat.color.setHex(progress > 0.78 ? 0xffffff : color);
+        fillMat.opacity = 0.16 + progress * 0.3;
+        edgeMat.opacity = 0.45 + progress * 0.5;
+      }
+      for (; slot < this.telegraphs.length; slot++) this.telegraphs[slot]!.group.visible = false;
+    }
+
     // --- Inimigos
     const aliveIds = new Set<number>();
     for (const e of game.enemies) {
@@ -4036,7 +4126,7 @@ export class Renderer3D {
       rig.root.rotation.y = this.faceAngle(rig, eFacing, dt, 10);
       rig.root.rotation.x = -easeOut(rig.deadT) * Math.PI * 0.47;
       const moving = e.state === "chase" || e.state === "return";
-      const windupTotal = e.kind === "golem" ? 0.9 : e.kind === "bruto" ? 0.75 : e.kind === "necromante" ? 0.65 : e.kind === "arqueiro" ? 0.55 : e.kind === "chefao" || e.kind === "cavaleiro" ? 0.55 : e.kind === "cacador" ? 0.42 : e.kind === "espectro" ? 0.24 : 0.38;
+      const windupTotal = Math.max(0.05, e.windupTotal);
       this.pose(rig, {
         walk: e.walkPhase,
         moveAmt: moving && e.state !== "dead" ? 1 : 0,
@@ -4420,27 +4510,37 @@ export class Renderer3D {
         .filter((o) => (heights[o.kind] ?? 0) > 1.9 && o.label !== "casa-entravel")
         .map((o) => ({
           x: wx(o.x), z: wz(o.y),
-          r: Math.max(o.w ?? 0, o.h ?? 0, o.r * 2) * S * 0.5 * (o.kind === "tree" ? 0.62 : 0.92),
+          r: Math.hypot(o.w ?? o.r * 2, o.h ?? o.r * 2) * S * 0.5 * (o.kind === "tree" ? 0.62 : 0.94),
           h: gy(o.x, o.y) + (heights[o.kind] as number),
         }));
+      // Bancas/poço da praça são só visuais (sem colisão), mas tampam a
+      // câmera igual: entram como oclusores.
+      for (const [ox, oy, orad, oh] of [[285, 2020, 2.2, 3.2], [1025, 2020, 2.2, 3.2], [465, 1925, 1.5, 2.6]] as const) {
+        if (Math.hypot(ox - game.px, oy - game.py) < 560) {
+          this.camOccluders.push({ x: wx(ox), z: wz(oy), r: orad, h: gy(ox, oy) + oh });
+        }
+      }
       for (const torch of TORCHES) {
         if (Math.hypot(torch.x - game.px, torch.y - game.py) < 560) {
           this.camOccluders.push({ x: wx(torch.x), z: wz(torch.y), r: 0.42, h: gy(torch.x, torch.y) + 3.6 });
         }
       }
     }
-    const heroHeadY = playerGround + 1.62;
+    // Três raios (cabeça, torso e pés): um bloco no primeiro plano não
+    // pode esconder o corpo do Kael mesmo sem tampar a cabeça.
     const blockedFrom = (cx: number, cy: number, cz: number) => {
       let blocked = 0;
       const dx = px - cx, dz = pz - cz;
       const len2 = dx * dx + dz * dz || 1;
       for (const o of this.camOccluders) {
         const tt = ((o.x - cx) * dx + (o.z - cz) * dz) / len2;
-        if (tt < 0.04 || tt > 0.94) continue;
-        const rayY = cy + (heroHeadY - cy) * tt;
-        if (rayY >= o.h) continue;
+        if (tt < 0.03 || tt > 0.96) continue;
         const qx = cx + dx * tt - o.x, qz = cz + dz * tt - o.z;
-        if (qx * qx + qz * qz < o.r * o.r) blocked++;
+        if (qx * qx + qz * qz >= o.r * o.r) continue;
+        for (const heroY of [playerGround + 1.62, playerGround + 0.95, playerGround + 0.25]) {
+          const rayY = cy + (heroY - cy) * tt;
+          if (rayY < o.h) blocked++;
+        }
       }
       return blocked;
     };
@@ -4450,6 +4550,7 @@ export class Renderer3D {
       const candidates: [number, number, number][] = [
         [2.4, 0.7, 0.6], [-2.4, 0.7, 0.6], [4.2, 1.5, 1.2], [-4.2, 1.5, 1.2],
         [0, 1.4, 2.6], [0, 2.6, 3.8], [2.8, 2.8, 3.0], [-2.8, 2.8, 3.0], [0, 4.4, 4.6],
+        [5.6, 3.4, 3.4], [-5.6, 3.4, 3.4], [0, 5.8, 5.6],
       ];
       let bestScore = Infinity;
       for (const [lat, up, adv] of candidates) {
@@ -4463,7 +4564,7 @@ export class Renderer3D {
         }
       }
     }
-    const avoidK = Math.min(1, dt * 3.6);
+    const avoidK = Math.min(1, dt * 5.2);
     this.camAvoid.x = lerp(this.camAvoid.x, avoidX, avoidK);
     this.camAvoid.y = lerp(this.camAvoid.y, avoidY, avoidK);
     this.camAvoid.z = lerp(this.camAvoid.z, avoidZ, avoidK);

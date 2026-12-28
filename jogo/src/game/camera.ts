@@ -62,10 +62,10 @@ export interface OrbitState {
   recentering: boolean;
 }
 
-export const ORBIT_DEFAULT_PITCH = 0.43;
-export const ORBIT_DEFAULT_DIST = 6.4;
+export const ORBIT_DEFAULT_PITCH = 0.72; // enquadramento isométrico inclinado estilo ARPG
+export const ORBIT_DEFAULT_DIST = 8.8;
 export const ORBIT_MIN_PITCH = 0.16;
-export const ORBIT_MAX_PITCH = 1.02;
+export const ORBIT_MAX_PITCH = 1.15;
 export const ORBIT_MIN_DIST = 4.6;
 export const ORBIT_MAX_DIST = 11.5;
 

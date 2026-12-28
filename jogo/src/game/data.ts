@@ -438,6 +438,22 @@ export const REGION_HOOKS: Record<string, string> = {
   "Terras do Crepúsculo": "Nem dia, nem noite: é aqui que as sombras roubadas esperam.",
 };
 
+// Curva de dificuldade legível: nível recomendado por região (banner/HUD).
+// A força real dos spawns em world.ts segue a mesma escada, sem parede:
+// dá para entrar antes, mas o jogo avisa o tamanho do risco.
+export const REGION_LEVELS: Record<string, string> = {
+  "Vila em Ruínas": "Nv. 1–2",
+  "Cemitério dos Sem-Nome": "Nv. 2–4",
+  "Floresta Morta": "Nv. 3–5",
+  "Catedral do Eclipse": "Nv. 5–7",
+  "Charco das Lamentações": "Nv. 5–7",
+  "Planalto dos Exilados": "Nv. 5–7",
+  "Coroa Boreal": "Nv. 6–8",
+  "Ermos do Leste": "Nv. 7–9",
+  "Costa das Cinzas": "Nv. 7–9",
+  "Terras do Crepúsculo": "Nv. 8–10",
+};
+
 export const DEFEAT_LINES = [
   "A noite de Valdris não perdoa. Mas Kael já caiu antes — e sempre se levantou.",
   "As cinzas guardam quem luta por alguém. Levante-se, cavaleiro.",

@@ -2,7 +2,7 @@
 // A apresentação é 3D (renderer3d.ts); o desenho canvas 2D abaixo é o
 // fallback se o WebGL não estiver disponível.
 import type { Item, SaveState } from "../save";
-import { computeStats, xpForNext, OBJECTIVES, rollItem, itemSellValue, RARITY_COLOR, RARITY_LABEL, weaponStyleFor, type Stats } from "./data";
+import { computeStats, xpForNext, OBJECTIVES, REGION_LEVELS, rollItem, itemSellValue, RARITY_COLOR, RARITY_LABEL, weaponStyleFor, type Stats } from "./data";
 import {
   WORLD_W,
   WORLD_H,
@@ -33,6 +33,7 @@ export type GameEvent =
   | { type: "death" }
   | { type: "boss-intro" }
   | { type: "boss-defeated" }
+  | { type: "levelup"; level: number }
   | { type: "toast"; text: string }
   | { type: "region"; name: string }
   | { type: "save" }
@@ -67,6 +68,12 @@ export interface InteractTarget {
   id?: string;
 }
 
+export interface TutorialHint {
+  id: "mover" | "marta" | "atacar" | "esquivar" | "especial" | "loot" | "equipar" | "pocao";
+  text: string;
+  action: string;
+}
+
 export interface Enemy {
   id: number;
   kind: EnemyKind;
@@ -95,6 +102,11 @@ export interface Enemy {
   // chefão
   summonStage?: number;
   specialTimer?: number;
+  windupTotal: number;
+  elite: boolean;
+  affixes: string[];
+  attackKind: "melee" | "ranged" | "slam" | "charge" | "radial";
+  supportTimer: number;
   chargeVx?: number;
   chargeVy?: number;
 }
@@ -271,6 +283,13 @@ export class Game {
   private trail: { x: number; y: number; angle: number; life: number }[] = [];
   private noisePattern: CanvasPattern | null = null;
   private dustTimer = 0;
+  // Game design: onboarding contextual, pity de loot, morte que ensina.
+  private tutorialDone = false;
+  private tutorialFlags = { moved: false, attacked: false, dashed: false, special: false, looted: false, equipped: false };
+  private movedDistance = 0;
+  private killsSinceItem = 0;
+  private lastHurtSource = "";
+  private levelUpTimer = 0;
 
   constructor(save: SaveState, onEvent: (e: GameEvent) => void) {
     this.save = save;
@@ -289,6 +308,10 @@ export class Game {
     this.hp = this.stats.maxHp;
     this.spawnEnemies();
     this.spawnCityLife();
+    this.tutorialDone = save.kills >= 3 || save.level > 1 || save.stage === "chefao" || save.stage === "vitoria";
+    this.tutorialFlags.attacked = save.kills > 0;
+    this.tutorialFlags.looted = save.inventory.length > 0;
+    this.tutorialFlags.moved = save.stage !== "falar-marta" && save.stage !== "intro";
     this.regionName = regionAt(this.px, this.py).name;
   }
 
@@ -530,6 +553,13 @@ export class Game {
       chefao: "Malachar", necromante: "Necromante", cavaleiro: "Cavaleiro Caído",
       espectro: "Espectro", golem: "Golem de Cinzas", cacador: "Caçador Sombrio",
     };
+    const elite = kind !== "chefao" && power >= 1.45;
+    const affixPool = ["Veloz", "Blindado", "Vampírico", "Explosivo", "Espinhoso"];
+    const affixes = elite
+      ? [affixPool[Math.floor(this.random() * affixPool.length)] as string,
+         affixPool[Math.floor(this.random() * affixPool.length)] as string]
+          .filter((a, i, arr) => arr.indexOf(a) === i)
+      : [];
     return {
       id: this.nextId++,
       kind,
@@ -537,10 +567,10 @@ export class Game {
       y,
       homeX: x,
       homeY: y,
-      hp,
-      maxHp: hp,
+      hp: affixes.includes("Blindado") ? Math.round(hp * 1.45) : hp,
+      maxHp: affixes.includes("Blindado") ? Math.round(hp * 1.45) : hp,
       angle: Math.PI / 2,
-      speed: b.speed * (0.92 + this.random() * 0.16),
+      speed: b.speed * (0.92 + this.random() * 0.16) * (affixes.includes("Veloz") ? 1.28 : 1),
       damage: b.damage * power,
       xp: Math.round(b.xp * power),
       gold: Math.round(b.gold * (0.7 + this.random() * 0.7)),
@@ -557,6 +587,11 @@ export class Game {
       name: names[kind],
       summonStage: 0,
       specialTimer: kind === "chefao" ? 2.6 : 4,
+      windupTotal: 0.5,
+      attackKind: "melee",
+      supportTimer: 2.5,
+      elite,
+      affixes,
     };
   }
 
@@ -614,6 +649,7 @@ export class Game {
     this.save.equipment[item.slot] = item;
     if (previous) this.save.inventory.push(previous);
     this.refreshStats(0);
+    this.tutorialFlags.equipped = true;
     this.burst(this.px, this.py, 18, RARITY_COLOR[item.rarity], 130);
     this.onEvent({ type: "sound", name: "key" });
     this.onEvent({
@@ -637,6 +673,68 @@ export class Game {
     this.onEvent({ type: "toast", text: `${item.name} vendido por ${value} de ouro.` });
     this.onEvent({ type: "save" });
     return true;
+  }
+
+  /** Crafting simples e legível no Ivar: cada receita usa materiais que
+   *  caem de mobs/baús e melhora uma coisa só, sem menu de 3 escolhas. */
+  craft(recipe: "arma" | "armadura" | "pocao" | "comprar-pocao"): { ok: boolean; message: string } {
+    const m = this.save.materials;
+    if (recipe === "comprar-pocao") {
+      if (this.save.potions >= 20) return { ok: false, message: "Sua mochila já está cheia de poções." };
+      if (this.save.gold < 35) return { ok: false, message: "Você precisa de 35 de ouro para a poção." };
+      this.save.gold -= 35; this.save.potions += 1;
+      this.onEvent({ type: "sound", name: "coin" }); this.onEvent({ type: "save" });
+      return { ok: true, message: "Poção adicionada à mochila." };
+    }
+    if (recipe === "pocao") {
+      if (this.save.potions >= 20) return { ok: false, message: "Sua mochila já está cheia de poções." };
+      if (m.madeira < 2 || m.essencia < 1) return { ok: false, message: "Faltam materiais: 2 madeiras + 1 essência." };
+      m.madeira -= 2; m.essencia -= 1; this.save.potions += 1;
+      this.onEvent({ type: "sound", name: "potion" }); this.onEvent({ type: "save" });
+      return { ok: true, message: "Poção preparada com madeira e essência." };
+    }
+    if (recipe === "arma") {
+      const weapon = this.save.equipment.weapon;
+      if (!weapon) return { ok: false, message: "Equipe uma arma antes de forjar." };
+      if (m.pedra < 5 || m.essencia < 2) return { ok: false, message: "Faltam materiais: 5 pedras + 2 essências." };
+      m.pedra -= 5; m.essencia -= 2; weapon.damage += 2; this.refreshStats(0);
+      this.burst(this.px, this.py, 24, "#f3d97b", 170);
+      this.onEvent({ type: "sound", name: "key" }); this.onEvent({ type: "save" });
+      return { ok: true, message: `${weapon.name} reforjada: dano +2.` };
+    }
+    const armor = this.save.equipment.armor;
+    if (!armor) return { ok: false, message: "Equipe uma armadura antes de reforçar." };
+    if (m.madeira < 4 || m.pedra < 3) return { ok: false, message: "Faltam materiais: 4 madeiras + 3 pedras." };
+    m.madeira -= 4; m.pedra -= 3;
+    armor.defense = Math.min(40, armor.defense + 1); armor.hp += 6; this.refreshStats(0);
+    this.burst(this.px, this.py, 24, "#8de0a8", 170);
+    this.onEvent({ type: "sound", name: "key" }); this.onEvent({ type: "save" });
+    return { ok: true, message: `${armor.name} reforçada: defesa +1% e vida +6.` };
+  }
+
+  /** Dica curta no contexto certo (sem texto longo tampando o Kael). */
+  tutorialHint(): TutorialHint | null {
+    if (this.tutorialDone || this.dead) return null;
+    const f = this.tutorialFlags;
+    if (this.hp < this.stats.maxHp * 0.35 && this.save.potions > 0)
+      return { id: "pocao", text: "Vida baixa: use uma poção", action: "POÇÃO" };
+    if (!f.moved) return { id: "mover", text: "Mova o Kael com o joystick", action: "MOVER" };
+    if (this.drops.some((d) => d.kind === "item"))
+      return { id: "loot", text: "Passe sobre o feixe para pegar o loot", action: "LOOT" };
+    if (f.looted && !f.equipped && this.save.inventory.length > 0)
+      return { id: "equipar", text: "Abra a mochila e equipe a peça melhor", action: "INVENTÁRIO" };
+    const near = this.enemies.filter((e) => e.state !== "dead" && e.state !== "dormant"
+      && dist(e.x, e.y, this.px, this.py) < 520);
+    if (!f.dashed && near.some((e) => e.state === "windup"))
+      return { id: "esquivar", text: "Área vermelha: saia com a esquiva", action: "ESQUIVA" };
+    if (!f.attacked && near.length > 0)
+      return { id: "atacar", text: "Ataque 3 vezes para o combo completo", action: "ATACAR" };
+    if (f.attacked && !f.special && this.energy >= 40 && near.length > 0)
+      return { id: "especial", text: "Energia cheia: solte o especial da arma", action: "ESPECIAL" };
+    if (this.save.stage === "falar-marta" && !this.save.choices.marta)
+      return { id: "marta", text: "Siga a seta dourada até Marta", action: "MISSÃO" };
+    if (f.moved && f.attacked && f.dashed && f.special && f.looted && f.equipped) this.tutorialDone = true;
+    return null;
   }
 
   playerInSafeZone(): boolean {
@@ -804,6 +902,7 @@ export class Game {
       drops: this.drops,
       ambientNpcs: this.ambientNpcs,
       cityGuards: this.cityGuards,
+      levelUpTimer: Math.max(0, this.levelUpTimer),
     };
   }
 
@@ -827,6 +926,18 @@ export class Game {
       bossHp: b && b.state !== "dormant" ? Math.max(0, b.hp / b.maxHp) : null,
       specialReady: this.energy >= 40,
       dashReady: this.dashCd <= 0,
+      dashCdFrac: Math.max(0, Math.min(1, this.dashCd / Math.max(0.01, this.stats.dashCooldown))),
+      dashCdSec: Math.max(0, this.dashCd),
+      specialFrac: Math.max(0, Math.min(1, this.energy / 40)),
+      elite: (() => {
+        let best: Enemy | null = null; let bd = 560;
+        for (const e of this.enemies) {
+          if (!e.elite || e.state === "dead" || e.state === "idle") continue;
+          const d = dist(this.px, this.py, e.x, e.y);
+          if (d < bd) { bd = d; best = e; }
+        }
+        return best ? { name: best.name, affixes: best.affixes, hpFrac: Math.max(0, best.hp / best.maxHp), level: best.level } : null;
+      })(),
       hasKey: this.save.hasKey,
       kills: this.save.kills,
       safeZone: safeZoneAt(this.px, this.py)?.name ?? null,
@@ -836,6 +947,23 @@ export class Game {
       specialName: this.stats.weapon.specialName,
       weaponColor: this.stats.weapon.color,
       houseName: enterableHouseAt(this.px, this.py)?.name ?? null,
+      tutorial: this.tutorialHint(),
+      bossPhase: b && b.state !== "dormant" ? (b.hp / b.maxHp < 0.33 ? 3 : b.hp / b.maxHp < 0.66 ? 2 : 1) : null,
+      regionLevel: REGION_LEVELS[this.regionName] ?? "",
+      openedChests: [...this.save.chests],
+      lowHp: this.hp > 0 && this.hp < this.stats.maxHp * 0.35,
+      defeatTip: this.lastHurtSource
+        ? `${this.lastHurtSource} te derrubou. ${/Arqueiro|Caçador|Necromante/.test(this.lastHurtSource) ? "Feche a distância com ESQUIVA e não fique na linha do tiro." : /Bruto|Golem|Malachar/.test(this.lastHurtSource) ? "Quando a área vermelha encher, saia com ESQUIVA antes do impacto." : "Bata, recue e use ESQUIVA quando a área vermelha aparecer."}`
+        : "Bata, recue e use ESQUIVA quando a área vermelha aparecer.",
+      secret: (() => {
+        let best: { label: string; x: number; y: number; distance: number } | null = null;
+        for (const chest of CHESTS) {
+          if (this.save.chests.includes(chest.id)) continue;
+          const d = dist(this.px, this.py, chest.x, chest.y);
+          if (d < 720 && (!best || d < best.distance)) best = { label: chest.label, x: chest.x, y: chest.y, distance: d };
+        }
+        return best;
+      })(),
       terrainH: terrainHeight(this.px, this.py),
     };
   }
@@ -875,6 +1003,7 @@ export class Game {
     }
     compactByLife(this.floaters);
     this.shake = Math.max(0, this.shake - dt * 26);
+    this.levelUpTimer = Math.max(0, this.levelUpTimer - dt);
     // poeira dos passos e rastro do dash (desfoque de movimento)
     this.dustTimer -= dt;
     const speedNow = Math.hypot(this.moveX, this.moveY);
@@ -962,6 +1091,7 @@ export class Game {
         this.dashVx = (dx / m) * 780;
         this.dashVy = (dy / m) * 780;
         this.dashTimer = 0.19;
+        this.tutorialFlags.dashed = true;
         this.dashCd = s.dashCooldown;
         this.iframes = Math.max(this.iframes, 0.26);
         this.onEvent({ type: "sound", name: "dash" });
@@ -974,6 +1104,7 @@ export class Game {
       if (this.energy >= 40 && this.specialTimer <= 0) {
         const w = s.weapon;
         this.energy -= 40;
+        this.tutorialFlags.special = true;
         this.specialDuration = w.kind === "adaga" ? 0.32 : w.kind === "machado" || w.kind === "martelo" ? 0.62 : 0.48;
         this.specialTimer = this.specialDuration;
         this.swingTimer = 0;
@@ -1195,6 +1326,8 @@ export class Game {
     }
     this.px += vx * dt;
     this.py += vy * dt;
+    this.movedDistance += Math.hypot(vx, vy) * dt;
+    if (this.movedDistance > 170) this.tutorialFlags.moved = true;
     this.collide(this, 20);
     if (this.px <= 20 || this.px >= WORLD_W - 20) this.velocityX = 0;
     if (this.py <= 20 || this.py >= WORLD_H - 20) this.velocityY = 0;
@@ -1252,9 +1385,22 @@ export class Game {
   }
 
   private damageEnemy(e: Enemy, raw: number, angle: number, knock: number) {
+    this.tutorialFlags.attacked = true;
+    // Necromante é suporte: o selo dele protege aliados próximos. Matar o
+    // necromante primeiro vira decisão tática, não só dano maior.
+    if (e.kind !== "necromante" && e.kind !== "chefao") {
+      const ward = this.enemies.some((o) => o !== e && o.kind === "necromante"
+        && o.state !== "dead" && o.state !== "dormant" && dist(o.x, o.y, e.x, e.y) < 340);
+      if (ward) {
+        raw *= 0.72;
+        if (this.random() < 0.35) this.floater(e.x, e.y - e.radius - 30, "Selo do Eclipse", "#c4a5ff", 13);
+      }
+    }
+    if (e.affixes.includes("Blindado")) raw *= 0.78;
     const crit = this.random() < this.stats.critChance;
     const dmg = Math.round(raw * (crit ? 2 : 1) * (0.9 + this.random() * 0.2));
     e.hp -= dmg;
+    if (e.affixes.includes("Espinhoso") && e.hp > 0) this.hurtPlayer(dmg * 0.12, e.name);
     e.flash = 0.18;
     this.combo += 1;
     this.comboTimer = this.stats.comboWindow;
@@ -1274,7 +1420,7 @@ export class Game {
     if (crit || finisher) this.shake = Math.max(this.shake, crit ? 6.5 : 5);
     this.impacts.push({ x: e.x, y: e.y, crit, kill: e.hp <= 0, life: 0.32 });
     if (this.impacts.length > 14) this.impacts.shift();
-    this.floater(e.x + (this.random() - 0.5) * 24, e.y - e.radius - 14, crit ? `${dmg}!` : `${dmg}`, crit ? "#fbbf24" : "#f5f0e1", crit ? 32 : 21);
+    this.floater(e.x + (this.random() - 0.5) * 24, e.y - e.radius - 14, crit ? `${dmg}!` : `${dmg}`, crit ? "#fbbf24" : "#f5f0e1", crit ? 40 : 21);
     // Sangue e faíscas em cone na direção do golpe (leitura do impacto).
     this.spray(e.x, e.y, angle, crit ? 18 : 10, "#b91c1c", 300, 0.85);
     this.spray(e.x, e.y - 12, angle, crit ? 12 : 6, "#ffe9a8", 430, 0.55);
@@ -1285,6 +1431,12 @@ export class Game {
   }
 
   private killEnemy(e: Enemy) {
+    if (e.affixes.includes("Explosivo")) {
+      this.spray(e.x, e.y, 0, 26, "#fb923c", 520, 0.8);
+      this.impacts.push({ x: e.x, y: e.y, crit: true, kill: true, life: 0.5 });
+      if (dist(this.px, this.py, e.x, e.y) < 150) this.hurtPlayer(e.damage * 0.9, e.name);
+      this.floater(e.x, e.y - e.radius - 60, "EXPLODIU!", "#fb923c", 20);
+    }
     e.state = "dead";
     e.timer = 0.6;
     this.hitStop = Math.max(this.hitStop, e.kind === "chefao" ? 0.16 : 0.09);
@@ -1313,9 +1465,21 @@ export class Game {
       this.drops.push({ kind: "potion", x: e.x, y: e.y, vx: 40, vy: -30, amount: 1, life: 25 });
     }
     // Drop de equipamento: a progressão agora vem das peças dos mobs.
+    // Materiais de crafting caem no ritmo da luta (não só de baú).
+    const materialRoll = this.random();
+    const material = e.kind === "necromante" || e.kind === "espectro" || e.kind === "chefao" ? "essencia"
+      : e.kind === "golem" || e.kind === "bruto" || e.kind === "cavaleiro" ? "pedra" : "madeira";
+    if (materialRoll < (e.kind === "chefao" || e.kind === "bruto" || e.kind === "golem" ? 1 : 0.34)) {
+      const amount = e.kind === "chefao" ? 4 : 1;
+      this.save.materials[material] = Math.min(9999, this.save.materials[material] + amount);
+      this.floater(e.x, e.y - e.radius - 48, `+${amount} ${material === "essencia" ? "essência" : material}`, "#d8c99f", 14);
+    }
     const dropChance = e.kind === "chefao" || e.kind === "bruto" || e.kind === "golem" ? 1
       : e.kind === "cavaleiro" || e.kind === "necromante" ? 0.72 : 0.52;
-    if (this.random() < dropChance) {
+    // Primeira vitória e pity: nunca passar de 4 mortes sem equipamento.
+    const guaranteedItem = this.save.kills <= 1 || this.killsSinceItem >= 3;
+    if (guaranteedItem || this.random() < dropChance) {
+      this.killsSinceItem = 0;
       const item = rollItem(() => this.random(), e.level,
         e.kind === "chefao" ? (this.random() < 0.35 ? "lendario" : "epico") : undefined);
       const a = this.random() * Math.PI * 2;
@@ -1324,6 +1488,8 @@ export class Game {
         vx: Math.cos(a) * 90, vy: Math.sin(a) * 90 - 40, amount: 1, life: 45,
       });
       this.floater(e.x, e.y - e.radius - 34, `${RARITY_LABEL[item.rarity]}: ${item.name}`, RARITY_COLOR[item.rarity], 16);
+    } else {
+      this.killsSinceItem += 1;
     }
     this.gainXp(e.xp, e.x, e.y);
     if (e.kind === "chefao") {
@@ -1349,18 +1515,24 @@ export class Game {
       // Subir de nível não abre mais escolha de melhoria: só cura um pouco
       // e avisa. Quem deixa o Kael forte são os itens dropados.
       this.refreshStats(0.25);
+      this.levelUpTimer = 2.4;
       this.floater(this.px, this.py - 74, `Nível ${this.save.level}!`, "#f3d97b", 24);
       this.ring(this.px, this.py, "#f3d97b");
+      this.burst(this.px, this.py, 54, "#f3d97b", 300);
+      this.burst(this.px, this.py, 30, "#a78bfa", 220);
+      this.impacts.push({ x: this.px, y: this.py, crit: true, kill: false, life: 0.6 });
       this.onEvent({ type: "sound", name: "levelup" });
+      this.onEvent({ type: "levelup", level: this.save.level });
       this.onEvent({ type: "toast", text: `Nível ${this.save.level}! Derrote mobs e equipe os itens que eles dropam para ficar mais forte.` });
       this.onEvent({ type: "save" });
     }
   }
 
-  private hurtPlayer(raw: number) {
+  private hurtPlayer(raw: number, source = "") {
     if (this.iframes > 0 || this.dead) return;
     // Zona segura: nenhum mob consegue ferir quem está dentro da cidade.
     if (this.playerInSafeZone()) return;
+    if (source) this.lastHurtSource = source;
     const dmg = Math.max(1, Math.round(raw * (1 - this.stats.armor)));
     this.hp -= dmg;
     this.iframes = 0.55;
@@ -1396,6 +1568,28 @@ export class Game {
     for (const e of this.enemies) {
       e.flash -= dt;
       e.attackCd -= dt;
+      // Suporte do necromante: cura o aliado mais ferido por perto.
+      if (e.kind === "necromante" && e.state !== "dead" && e.state !== "dormant") {
+        e.supportTimer -= dt;
+        if (e.supportTimer <= 0) {
+          let ally: Enemy | null = null;
+          let worst = 0.92;
+          for (const o of this.enemies) {
+            if (o === e || o.state === "dead" || o.state === "dormant") continue;
+            if (dist(o.x, o.y, e.x, e.y) > 380) continue;
+            const frac = o.hp / o.maxHp;
+            if (frac < worst) { worst = frac; ally = o; }
+          }
+          if (ally) {
+            const heal = Math.round(ally.maxHp * 0.1);
+            ally.hp = Math.min(ally.maxHp, ally.hp + heal);
+            this.floater(ally.x, ally.y - ally.radius - 34, `+${heal} selo`, "#c4a5ff", 15);
+            this.burst(ally.x, ally.y, 16, "#a78bfa", 170);
+            this.burst(e.x, e.y, 12, "#a78bfa", 150);
+            e.supportTimer = 5;
+          } else e.supportTimer = 1;
+        }
+      }
       if (e.kx !== 0 || e.ky !== 0) {
         e.x += e.kx * dt;
         e.y += e.ky * dt;
@@ -1576,6 +1770,13 @@ export class Game {
     this.enemies = this.enemies.filter((e) => !(e.state === "dead" && e.timer <= 0));
   }
 
+  private startWindup(e: Enemy, timer: number, kind: Enemy["attackKind"]) {
+    e.state = "windup";
+    e.timer = timer;
+    e.windupTotal = timer;
+    e.attackKind = kind;
+  }
+
   private enemyChase(e: Enemy, dt: number, dPlayer: number) {
     const move = (speed: number, toward = true) => {
       const dir = toward ? 1 : -1;
@@ -1587,47 +1788,40 @@ export class Game {
       const reach = e.kind === "espectro" ? 52 : 58;
       if (dPlayer > reach) move(e.speed);
       else if (e.attackCd <= 0) {
-        e.state = "windup";
-        e.timer = e.kind === "espectro" ? 0.24 : 0.38;
+        this.startWindup(e, e.kind === "espectro" ? 0.3 : 0.44, "melee");
       }
     } else if (e.kind === "cavaleiro") {
       if (dPlayer > 72) move(e.speed);
       else if (e.attackCd <= 0) {
-        e.state = "windup";
-        e.timer = 0.5;
+        this.startWindup(e, 0.55, "melee");
       }
     } else if (e.kind === "necromante") {
       if (dPlayer < 260) move(e.speed * 0.85, false);
       else if (dPlayer > 400) move(e.speed);
       if (e.attackCd <= 0 && dPlayer < 470) {
-        e.state = "windup";
-        e.timer = 0.65;
+        this.startWindup(e, 0.7, "ranged");
       }
     } else if (e.kind === "cacador") {
       if (dPlayer < 210) move(e.speed, false);
       else if (dPlayer > 340) move(e.speed);
       if (e.attackCd <= 0 && dPlayer < 430) {
-        e.state = "windup";
-        e.timer = 0.42;
+        this.startWindup(e, 0.48, "ranged");
       }
     } else if (e.kind === "golem") {
       if (dPlayer > 104) move(e.speed);
       else if (e.attackCd <= 0) {
-        e.state = "windup";
-        e.timer = 0.9;
+        this.startWindup(e, 0.95, "slam");
       }
     } else if (e.kind === "arqueiro") {
       if (dPlayer < 240) move(e.speed * 0.9, false);
       else if (dPlayer > 380) move(e.speed);
       if (e.attackCd <= 0 && dPlayer < 460) {
-        e.state = "windup";
-        e.timer = 0.55;
+        this.startWindup(e, 0.6, "ranged");
       }
     } else if (e.kind === "bruto") {
       if (dPlayer > 92) move(e.speed);
       else if (e.attackCd <= 0) {
-        e.state = "windup";
-        e.timer = 0.75;
+        this.startWindup(e, 0.8, "slam");
       }
     } else if (e.kind === "chefao") {
       this.bossChase(e, dt, dPlayer, move);
@@ -1640,7 +1834,7 @@ export class Game {
     const stage = frac < 0.33 ? 2 : frac < 0.66 ? 1 : 0;
     if (stage > (e.summonStage ?? 0)) {
       e.summonStage = stage;
-      this.onEvent({ type: "toast", text: "Malachar ergue a mão — cultistas respondem ao chamado do Eclipse!" });
+      this.onEvent({ type: "toast", text: stage === 2 ? "Fase final: Malachar entra em fúria — esquive da área vermelha!" : "Fase 2: Malachar chama cultistas do Eclipse!" });
       this.onEvent({ type: "sound", name: "boss" });
       for (let i = 0; i < 2; i++) {
         const a = this.random() * Math.PI * 2;
@@ -1654,8 +1848,7 @@ export class Game {
     if ((e.specialTimer ?? 0) <= 0 && dPlayer > 150) {
       // chuva de projéteis do eclipse em leque / radial
       e.specialTimer = frac < 0.4 ? 2.8 : 3.6;
-      e.state = "windup";
-      e.timer = 0.7;
+      this.startWindup(e, 0.8, "radial");
       e.chargeVx = 9999; // marca: ataque especial à distância
       return;
     }
@@ -1663,14 +1856,12 @@ export class Game {
       move(e.speed * (frac < 0.4 ? 1.25 : 1));
       // investida ocasional
       if (dPlayer > 300 && dPlayer < 560 && e.attackCd <= 0 && this.random() < dt * 0.35) {
-        e.state = "windup";
-        e.timer = 0.6;
+        this.startWindup(e, 0.68, "charge");
         e.chargeVx = Math.cos(e.angle);
         e.chargeVy = Math.sin(e.angle);
       }
     } else if (e.attackCd <= 0) {
-      e.state = "windup";
-      e.timer = e.hp / e.maxHp < 0.4 ? 0.4 : 0.5;
+      this.startWindup(e, e.hp / e.maxHp < 0.4 ? 0.48 : 0.58, "slam");
       e.chargeVx = 0;
       e.chargeVy = 0;
     }
@@ -1683,7 +1874,7 @@ export class Game {
       e.attackCd = 1.05;
       e.x += Math.cos(e.angle) * 26;
       e.y += Math.sin(e.angle) * 26;
-      if (dPlayer < 92) this.hurtPlayer(e.damage);
+      if (dPlayer < 92) this.hurtPlayer(e.damage, e.name);
     } else if (e.kind === "arqueiro") {
       e.timer = 0.6;
       e.attackCd = 2.3;
@@ -1700,14 +1891,14 @@ export class Game {
       e.x += Math.cos(e.angle) * 34;
       e.y += Math.sin(e.angle) * 34;
       this.burst(e.x, e.y, 10, "#a78bfa", 160);
-      if (dPlayer < 88) this.hurtPlayer(e.damage);
+      if (dPlayer < 88) this.hurtPlayer(e.damage, e.name);
     } else if (e.kind === "cavaleiro") {
       e.timer = 0.65;
       e.attackCd = 1.5;
       e.x += Math.cos(e.angle) * 30;
       e.y += Math.sin(e.angle) * 30;
       this.ring(e.x, e.y, "#f87171");
-      if (dPlayer < 108) this.hurtPlayer(e.damage);
+      if (dPlayer < 108) this.hurtPlayer(e.damage, e.name);
     } else if (e.kind === "necromante") {
       e.timer = 0.7;
       e.attackCd = 2.6;
@@ -1739,7 +1930,7 @@ export class Game {
       this.ring(e.x, e.y, "#d6c9a8");
       this.burst(e.x, e.y, 34, "#8b93a7", 280);
       this.onEvent({ type: "sound", name: "slam" });
-      if (dPlayer < 158) this.hurtPlayer(e.damage);
+      if (dPlayer < 158) this.hurtPlayer(e.damage, e.name);
     } else if (e.kind === "bruto") {
       e.timer = 0.9;
       e.attackCd = 1.9;
@@ -1747,7 +1938,7 @@ export class Game {
       this.ring(e.x, e.y, "#d6c9a8");
       this.burst(e.x, e.y, 24, "#8b93a7", 240);
       this.onEvent({ type: "sound", name: "slam" });
-      if (dPlayer < 138) this.hurtPlayer(e.damage);
+      if (dPlayer < 138) this.hurtPlayer(e.damage, e.name);
     } else if (e.kind === "chefao") {
       if (e.chargeVx === 9999) {
         // leque radial de projéteis do eclipse
@@ -1774,7 +1965,7 @@ export class Game {
         this.burst(e.x, e.y, 26, "#a78bfa", 220);
         this.shake = Math.max(this.shake, 8);
         this.onEvent({ type: "sound", name: "slam" });
-        if (dist(e.x, e.y, this.px, this.py) < 135) this.hurtPlayer(34);
+        if (dist(e.x, e.y, this.px, this.py) < 135) this.hurtPlayer(34, e.name);
         e.chargeVx = 0;
         e.chargeVy = 0;
       } else {
@@ -1784,7 +1975,7 @@ export class Game {
         this.ring(e.x, e.y, "#b91c1c");
         this.onEvent({ type: "sound", name: "swing" });
         // Fúria final: abaixo de 40% o espadão dói mais.
-        if (dPlayer < 190) this.hurtPlayer(e.damage * (e.hp / e.maxHp < 0.4 ? 1.3 : 1));
+        if (dPlayer < 190) this.hurtPlayer(e.damage * (e.hp / e.maxHp < 0.4 ? 1.3 : 1), e.name);
       }
     }
   }
@@ -1801,7 +1992,7 @@ export class Game {
       }
       if (p.hostile && dist(p.x, p.y, this.px, this.py) < 24) {
         p.life = 0;
-        this.hurtPlayer(p.damage);
+        this.hurtPlayer(p.damage, p.kind === "bolt" ? "Um tiro inimigo" : "Magia do Eclipse");
       }
       if (!p.hostile) {
         for (const e of this.enemies) {
@@ -1843,6 +2034,7 @@ export class Game {
         } else if (d.kind === "item" && d.item) {
           if (this.save.inventory.length < 60) {
             this.save.inventory.push(d.item);
+            this.tutorialFlags.looted = true;
             this.floater(this.px, this.py - 56, `${d.item.name} na mochila`, RARITY_COLOR[d.item.rarity], 16);
             this.onEvent({ type: "toast", text: `Item dropado: ${d.item.name} (${RARITY_LABEL[d.item.rarity]}). Abra o inventário para equipar.` });
           } else {

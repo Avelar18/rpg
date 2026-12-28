@@ -905,8 +905,8 @@ function placeLandmarks(b: Builder) {
     b.tower(b.sub(f, -4.9, 2.6), 1.55, 9.5, pal, { broken: true, banner: true });
     b.tower(b.sub(f, 4.9, -3.4), 1.25, 7.5, pal, { spire: true });
     // Praça: mercado, poço, lampiões e estandartes ao redor da estátua.
-    b.stall(b.frame(375, 2230, 0.5), pal);
-    b.stall(b.frame(935, 2250, -0.45), pal);
+    b.stall(b.frame(285, 2020, 0.5), pal);
+    b.stall(b.frame(1025, 2020, -0.45), pal);
     b.well(b.frame(465, 1925), pal);
     for (const [lx, ly] of [[565, 1960], [735, 1960]] as const) {
       b.lampPost(b.frame(lx, ly), 0, 0, pal);

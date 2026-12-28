@@ -78,6 +78,7 @@ export function App() {
   const [mutedUi, setMutedUi] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [regionBanner, setRegionBanner] = useState<{ name: string; hook: string } | null>(null);
+  const [levelBanner, setLevelBanner] = useState<number | null>(null);
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [rendererUi, setRendererUi] = useState<"loading" | "ready" | "failed">("loading");
   const [loadingLabel, setLoadingLabel] = useState("Erguendo Valdris em 3D…");
@@ -145,6 +146,7 @@ export function App() {
   const [joyKnob, setJoyKnob] = useState<{ x: number; y: number } | null>(null);
   const toastTimerRef = useRef<number>(0);
   const regionTimerRef = useRef<number>(0);
+  const levelTimerRef = useRef<number>(0);
   const persistTimerRef = useRef<number>(0);
   const pendingSaveRef = useRef<SaveState | null>(null);
 
@@ -225,6 +227,11 @@ export function App() {
         case "save":
           if (game) persist(game.save);
           break;
+        case "levelup":
+          setLevelBanner(e.level);
+          window.clearTimeout(levelTimerRef.current);
+          levelTimerRef.current = window.setTimeout(() => setLevelBanner(null), 2400);
+          break;
         case "death":
           window.setTimeout(() => setDefeated(true), 900);
           break;
@@ -281,9 +288,7 @@ export function App() {
         save.stage = "falar-marta";
         persist(save);
         startGame(save);
-        showToast("Você desperta na praça. Mova com o joystick e siga a seta dourada até Marta, a ferreira.");
-        window.setTimeout(() => showToast("A vila é zona segura: aqui nenhum mob te alcança. A luta começa na saída leste."), 6500);
-        window.setTimeout(() => showToast("No combate: ATACAR corta, ESQUIVA desvia, ESPECIAL solta o golpe da arma quando a energia enche."), 13500);
+        showToast("Você desperta na praça, em zona segura. Siga a seta dourada até Marta.");
       },
     });
   }, [persist, startGame, showToast]);
@@ -621,27 +626,19 @@ export function App() {
       game.paused = true;
       setDialogue({
         title: "Ivar, o andarilho",
-        pages: [{ speaker: "Ivar", text: "Acampei aqui na praça porque é onde os vivos ainda passam. Tenho frascos que o Eclipse não tocou — trinta e cinco moedas cada. E se trouxer pedra e essência, amolo sua lâmina." }],
-        choices: [{ id: "pocao", title: "Comprar poção · 35 de ouro", desc: "Adiciona uma poção de cura à mochila." }, { id: "amolar", title: "Forjar arma equipada · 5 pedras + 2 essências", desc: "Consome materiais e aumenta o dano da arma que você está usando." }, { id: "sair", title: "Deixar para depois", desc: "Guardar seus recursos." }],
+        pages: [{ speaker: "Ivar", text: `Acampei aqui na praça porque é onde os vivos ainda passam. Poção por 35 de ouro — ou traga materiais dos mobs e baús: você tem ${game.save.materials.madeira} madeiras, ${game.save.materials.pedra} pedras e ${game.save.materials.essencia} essências.` }],
+        choices: [
+          { id: "comprar-pocao", title: "Comprar poção · 35 de ouro", desc: "Cura na hora do aperto. Mochila até 20." },
+          { id: "pocao", title: "Preparar poção · 2 madeiras + 1 essência", desc: "Crafting simples, sem gastar ouro." },
+          { id: "arma", title: "Forjar arma equipada · 5 pedras + 2 essências", desc: "Dano da arma equipada +2, para sempre." },
+          { id: "armadura", title: "Reforçar armadura · 4 madeiras + 3 pedras", desc: "Defesa +1% e vida +6 na armadura equipada." },
+          { id: "sair", title: "Deixar para depois", desc: "Guardar ouro e materiais." },
+        ],
         onChoice: (id) => {
-          if (id === "pocao") {
-            if (game.save.gold >= 35 && game.save.potions < 20) {
-              game.save.gold -= 35;
-              game.save.potions += 1;
-              persist(game.save);
-              showToast("Poção adicionada à mochila.");
-            } else if (game.save.potions >= 20) showToast("Sua mochila já está cheia de poções.");
-            else showToast("Você precisa de mais 35 moedas.");
-          } else if (id === "amolar") {
-            const weapon = game.save.equipment.weapon;
-            if (weapon && game.save.materials.pedra >= 5 && game.save.materials.essencia >= 2) {
-              game.save.materials.pedra -= 5;
-              game.save.materials.essencia -= 2;
-              weapon.damage += 2;
-              game.refreshStats(0);
-              persist(game.save);
-              showToast(`${weapon.name} reforjada: dano +2.`);
-            } else showToast("Materiais insuficientes: são necessárias 5 pedras e 2 essências.");
+          if (id !== "sair") {
+            const result = game.craft(id as "arma" | "armadura" | "pocao" | "comprar-pocao");
+            if (result.ok) persist(game.save);
+            showToast(result.message);
           }
           game.paused = false;
         },
@@ -967,7 +964,7 @@ export function App() {
                 </button>
                 <div className="hud-map-panel">
                   <canvas ref={minimapRef} width={220} height={160} className="minimap" aria-label="Minimapa completo de Valdris" />
-                  <p className="hud-region">{snap?.region ?? "Valdris"}</p>
+                  <p className="hud-region">{snap?.region ?? "Valdris"}{snap?.regionLevel ? ` · ${snap.regionLevel}` : ""}</p>
                 </div>
                 {/* missão resumida, logo abaixo do minimapa */}
                 {objective && objective.stage !== "vitoria" && (
@@ -981,6 +978,12 @@ export function App() {
                       </p>
                     )}
                     {objective.hint && <p className="hud-objective-hint">{objective.hint}</p>}
+                    {snap?.secret && (
+                      <p className="hud-secret">
+                        <span aria-hidden="true" style={{ display: "inline-block", transform: `rotate(${Math.atan2(snap.secret.y - snap.y, snap.secret.x - snap.x) - camYawUi - Math.PI / 2}rad)` }}>➤</span>
+                        {" "}Segredo próximo · {Math.max(1, Math.round(snap.secret.distance / 40))} m
+                      </p>
+                    )}
                   </div>
                 )}
               </section>
@@ -989,8 +992,14 @@ export function App() {
             {/* encontro de chefe */}
             {snap?.bossHp !== null && snap?.bossHp !== undefined && (
               <div className="hud-boss mx-auto mt-2 w-[min(560px,78vw)]">
-                <p className="font-display text-center text-base text-[#e9d5ff]">Malachar, o Arauto do Eclipse</p>
+                <p className="font-display text-center text-base text-[#e9d5ff]">Malachar, o Arauto do Eclipse{snap.bossPhase ? ` · Fase ${snap.bossPhase}` : ""}</p>
                 <div className="hud-meter hud-boss-meter"><span style={{ width: `${Math.max(0, Math.min(100, snap.bossHp * 100))}%` }} /></div>
+              </div>
+            )}
+            {snap?.elite && (
+              <div className="hud-boss hud-elite mx-auto mt-2 w-[min(460px,72vw)]" role="status">
+                <p className="text-center font-title text-[13px] tracking-wide text-[#ffd98a]">◆ {snap.elite.name} · Nv. {snap.elite.level}{snap.elite.affixes.length ? ` — ${snap.elite.affixes.join(" · ")}` : ""}</p>
+                <div className="hud-meter hud-elite-meter"><span style={{ width: `${Math.max(0, Math.min(100, snap.elite.hpFrac * 100))}%` }} /></div>
               </div>
             )}
           </div>
@@ -1000,6 +1009,19 @@ export function App() {
             <div className="pointer-events-none absolute right-4 top-[38%] text-right" aria-hidden="true">
               <p className="font-display text-4xl text-[#f3d97b] drop-shadow-[0_3px_12px_rgba(0,0,0,0.95)]">{snap.combo}×</p>
               <p className="font-title text-[10px] tracking-[.3em] text-[#e8dcc0] drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]">COMBO</p>
+            </div>
+          )}
+
+          {snap?.lowHp && rendererUi !== "loading" && <div className="low-hp-vignette" aria-hidden="true" />}
+          {levelBanner !== null && rendererUi !== "loading" && (
+            <div className="pointer-events-none absolute inset-x-0 top-[17%] z-20 text-center" role="status">
+              <p className="level-banner font-display">NÍVEL {levelBanner}</p>
+              <p className="mt-1 text-xs tracking-[.25em] text-[#e8dcc0] drop-shadow-[0_2px_8px_rgba(0,0,0,.95)]">PARTE DA VIDA RECUPERADA · CONTINUE O LOOP</p>
+            </div>
+          )}
+          {snap?.tutorial && rendererUi !== "loading" && !dialogue && !defeated && !victory && !showInventory && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-36 z-20 flex justify-center px-4 sm:bottom-32" role="status" aria-live="polite">
+              <p className="tutorial-chip"><b>{snap.tutorial.action}</b><span>{snap.tutorial.text}</span></p>
             </div>
           )}
 
@@ -1021,7 +1043,7 @@ export function App() {
           {/* toast */}
           {toast && rendererUi !== "loading" && (
             <div className="pointer-events-none absolute inset-x-0 bottom-44 flex justify-center px-4 sm:bottom-36">
-              <p className="fade-up max-w-md rounded-md border border-[#c9a227]/50 bg-black/80 px-4 py-2.5 text-center text-sm text-[#f5f0e1]">
+              <p role="status" aria-live="polite" className="fade-up max-w-md rounded-md border border-[#c9a227]/50 bg-black/80 px-4 py-2.5 text-center text-sm text-[#f5f0e1]">
                 {toast}
               </p>
             </div>
@@ -1042,6 +1064,12 @@ export function App() {
           )}
 
           {/* controles */}
+          {rendererUi !== "loading" && snap && (
+            <>
+              <div className="orb orb-hp" aria-hidden="true"><span style={{ height: `${Math.max(0, Math.min(100, (snap.hp / Math.max(1, snap.maxHp)) * 100))}%` }} /><b>{snap.hp}</b></div>
+              <div className="orb orb-energy" aria-hidden="true"><span style={{ height: `${Math.max(0, Math.min(100, snap.energy))}%` }} /><b>{snap.energy}</b></div>
+            </>
+          )}
           {rendererUi !== "loading" && (
           <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 pb-safe">
             <div className="game-controls pointer-events-none flex items-end justify-between px-3 pb-3 sm:px-5 sm:pb-5">
@@ -1074,7 +1102,7 @@ export function App() {
                   <button
                     type="button"
                     aria-label="Usar poção de cura"
-                    className="btn-combat h-12 w-12 text-base"
+                    className={`btn-combat h-12 w-12 text-base ${snap?.lowHp && (snap?.potions ?? 0) > 0 ? "potion-alert" : ""}`}
                     onPointerDown={(e) => {
                       e.preventDefault();
                       gameRef.current?.queuePotion();
@@ -1102,7 +1130,7 @@ export function App() {
                   }}
                 >
                   <Glyph name="dash" />
-                  <span className="combat-label">ESQUIVA</span>
+                  <span className="combat-label">ESQUIVA{snap && snap.dashCdSec > 0.05 ? ` ${snap.dashCdSec.toFixed(1)}` : ""}</span>{snap && snap.dashCdFrac > 0.02 && <span className="cd-sweep" style={{ background: `conic-gradient(rgba(0,0,0,.72) ${snap.dashCdFrac * 360}deg, transparent 0deg)` }} aria-hidden="true" />}
                 </button>
                 <div className="flex flex-col items-center gap-2.5">
                   <button
@@ -1115,7 +1143,7 @@ export function App() {
                     }}
                   >
                     <Glyph name="eclipse" className="special-glyph" />
-                    <span className="combat-label">ESPECIAL</span>
+                    <span className="combat-label">ESPECIAL {snap ? Math.min(40, snap.energy) : 0}/40</span>{snap && snap.specialFrac < 1 && <span className="cd-sweep" style={{ background: `conic-gradient(rgba(0,0,0,.72) ${(1 - snap.specialFrac) * 360}deg, transparent 0deg)` }} aria-hidden="true" />}
                     <span className="combat-sub">{snap?.specialName ?? "Giro do Eclipse"}</span>
                   </button>
                   <button
@@ -1166,6 +1194,12 @@ export function App() {
             </p>
             <p className="mt-2 text-sm text-[#9aa3b8]">
               Nível {snap?.level} · {snap?.kills} inimigos derrotados · {snap?.gold} de ouro (você mantém tudo)
+            </p>
+            <p className="mx-auto mt-3 max-w-sm rounded-md border border-[#c9a227]/40 bg-black/45 px-4 py-3 text-sm text-[#f5f0e1]">
+              {snap?.defeatTip}
+            </p>
+            <p className="mt-2 text-xs tracking-wide text-[#9aa3b8]">
+              Você desperta {snap && gameRef.current?.save.gateOpen ? "diante do portão da catedral" : "na praça da vila, em zona segura"}.
             </p>
             <div className="mt-6 flex flex-col gap-3">
               <button type="button" onClick={retry} className="btn-gothic btn-gothic-primary rounded-md px-5 py-4 text-lg font-bold">
@@ -1305,12 +1339,15 @@ export function App() {
               <p>
                 <strong className="text-[#f3d97b]">Combate:</strong> aperte atacar 3 vezes para o combo completo — o
                 terceiro golpe é o mais forte. Acerte sem ser atingido para manter o combo e encher a energia do
-                especial. Áreas vermelhas no chão são ataques inimigos: saia com dash!
+                especial. Áreas vermelhas/violetas no chão enchem antes do golpe inimigo: saia com dash!
+                Necromantes são suporte — o selo protege e cura aliados, então derrube eles primeiro.
               </p>
               <p>
                 <strong className="text-[#f3d97b]">Progressão:</strong> inimigos dropam armas, capacetes e armaduras.
                 Abra o inventário para comparar cada item com o equipado (▲ melhor, ▼ pior) e trocar de peça.
                 Nas cidades você está em zona segura: mobs não entram nem atacam lá dentro.
+                Materiais caem dos mobs e baús: no Ivar, prepare poções e reforce arma/armadura.
+                Baús fora da estrada são segredos — o cartão de missão avisa quando um está perto.
               </p>
               <p>
                 <strong className="text-[#f3d97b]">Save:</strong> o progresso (posição, nível, escolhas) salva sozinho.
@@ -1725,10 +1762,15 @@ function drawMinimap(canvas: HTMLCanvasElement | null, s: Snapshot) {
     ctx.fill();
   }
 
-  // Baús como pequenos pontos dourados, sem competir com o marcador principal.
-  ctx.fillStyle = "rgba(244,202,104,.72)";
+  // Baús são segredos: só aparecem no minimapa quando o Kael está perto
+  // (abertos ficam como memória fraca). Explorar fora da estrada recompensa.
   for (const chest of CHESTS) {
-    ctx.fillRect(sx(chest.x) - .8, sy(chest.y) - .8, 1.6, 1.6);
+    const opened = s.openedChests.includes(chest.id);
+    const near = Math.hypot(chest.x - s.x, chest.y - s.y) < 950;
+    if (!opened && !near) continue;
+    ctx.fillStyle = opened ? "rgba(244,202,104,.22)" : "rgba(255,214,110,.95)";
+    const r = opened ? .8 : 1.35;
+    ctx.fillRect(sx(chest.x) - r, sy(chest.y) - r, r * 2, r * 2);
   }
 
   // NPCs importantes.
