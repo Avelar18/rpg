@@ -316,7 +316,7 @@ export function App() {
     let raf = 0;
     let cancelled = false;
     let initTimeout = 0;
-    let contextLostHandler: ((event: WebGLContextEvent) => void) | null = null;
+    let contextLostHandler: EventListener | null = null;
     let last = performance.now();
     let accumulator = 0;
     const FIXED_STEP = 1 / 60;

@@ -1306,6 +1306,10 @@ export class Renderer3D {
       }
       cx /= chunk.length;
       cz /= chunk.length;
+      let chunkRadius = 6;
+      for (const p of chunk) {
+        chunkRadius = Math.max(chunkRadius, Math.hypot(wx(p.x) - cx, wz(p.y) - cz) + 6);
+      }
       for (const mesh of meshes) {
         const inst = new THREE.InstancedMesh(mesh.geometry, mesh.material, chunk.length);
         inst.castShadow = castShadow && this.quality === 2;
@@ -1324,8 +1328,6 @@ export class Renderer3D {
         inst.instanceMatrix.needsUpdate = true;
         // Bounding sphere manual do bloco: frustum culling barato sem o
         // computeBoundingSphere() varrendo instâncias na entrada.
-        let chunkRadius = 6;
-        for (const p of chunk) chunkRadius = Math.max(chunkRadius, Math.hypot(wx(p.x) - cx, wz(p.y) - cz) + 6);
         inst.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, 2, cz), chunkRadius);
         this.scene.add(inst);
         objects.push(inst);
@@ -1555,7 +1557,14 @@ export class Renderer3D {
       shadows.instanceMatrix.needsUpdate = true;
       shadows.renderOrder = 1;
       this.scene.add(shadows);
-      this.chunkCulling.push({ objects: [shadows], cx: cx / entries.length, cz: cz / entries.length });
+      const centerX = cx / entries.length;
+      const centerZ = cz / entries.length;
+      let chunkRadius = 6;
+      for (const tree of entries) {
+        const extent = 1.9 * Math.max(tree.sx, tree.sz) * 4.2;
+        chunkRadius = Math.max(chunkRadius, Math.hypot(wx(tree.x) - centerX, wz(tree.y) - centerZ) + extent);
+      }
+      this.chunkCulling.push({ objects: [shadows], cx: centerX, cz: centerZ, radius: chunkRadius });
     }
 
     // Feixes atmosféricos do eclipse. Geometria transparente, sem pós-processamento caro.
@@ -1691,7 +1700,14 @@ export class Renderer3D {
     await this.yieldToBrowser();
     await buildGothicStructures(this.scene, {
       quality: this.quality,
-      registerChunk: (objects, cx, cz) => this.chunkCulling.push({ objects, cx, cz }),
+      registerChunk: (objects, cx, cz) => {
+        let radius = 30;
+        for (const object of objects) {
+          const bounds = (object as THREE.InstancedMesh).boundingSphere;
+          if (bounds) radius = Math.max(radius, Math.hypot(bounds.center.x - cx, bounds.center.z - cz) + bounds.radius);
+        }
+        this.chunkCulling.push({ objects, cx, cz, radius });
+      },
       applySurface: (material) => this.applyProceduralSurface(material),
       yieldControl: () => this.yieldToBrowser(),
     });
@@ -1809,7 +1825,7 @@ export class Renderer3D {
       if (blades.instanceColor) blades.instanceColor.needsUpdate = true;
       blades.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx / entries.length, 0.4, cz / entries.length), 22);
       this.scene.add(blades);
-      this.chunkCulling.push({ objects: [blades], cx: cx / entries.length, cz: cz / entries.length });
+      this.chunkCulling.push({ objects: [blades], cx: cx / entries.length, cz: cz / entries.length, radius: 22 });
     }
   }
 

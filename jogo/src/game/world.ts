@@ -4,7 +4,7 @@
 export const WORLD_W = 9840;
 export const WORLD_H = 7155;
 
-export type RegionId = "vila" | "cemiterio" | "floresta" | "catedral" | "charco" | "planalto" | "coroa-boreal" | "ermos-leste" | "costa-cinzas" | "terras-crepusculo";
+export type RegionId = "vila" | "cemiterio" | "floresta" | "catedral" | "estrada" | "charco" | "planalto" | "coroa-boreal" | "ermos-leste" | "costa-cinzas" | "terras-crepusculo";
 
 export interface Region {
   id: RegionId;
