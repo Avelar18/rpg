@@ -468,8 +468,17 @@ export function runEngineQaSuite(): QaReport {
     assert(orbit.pitch <= 1.02 && orbit.pitch > 0.9, `pitch sem limite: ${orbit.pitch}`);
     orbit = applyOrbitDrag(orbit, 0, -10000);
     assert(orbit.pitch >= 0.16 && orbit.pitch < 0.25, `pitch mínimo errado: ${orbit.pitch}`);
-    assert(applyOrbitZoom(orbit, 100).dist >= 5.2, "zoom aproximou além do limite");
-    assert(applyOrbitZoom(orbit, 0.001).dist <= 12.5, "zoom afastou além do limite");
+    assert(applyOrbitZoom(orbit, 100).dist >= 4.6, "zoom aproximou além do limite");
+    assert(applyOrbitZoom(orbit, 0.001).dist <= 11.5, "zoom afastou além do limite");
+    assert(Math.abs(newOrbitState(0).dist - 7.2) < 0.001, "câmera inicial não está na distância próxima");
+    const invalidMove = resolveAnchoredMove(null, Number.NaN, Number.POSITIVE_INFINITY, Number.NaN);
+    assert(invalidMove.anchor === null && invalidMove.moveX === 0 && invalidMove.moveY === 0,
+      "entrada inválida contaminou o joystick");
+    assert(Number.isFinite(angleDiff(Number.NaN, 0)), "ângulo inválido gerou resultado não finito");
+    assert(Number.isFinite(applyOrbitDrag(newOrbitState(0), Number.NaN, Number.POSITIVE_INFINITY).pitch),
+      "arrasto inválido contaminou a câmera");
+    assert(Number.isFinite(stepOrbitCamera(newOrbitState(0), Number.NaN, true, Number.NaN).yaw),
+      "delta/ângulo inválido contaminou a câmera");
     // Toque duplo recentraliza atrás do Kael, suave.
     orbit = recenterOrbit(newOrbitState(0));
     for (let i = 0; i < 240 && orbit.recentering; i++) {
