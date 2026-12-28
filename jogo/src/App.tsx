@@ -18,11 +18,17 @@ import {
   DEFEAT_LINES,
   REGION_HOOKS,
   newSave,
-  rollUpgrades,
+  RARITY_COLOR,
+  RARITY_LABEL,
+  SLOT_LABEL,
+  itemPower,
+  itemStatLine,
+  itemSellValue,
+  type Item,
+  type ItemSlot,
   type StoryPage,
-  type Upgrade,
 } from "./game/data";
-import { REGIONS, PATHS, CHESTS, WORLD_W, WORLD_H, RESPAWN_VILA, RESPAWN_PORTAO, NPCS } from "./game/world";
+import { REGIONS, PATHS, CHESTS, SAFE_ZONES, WORLD_W, WORLD_H, RESPAWN_VILA, RESPAWN_PORTAO, NPCS } from "./game/world";
 import { playSound, setMuted } from "./game/sfx";
 import keyart from "./assets/keyart.webp";
 
@@ -62,7 +68,6 @@ export function App() {
   const saveQuery = useQuery({ queryKey: ["save"], queryFn: () => api.getSave({}) });
   const [screen, setScreen] = useState<Screen>("menu");
   const [dialogue, setDialogue] = useState<Dialogue | null>(null);
-  const [levelUpChoices, setLevelUpChoices] = useState<Upgrade[] | null>(null);
   const [defeated, setDefeated] = useState(false);
   const [victory, setVictory] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -123,14 +128,13 @@ export function App() {
   const rendererPausedRef = useRef(false);
   const rendererStartAtRef = useRef(0);
   const lastSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
-  const overlayRef = useRef({ dialogue: false, levelUp: false, defeated: false, victory: false, paused: false });
+  const overlayRef = useRef({ dialogue: false, defeated: false, victory: false, paused: false });
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fallbackCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const minimapRef = useRef<HTMLCanvasElement | null>(null);
   const keysRef = useRef<Set<string>>(new Set());
   const joyRef = useRef<{ id: number; ox: number; oy: number; dx: number; dy: number } | null>(null);
   const [joyKnob, setJoyKnob] = useState<{ x: number; y: number } | null>(null);
-  const levelQueueRef = useRef(0);
   const toastTimerRef = useRef<number>(0);
   const regionTimerRef = useRef<number>(0);
   const persistTimerRef = useRef<number>(0);
@@ -151,7 +155,6 @@ export function App() {
   });
   overlayRef.current = {
     dialogue: !!dialogue,
-    levelUp: !!levelUpChoices,
     defeated,
     victory,
     paused,
@@ -214,14 +217,6 @@ export function App() {
         case "save":
           if (game) persist(game.save);
           break;
-        case "levelup":
-          levelQueueRef.current += 1;
-          if (game) {
-            game.paused = true;
-            persist(game.save);
-          }
-          setLevelUpChoices((cur) => cur ?? rollUpgrades());
-          break;
         case "death":
           window.setTimeout(() => setDefeated(true), 900);
           break;
@@ -261,8 +256,6 @@ export function App() {
     setVictory(false);
     setPaused(false);
     setDialogue(null);
-    setLevelUpChoices(null);
-    levelQueueRef.current = 0;
     setSnap(game.snapshot());
     setScreen("game");
   }, [requestLandscape]);
@@ -426,7 +419,7 @@ export function App() {
               setRendererUi("ready");
               const g = gameRef.current;
               const ov = overlayRef.current;
-              if (g && rendererPausedRef.current && !ov.dialogue && !ov.levelUp && !ov.defeated && !ov.victory && !ov.paused) {
+              if (g && rendererPausedRef.current && !ov.dialogue && !ov.defeated && !ov.victory && !ov.paused) {
                 g.paused = false;
               }
               rendererPausedRef.current = false;
@@ -598,13 +591,13 @@ export function App() {
 
   const togglePause = useCallback(() => {
     const game = gameRef.current;
-    if (!game || dialogue || levelUpChoices || defeated || victory) return;
+    if (!game || dialogue || defeated || victory) return;
     setPaused((p) => {
       game.paused = !p;
       if (!p) persist(game.save);
       return !p;
     });
-  }, [dialogue, levelUpChoices, defeated, victory, persist]);
+  }, [dialogue, defeated, victory, persist]);
   const togglePauseRef = useRef(togglePause);
   togglePauseRef.current = togglePause;
 
@@ -618,7 +611,7 @@ export function App() {
       setDialogue({
         title: "Ivar, o andarilho",
         pages: [{ speaker: "Ivar", text: "Acampei aqui na praça porque é onde os vivos ainda passam. Tenho frascos que o Eclipse não tocou — trinta e cinco moedas cada. E se trouxer pedra e essência, amolo sua lâmina." }],
-        choices: [{ id: "pocao", title: "Comprar poção · 35 de ouro", desc: "Adiciona uma poção de cura à mochila." }, { id: "amolar", title: "Forjar lâmina · 5 pedras + 2 essências", desc: "Consome materiais e aumenta permanentemente o dano da espada." }, { id: "sair", title: "Deixar para depois", desc: "Guardar seus recursos." }],
+        choices: [{ id: "pocao", title: "Comprar poção · 35 de ouro", desc: "Adiciona uma poção de cura à mochila." }, { id: "amolar", title: "Forjar arma equipada · 5 pedras + 2 essências", desc: "Consome materiais e aumenta o dano da arma que você está usando." }, { id: "sair", title: "Deixar para depois", desc: "Guardar seus recursos." }],
         onChoice: (id) => {
           if (id === "pocao") {
             if (game.save.gold >= 35 && game.save.potions < 20) {
@@ -629,12 +622,14 @@ export function App() {
             } else if (game.save.potions >= 20) showToast("Sua mochila já está cheia de poções.");
             else showToast("Você precisa de mais 35 moedas.");
           } else if (id === "amolar") {
-            if (game.save.materials.pedra >= 5 && game.save.materials.essencia >= 2) {
+            const weapon = game.save.equipment.weapon;
+            if (weapon && game.save.materials.pedra >= 5 && game.save.materials.essencia >= 2) {
               game.save.materials.pedra -= 5;
               game.save.materials.essencia -= 2;
-              game.applyUpgrade("dano");
+              weapon.damage += 2;
+              game.refreshStats(0);
               persist(game.save);
-              showToast("A lâmina foi reforjada. Dano aumentado permanentemente.");
+              showToast(`${weapon.name} reforjada: dano +2.`);
             } else showToast("Materiais insuficientes: são necessárias 5 pedras e 2 essências.");
           }
           game.paused = false;
@@ -710,20 +705,6 @@ export function App() {
   }, [persist, showToast]);
   const doInteractRef = useRef(doInteract);
   doInteractRef.current = doInteract;
-
-  const chooseUpgrade = (u: Upgrade) => {
-    const game = gameRef.current;
-    if (!game) return;
-    game.applyUpgrade(u.id);
-    levelQueueRef.current = Math.max(0, levelQueueRef.current - 1);
-    if (levelQueueRef.current > 0) {
-      setLevelUpChoices(rollUpgrades());
-    } else {
-      setLevelUpChoices(null);
-      game.paused = false;
-    }
-    persist(game.save);
-  };
 
   const retry = () => {
     const game = gameRef.current;
@@ -914,6 +895,7 @@ export function App() {
                   <span className="hud-stat"><Glyph name="potion" /> {snap?.potions ?? 0} <small>POÇÕES</small></span>
                   <span className="hud-stat"><Glyph name="sword" /> {snap?.kills ?? 0} <small>DERROTADOS</small></span>
                   {snap?.hasKey && <span className="hud-stat hud-key"><Glyph name="key" /> CHAVE DE OSSO</span>}
+                  {snap?.safeZone && <span className="hud-stat hud-safe"><Glyph name="shield" /> ZONA SEGURA</span>}
                   {snap && snap.combo >= 3 && <span className="hud-combo">{snap.combo}× COMBO</span>}
                 </div>
               </section>
@@ -973,27 +955,28 @@ export function App() {
           )}
 
           {/* botão de interação */}
-          {interact && rendererUi !== "loading" && !dialogue && !levelUpChoices && !defeated && !victory && (
-            <div className="absolute inset-x-0 bottom-40 flex justify-center px-4 sm:bottom-32">
+          {interact && rendererUi !== "loading" && !dialogue && !defeated && !victory && !showInventory && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-44 z-30 flex justify-center px-4 sm:bottom-36">
               <button
                 type="button"
+                aria-label={interact.label}
                 onClick={doInteract}
-                className="btn-gothic btn-gothic-primary fade-up rounded-full px-5 py-3 text-base font-bold"
+                className="btn-gothic btn-gothic-primary fade-up pointer-events-auto flex min-h-14 touch-manipulation items-center gap-2 rounded-full px-6 py-3.5 text-base font-bold"
               >
-                <Glyph name="interact" /> {interact.label}
+                <Glyph name="interact" /> <span>{interact.label}</span>
               </button>
             </div>
           )}
 
           {/* controles */}
           {rendererUi !== "loading" && (
-          <div className="absolute inset-x-0 bottom-0 pb-safe">
-            <div className="game-controls flex items-end justify-between px-3 pb-3 sm:px-5 sm:pb-5">
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 pb-safe">
+            <div className="game-controls pointer-events-none flex items-end justify-between px-3 pb-3 sm:px-5 sm:pb-5">
               {/* joystick */}
               <div
                 role="application"
                 aria-label="Joystick de movimento"
-                className="relative h-36 w-36 shrink-0 touch-none sm:h-40 sm:w-40"
+                className="pointer-events-auto relative h-36 w-36 shrink-0 touch-none sm:h-40 sm:w-40"
                 onPointerDown={joyStart}
                 onPointerMove={joyMove}
                 onPointerUp={joyEnd}
@@ -1012,7 +995,7 @@ export function App() {
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-end gap-2.5 sm:gap-3">
+              <div className="pointer-events-auto flex shrink-0 items-end gap-2.5 sm:gap-3">
                 <div className="flex flex-col items-center gap-2.5">
                   <button
                     type="button"
@@ -1097,36 +1080,6 @@ export function App() {
         />
       )}
 
-      {/* level up */}
-      {levelUpChoices && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/70 px-4">
-          <div className="fade-up w-full max-w-lg">
-            <p className="font-display text-center text-3xl text-[#f3d97b] drop-shadow-[0_4px_16px_rgba(0,0,0,0.9)]">
-              Nível {snap?.level ?? ""}!
-            </p>
-            <p className="mt-1 text-center text-[#cdd3e4] italic">A chama da Aurora cresce. Escolha uma melhoria:</p>
-            <div className="mt-5 flex flex-col gap-3">
-              {levelUpChoices.map((u) => (
-                <button
-                  key={u.id}
-                  type="button"
-                  onClick={() => chooseUpgrade(u)}
-                  className="btn-gothic flex items-center gap-4 rounded-md px-4 py-3.5 text-left"
-                >
-                  <span className="text-3xl" aria-hidden>
-                    <Glyph name={u.icon} className="upgrade-glyph" />
-                  </span>
-                  <span>
-                    <span className="font-title block text-base font-bold text-[#f3d97b]">{u.name}</span>
-                    <span className="block text-sm tracking-normal text-[#cdd3e4] normal-case">{u.desc}</span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* derrota */}
       {defeated && (
         <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#1a0505]/85 px-4">
@@ -1196,37 +1149,16 @@ export function App() {
         </div>
       )}
 
-      {showInventory && screen === "game" && snap && (
-        <div className="absolute inset-0 z-[70] flex items-center justify-center bg-[#05070b]/80 p-4 backdrop-blur-sm">
-          <section className="inventory-panel w-full max-w-3xl p-5 sm:p-7" role="dialog" aria-modal="true" aria-label="Inventário de Kael">
-            <div className="flex items-start justify-between border-b border-[#c7a957]/30 pb-4">
-              <div><p className="font-title text-[10px] tracking-[.3em] text-[#c9a957]">PERTENCES DO EXILADO</p><h2 className="mt-1 font-display text-3xl text-[#f1e7d2]">Inventário</h2></div>
-              <button type="button" className="btn-combat h-10 w-10" onClick={() => { setShowInventory(false); if (gameRef.current) gameRef.current.paused = false; }} aria-label="Fechar inventário">×</button>
-            </div>
-            <div className="mt-5 grid gap-5 sm:grid-cols-[1.1fr_.9fr]">
-              <div><h3 className="inventory-heading">MOCHILA</h3><div className="mt-3 grid grid-cols-2 gap-3">
-                <div className="inventory-slot"><Glyph name="coin"/><b>{snap.gold}</b><span>Ouro</span></div>
-                <div className="inventory-slot"><Glyph name="potion"/><b>{snap.potions}</b><span>Poções de cura</span></div>
-                <div className="inventory-slot"><Glyph name="wood"/><b>{gameRef.current?.save.materials.madeira ?? 0}</b><span>Madeira antiga</span></div>
-                <div className="inventory-slot"><Glyph name="stone"/><b>{gameRef.current?.save.materials.pedra ?? 0}</b><span>Pedra</span></div>
-                <div className="inventory-slot"><Glyph name="essence"/><b>{gameRef.current?.save.materials.essencia ?? 0}</b><span>Essência do eclipse</span></div>
-                <div className="inventory-slot"><Glyph name="key"/><b>{snap.hasKey ? "1" : "0"}</b><span>Chave de Osso</span></div>
-              </div><p className="mt-3 text-xs leading-relaxed text-[#aeb4c1]">Recursos são obtidos em baús e formam a base do sistema de fabricação. Itens de missão ficam separados da mochila.</p></div>
-              <div><h3 className="inventory-heading">ATRIBUTOS</h3><div className="mt-3 space-y-2">
-                <div className="inventory-stat"><span>Nível</span><b>{snap.level}</b></div>
-                <div className="inventory-stat"><span>Vida</span><b>{snap.hp} / {snap.maxHp}</b></div>
-                <div className="inventory-stat"><span>Energia</span><b>{snap.energy} / 100</b></div>
-                <div className="inventory-stat"><span>Combo atual</span><b>{snap.combo}×</b></div>
-                <div className="inventory-stat"><span>Região</span><b>{snap.region}</b></div>
-              </div><h3 className="inventory-heading mt-5">EQUIPAMENTO</h3><div className="mt-3 space-y-2 text-sm text-[#d8d0c1]">
-                <div className="inventory-stat"><span>Arma</span><b>{gameRef.current?.save.choices.marta === "lamina" ? "Lâmina reforjada" : "Espada do exílio"}</b></div>
-                <div className="inventory-stat"><span>Armadura</span><b>{gameRef.current?.save.choices.marta === "armadura" ? "Placas reforçadas" : "Armadura de viagem"}</b></div>
-                <div className="inventory-stat"><span>Relíquia</span><b>{gameRef.current?.save.choices.altar === "sangue" ? "Pacto de Sangue" : gameRef.current?.save.choices.altar === "misericordia" ? "Bênção da Aurora" : "Nenhuma"}</b></div>
-              </div></div>
-            </div>
-            <div className="mt-5 flex justify-end border-t border-[#c7a957]/20 pt-4"><span className="text-xs tracking-wider text-[#9da2ae]">PRESSIONE I OU ESC PARA VOLTAR À JORNADA</span></div>
-          </section>
-        </div>
+      {showInventory && screen === "game" && snap && gameRef.current && (
+        <InventoryPanel
+          game={gameRef.current}
+          snap={snap}
+          onClose={() => { setShowInventory(false); if (gameRef.current) gameRef.current.paused = false; }}
+          onChanged={() => {
+            const game = gameRef.current;
+            if (game) { setSnap(game.snapshot()); persist(game.save); }
+          }}
+        />
       )}
 
       {/* pausa */}
@@ -1300,9 +1232,9 @@ export function App() {
                 especial. Áreas vermelhas no chão são ataques inimigos: saia com dash!
               </p>
               <p>
-                <strong className="text-[#f3d97b]">Progressão:</strong> inimigos dão XP, ouro e às vezes poções. Ao subir
-                de nível, escolha 1 de 3 melhorias. Baús escondidos guardam tesouros — explore os cantos do mapa.
-                Suas escolhas com Marta e o prisioneiro mudam seus atributos e a história.
+                <strong className="text-[#f3d97b]">Progressão:</strong> inimigos dropam armas, capacetes e armaduras.
+                Abra o inventário para comparar cada item com o equipado (▲ melhor, ▼ pior) e trocar de peça.
+                Nas cidades você está em zona segura: mobs não entram nem atacam lá dentro.
               </p>
               <p>
                 <strong className="text-[#f3d97b]">Save:</strong> o progresso (posição, nível, escolhas) salva sozinho.
@@ -1345,8 +1277,167 @@ function Glyph({ name, className = "" }: { name: string; className?: string }) {
     sword: "m14 4 6-2-2 6-9 9-4-4 9-9ZM5 14l5 5m-7 2 4-4",
     sunrise: "M3 18h18M5 14a7 7 0 0 1 14 0M12 2v4m-7 1 2 2m12-2-2 2M2 12h3m14 0h3",
     rotate: "M20 7v5h-5M4 17v-5h5M5.6 9A7 7 0 0 1 18 6l2 6M4 12l2 6a7 7 0 0 0 12.4-3",
+    helmet: "M4 15a8 8 0 0 1 16 0v3H4v-3Zm8-11v7m-8 7h16m-13 0v3m10-3v3",
+    armor: "M8 3 4 6l2 5v10h12V11l2-5-4-3a4 4 0 0 1-8 0Zm4 5v13M6 14h12",
   };
   return <svg className={className} width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name] ?? paths.sword} /></svg>;
+}
+
+
+function EquipmentSlotCard({ slot, item }: { slot: ItemSlot; item: Item | null }) {
+  const icon = slot === "weapon" ? "sword" : slot === "helmet" ? "helmet" : "armor";
+  return (
+    <div className="equipment-slot" style={{ borderColor: item ? RARITY_COLOR[item.rarity] : undefined }}>
+      <span className="equipment-slot-label">{SLOT_LABEL[slot].toUpperCase()}</span>
+      <Glyph name={icon} className="equipment-slot-icon" />
+      <strong style={{ color: item ? RARITY_COLOR[item.rarity] : undefined }}>{item?.name ?? "Vazio"}</strong>
+      <small>{item ? `Nv. ${item.level} · ${RARITY_LABEL[item.rarity]}` : "Nenhuma peça"}</small>
+      <small className="equipment-slot-stats">{item ? itemStatLine(item) : ""}</small>
+    </div>
+  );
+}
+
+function KaelFigure({ equipment }: { equipment: SaveState["equipment"] }) {
+  const weaponColor = equipment.weapon ? RARITY_COLOR[equipment.weapon.rarity] : "#9aa3b8";
+  const helmetColor = equipment.helmet ? RARITY_COLOR[equipment.helmet.rarity] : "#9aa3b8";
+  const armorColor = equipment.armor ? RARITY_COLOR[equipment.armor.rarity] : "#9aa3b8";
+  return (
+    <svg viewBox="0 0 180 260" className="kael-figure" role="img" aria-label="Kael com o equipamento atual">
+      <ellipse cx="90" cy="242" rx="52" ry="10" fill="rgba(0,0,0,.55)" />
+      <path d="M62 78 Q34 130 42 224 L66 196 L74 232 L86 120 Z" fill="#5d1220" />
+      <path d="M118 78 Q146 130 138 224 L114 196 L106 232 L94 120 Z" fill="#47101b" />
+      <path d="M74 168 L66 236 L84 236 L88 184 L94 236 L112 236 L104 168 Z" fill="#232836" />
+      <path d="M64 236 h24 l4 8 H60 Z M92 236 h24 l4 8 H88 Z" fill="#171a24" />
+      <path d="M58 76 Q90 60 122 76 L114 172 Q90 184 66 172 Z" fill="#2b3247" stroke={armorColor} strokeWidth="3" />
+      <path d="M66 92 H114 M68 116 H112 M70 140 H110 M90 72 V176" stroke="rgba(232,224,204,.28)" strokeWidth="2" fill="none" />
+      <circle cx="90" cy="104" r="11" fill="#11131c" stroke={armorColor} strokeWidth="2.5" />
+      <path d="M58 80 L34 150 L50 158 L66 104 Z M122 80 L146 138 L132 150 L114 104 Z" fill="#252b3b" stroke="rgba(232,224,204,.25)" />
+      <circle cx="90" cy="48" r="24" fill="#c9a184" />
+      <path d="M62 48 a28 28 0 0 1 56 0 l4 18 H58 Z" fill="#39415a" stroke={helmetColor} strokeWidth="3" />
+      <path d="M90 20 V58 M64 58 H116" stroke={helmetColor} strokeWidth="2.5" />
+      <circle cx="81" cy="52" r="2.6" fill="#171204" />
+      <circle cx="99" cy="52" r="2.6" fill="#171204" />
+      <g transform="rotate(38 142 142)">
+        <path d="M142 58 L150 42 L158 58 L154 142 H146 Z" fill="#dbe4f2" stroke={weaponColor} strokeWidth="2.5" />
+        <rect x="132" y="140" width="36" height="7" rx="3" fill={weaponColor} />
+        <rect x="146" y="147" width="8" height="30" rx="3" fill="#4a3520" />
+        <circle cx="150" cy="182" r="6" fill={weaponColor} />
+      </g>
+    </svg>
+  );
+}
+
+function InventoryPanel({
+  game,
+  snap,
+  onClose,
+  onChanged,
+}: {
+  game: Game;
+  snap: Snapshot;
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  const [filter, setFilter] = useState<"all" | ItemSlot>("all");
+  const equipment = game.save.equipment;
+  const items = [...game.save.inventory]
+    .filter((item) => filter === "all" || item.slot === filter)
+    .sort((a, b) => itemPower(b) - itemPower(a));
+  return (
+    <div className="absolute inset-0 z-[70] flex items-center justify-center bg-[#05070b]/85 p-2 backdrop-blur-sm sm:p-4">
+      <section className="inventory-panel w-full max-w-5xl p-4 sm:p-6" role="dialog" aria-modal="true" aria-label="Inventário de Kael">
+        <div className="flex items-start justify-between border-b border-[#c7a957]/30 pb-3">
+          <div>
+            <p className="font-title text-[10px] tracking-[.3em] text-[#c9a957]">PERTENCES DO EXILADO</p>
+            <h2 className="mt-1 font-display text-2xl text-[#f1e7d2] sm:text-3xl">Inventário</h2>
+            <p className="mt-1 text-xs text-[#aeb4c1]">Toque num item para equipar e substituir a peça atual. ▲ melhor · ▼ pior que o equipado.</p>
+          </div>
+          <button type="button" className="btn-combat h-11 w-11 shrink-0" onClick={onClose} aria-label="Fechar inventário">×</button>
+        </div>
+
+        <div className="inventory-layout mt-4">
+          <div className="inventory-character">
+            <h3 className="inventory-heading">KAEL · NÍVEL {snap.level}</h3>
+            <div className="inventory-figure-wrap">
+              <EquipmentSlotCard slot="helmet" item={equipment.helmet} />
+              <KaelFigure equipment={equipment} />
+              <div className="inventory-side-slots">
+                <EquipmentSlotCard slot="weapon" item={equipment.weapon} />
+                <EquipmentSlotCard slot="armor" item={equipment.armor} />
+              </div>
+            </div>
+            <div className="mt-3 space-y-1">
+              <div className="inventory-stat"><span>Vida</span><b>{snap.hp} / {snap.maxHp}</b></div>
+              <div className="inventory-stat"><span>Dano da arma</span><b>{Math.round(game.stats.damage)}</b></div>
+              <div className="inventory-stat"><span>Defesa</span><b>{Math.round(game.stats.armor * 100)}%</b></div>
+              <div className="inventory-stat"><span>Crítico</span><b>{Math.round(game.stats.critChance * 100)}%</b></div>
+              <div className="inventory-stat"><span>Ouro · Poções</span><b>{snap.gold} · {snap.potions}</b></div>
+              <div className="inventory-stat"><span>Madeira · Pedra · Essência</span><b>{game.save.materials.madeira} · {game.save.materials.pedra} · {game.save.materials.essencia}</b></div>
+            </div>
+          </div>
+
+          <div className="inventory-items">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="inventory-heading">MOCHILA ({game.save.inventory.length}/60)</h3>
+              <div className="inventory-filters" role="group" aria-label="Filtrar itens">
+                {([["all", "Todos"], ["weapon", "Armas"], ["helmet", "Capacetes"], ["armor", "Armaduras"]] as const).map(([id, label]) => (
+                  <button key={id} type="button" aria-pressed={filter === id}
+                    className={`inventory-filter ${filter === id ? "inventory-filter-active" : ""}`}
+                    onClick={() => setFilter(id)}>{label}</button>
+                ))}
+              </div>
+            </div>
+            {items.length === 0 ? (
+              <div className="inventory-empty">
+                <Glyph name="bag" className="mx-auto" />
+                <p>Nenhum item aqui ainda.</p>
+                <small>Derrote mobs fora das cidades: eles dropam armas, capacetes e armaduras.</small>
+              </div>
+            ) : (
+              <div className="inventory-grid">
+                {items.map((item) => {
+                  const equipped = equipment[item.slot];
+                  const diff = Math.round(itemPower(item) - (equipped ? itemPower(equipped) : 0));
+                  const mainDiff = item.slot === "weapon"
+                    ? item.damage - (equipped?.damage ?? 0)
+                    : item.defense - (equipped?.defense ?? 0);
+                  const mainLabel = item.slot === "weapon" ? "dano" : "defesa";
+                  return (
+                    <article key={item.id} className="inventory-item" style={{ borderColor: RARITY_COLOR[item.rarity] }}>
+                      <button type="button" className="inventory-item-main touch-manipulation"
+                        aria-label={`Equipar ${item.name}`}
+                        onClick={() => { if (game.equipItem(item.id)) onChanged(); }}>
+                        <span className="inventory-item-top">
+                          <Glyph name={item.slot === "weapon" ? "sword" : item.slot === "helmet" ? "helmet" : "armor"} />
+                          <span style={{ color: RARITY_COLOR[item.rarity] }}>{RARITY_LABEL[item.rarity]} · Nv. {item.level}</span>
+                          <span className={diff > 0 ? "compare-up" : diff < 0 ? "compare-down" : "compare-same"}>
+                            {diff > 0 ? `▲ +${diff}` : diff < 0 ? `▼ ${diff}` : "= igual"}
+                          </span>
+                        </span>
+                        <strong>{item.name}</strong>
+                        <small>{SLOT_LABEL[item.slot]} · {itemStatLine(item)}</small>
+                        <small className={mainDiff > 0 ? "compare-up" : mainDiff < 0 ? "compare-down" : "compare-same"}>
+                          {mainDiff > 0 ? `▲ +${mainDiff} de ${mainLabel} vs equipado`
+                            : mainDiff < 0 ? `▼ ${mainDiff} de ${mainLabel} vs equipado`
+                            : `Mesmo ${mainLabel} do equipado`}
+                        </small>
+                        <span className="inventory-equip-label">Equipar / substituir</span>
+                      </button>
+                      <button type="button" className="inventory-sell touch-manipulation"
+                        aria-label={`Vender ${item.name} por ${itemSellValue(item)} de ouro`}
+                        onClick={() => { if (game.sellItem(item.id)) onChanged(); }}>
+                        Vender · {itemSellValue(item)} ouro
+                      </button>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+    </div>
+  );
 }
 
 function DialogueOverlay({
@@ -1378,7 +1469,7 @@ function DialogueOverlay({
                 key={c.id}
                 type="button"
                 onClick={() => onChoice(c.id)}
-                className="btn-gothic rounded-md px-4 py-3 text-left"
+                className="btn-gothic min-h-14 touch-manipulation rounded-md px-4 py-3.5 text-left"
               >
                 <span className="font-title block text-base font-bold text-[#f3d97b]">{c.title}</span>
                 <span className="block text-sm tracking-normal text-[#cdd3e4] normal-case">{c.desc}</span>
@@ -1389,7 +1480,7 @@ function DialogueOverlay({
           <button
             type="button"
             onClick={() => (isLast ? onClose() : setPage(page + 1))}
-            className="btn-gothic btn-gothic-primary mt-4 w-full rounded-md px-5 py-3.5 font-bold"
+            className="btn-gothic btn-gothic-primary mt-4 min-h-14 w-full touch-manipulation rounded-md px-5 py-4 font-bold"
           >
             {isLast ? "Continuar" : `Continuar (${page + 1}/${total})`}
           </button>
@@ -1453,6 +1544,17 @@ function drawMinimap(canvas: HTMLCanvasElement | null, s: Snapshot) {
     ctx.lineWidth = .55;
     ctx.stroke();
     ctx.setLineDash([]);
+  }
+
+  // Zonas seguras das cidades.
+  for (const zone of SAFE_ZONES) {
+    ctx.beginPath();
+    ctx.arc(sx(zone.x), sy(zone.y), sx(zone.r), 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(243,217,123,.08)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(243,217,123,.55)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
   }
 
   // Ruínas, povoados e santuários que ajudam a ler a geografia do mundo.

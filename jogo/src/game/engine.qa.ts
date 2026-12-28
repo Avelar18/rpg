@@ -1,6 +1,6 @@
-import { newSave } from "./data";
+import { itemPower, newSave, REGION_HOOKS, rollItem } from "./data";
 import { Game } from "./engine";
-import { REGIONS, regionAt, WORLD_H, WORLD_W } from "./world";
+import { ENEMY_SPAWNS, isSafeZone, NPCS, REGIONS, regionAt, SAFE_ZONES, SPAWN, WORLD_H, WORLD_W } from "./world";
 
 export interface QaCheck {
   name: string;
@@ -122,6 +122,9 @@ export function runEngineQaSuite(): QaReport {
     const game = new Game(newSave(), () => undefined);
     const target = game.enemies.find((enemy) => enemy.kind !== "chefao");
     if (!target) throw new Error("nenhum inimigo comum disponível");
+    // Fora da zona segura da vila, senão o mob é empurrado para a fronteira.
+    game.px = 1900;
+    game.py = 2250;
     target.x = game.px + 68;
     target.y = game.py;
     target.homeX = target.x;
@@ -191,6 +194,132 @@ export function runEngineQaSuite(): QaReport {
     assert(regionAt(500, WORLD_H + 100).id === regionAt(500, WORLD_H - 1).id, "limite sul inconsistente");
     assert(regionAt(Number.NaN, 500).id === regionAt(0, 500).id, "NaN não foi normalizado");
     return "bordas e entradas não finitas tratadas";
+  });
+
+  check("Balanceamento: comum não cai em 3 golpes e solta ouro", () => {
+    const save = newSave();
+    const game = new Game(save, () => undefined);
+    const target = game.enemies.find((e) => e.kind === "cultista" && e.x === 1420);
+    assert(!!target, "cultista da vila não encontrado");
+    if (!target) return "";
+    game.enemies = [target];
+    game.px = target.x; game.py = target.y + 80; game.angle = -Math.PI / 2;
+    let hits = 0; let prev = target.hp; let t = 0;
+    while (t < 30 && target.state !== "dead" && !game.dead) {
+      const dx = target.x - game.px, dy = target.y - game.py, d = Math.hypot(dx, dy) || 1;
+      game.setMove(d > 70 ? dx / d : 0, d > 70 ? dy / d : 0);
+      game.queueAttack(); game.update(1 / 60); t += 1 / 60;
+      if (target.hp < prev) { hits++; prev = target.hp; }
+    }
+    assert(target.state === "dead", "cultista não morreu");
+    assert(hits >= 4, `cultista caiu em ${hits} golpes (esperado >= 4)`);
+    for (let i = 0; i < 240; i++) {
+      const dx = target.x - game.px, dy = target.y - game.py, d = Math.hypot(dx, dy) || 1;
+      game.setMove(dx / d, dy / d); game.update(1 / 60);
+    }
+    assert(game.save.gold > 0, "cultista não soltou ouro coletável");
+    return `cultista: ${hits} golpes, ${t.toFixed(2)}s, +${game.save.gold} ouro`;
+  });
+
+  check("Balanceamento: Malachar não cai para spam no nível 1", () => {
+    const save = newSave();
+    save.stage = "chefao"; save.gateOpen = true; save.x = 2850; save.y = 550;
+    const game = new Game(save, () => undefined);
+    const boss = game.enemies.find((e) => e.kind === "chefao");
+    assert(!!boss, "chefão não encontrado");
+    if (!boss) return "";
+    game.enemies = [boss];
+    game.px = boss.x; game.py = boss.y + 80; game.angle = -Math.PI / 2;
+    let t = 0;
+    while (t < 60 && boss.state !== "dead" && !game.dead) {
+      const dx = boss.x - game.px, dy = boss.y - game.py, d = Math.hypot(dx, dy) || 1;
+      game.setMove(d > 70 ? dx / d : 0, d > 70 ? dy / d : 0);
+      game.queueAttack(); game.update(1 / 60); t += 1 / 60;
+    }
+    assert(boss.state !== "dead", `Malachar caiu em ${t.toFixed(1)}s de spam nível 1`);
+    assert(game.hp < game.stats.maxHp, "Malachar não tirou vida do Kael");
+    return `spam nível 1: Kael caiu em ${t.toFixed(1)}s com o chefão a ${Math.ceil(boss.hp)} HP`;
+  });
+
+  check("Mercador Ivar perto do spawn e ganchos de região completos", () => {
+    const d = Math.hypot(NPCS.mercador.x - SPAWN.x, NPCS.mercador.y - SPAWN.y);
+    assert(d < 500, `Ivar a ${Math.round(d)} unidades do spawn`);
+    for (const r of REGIONS) assert(!!REGION_HOOKS[r.name], `sem gancho para ${r.name}`);
+    return `Ivar a ${Math.round(d)} unidades do spawn; 10 ganchos de região`;
+  });
+
+  check("Drop de item, equipar e comparar", () => {
+    const save = newSave();
+    const game = new Game(save, () => undefined);
+    const brute = game.enemies.find((e) => e.kind === "bruto");
+    assert(!!brute, "bruto não encontrado");
+    if (!brute) return "";
+    game.enemies = [brute];
+    brute.hp = 1;
+    game.px = brute.x; game.py = brute.y + 70; game.angle = -Math.PI / 2;
+    for (let i = 0; i < 240 && brute.state !== "dead"; i++) {
+      game.queueAttack(); game.update(1 / 60);
+    }
+    assert(brute.state === "dead", "bruto não morreu");
+    // Anda até o drop e coleta.
+    for (let i = 0; i < 360 && game.save.inventory.length === 0; i++) {
+      const dx = brute.x - game.px, dy = brute.y - game.py, d = Math.hypot(dx, dy) || 1;
+      game.setMove(dx / d, dy / d); game.update(1 / 60);
+    }
+    assert(game.save.inventory.length > 0, "mob não dropou item coletável");
+    const item = game.save.inventory[0]!;
+    const before = game.save.equipment[item.slot];
+    const beforePower = before ? itemPower(before) : 0;
+    assert(game.equipItem(item.id), "não conseguiu equipar o drop");
+    assert(game.save.equipment[item.slot]?.id === item.id, "item não ficou equipado");
+    assert(!!before && game.save.inventory.some((entry) => entry.id === before.id), "peça antiga não voltou para a mochila");
+    const rolled = rollItem(() => 0.5, 5);
+    assert(rolled.name.length > 0 && rolled.level >= 1, "roll de item inválido");
+    return `drop ${item.name} equipado (poder ${Math.round(itemPower(item))} vs ${Math.round(beforePower)})`;
+  });
+
+  check("Zona segura bloqueia entrada e ataque de mob", () => {
+    const save = newSave();
+    const game = new Game(save, () => undefined);
+    const zone = SAFE_ZONES[0]!;
+    game.px = zone.x; game.py = zone.y;
+    assert(game.playerInSafeZone(), "jogador deveria estar na zona segura");
+    const mob = game.enemies.find((e) => e.kind === "cultista")!;
+    game.enemies = [mob];
+    mob.x = zone.x + 120; mob.y = zone.y; mob.state = "chase";
+    const hpBefore = game.hp;
+    for (let i = 0; i < 240; i++) game.update(1 / 60);
+    assert(!isSafeZone(mob.x, mob.y), `mob entrou na zona segura (${Math.round(mob.x)},${Math.round(mob.y)})`);
+    assert(game.hp === hpBefore, "mob feriu o jogador dentro da zona segura");
+    // Arqueiro fora da cidade atirando para dentro também não fere.
+    const archer = game.enemies[0]!;
+    archer.kind = "arqueiro";
+    archer.x = zone.x + zone.r + 160; archer.y = zone.y; archer.state = "chase"; archer.attackCd = 0;
+    for (let i = 0; i < 360; i++) game.update(1 / 60);
+    assert(game.hp === hpBefore, "projétil feriu o jogador dentro da zona segura");
+    assert(ENEMY_SPAWNS.every((spawn) => !isSafeZone(spawn.x, spawn.y)), "há spawn dentro de zona segura");
+    return `mob parado na borda de ${zone.name}, vida intacta`;
+  });
+
+  check("Novos mobs com nível e sem modal de evolução", () => {
+    const save = newSave();
+    const events: string[] = [];
+    const game = new Game(save, (event) => events.push(event.type));
+    const kinds = new Set(game.enemies.map((e) => e.kind));
+    for (const kind of ["necromante", "cavaleiro", "espectro", "golem", "cacador"] as const) {
+      assert(kinds.has(kind), `mob novo ausente: ${kind}`);
+    }
+    assert(game.enemies.every((e) => e.level >= 1 && e.name.length > 0), "mob sem nível/nome");
+    const mob = game.enemies.find((e) => e.kind === "cultista")!;
+    game.enemies = [mob];
+    mob.hp = 1; mob.xp = 500;
+    game.px = mob.x; game.py = mob.y + 70; game.angle = -Math.PI / 2;
+    for (let i = 0; i < 240 && mob.state !== "dead"; i++) {
+      game.queueAttack(); game.update(1 / 60);
+    }
+    assert(game.save.level > 1, "XP não subiu o nível");
+    assert(!game.paused, "subir de nível pausou o jogo (modal de evolução)");
+    return `${kinds.size} tipos de mob; nível ${game.save.level} sem pausa/modal`;
   });
 
   const failures = checks.filter((item) => !item.passed).length;

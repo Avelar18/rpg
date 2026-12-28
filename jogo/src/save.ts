@@ -1,5 +1,21 @@
 // Persistência local resiliente. O formato versionado é compatível com os saves existentes.
 import { WORLD_W, WORLD_H } from "./game/world";
+
+export type ItemSlot = "weapon" | "helmet" | "armor";
+export type ItemRarity = "comum" | "incomum" | "raro" | "epico" | "lendario";
+export interface Item {
+  id: string;
+  baseId: string;
+  slot: ItemSlot;
+  name: string;
+  rarity: ItemRarity;
+  level: number;
+  damage: number;
+  defense: number;
+  hp: number;
+  crit: number;
+}
+
 export interface SaveState {
   version: 1;
   stage: "intro" | "falar-marta" | "chave" | "floresta" | "portao" | "chefao" | "vitoria";
@@ -17,6 +33,8 @@ export interface SaveState {
     prisioneiro?: "libertar" | "deixar";
   };
   chests: string[];
+  inventory: Item[];
+  equipment: { weapon: Item | null; helmet: Item | null; armor: Item | null };
   hasKey: boolean;
   gateOpen: boolean;
   kills: number;
@@ -43,6 +61,39 @@ function finite(value: unknown, fallback: number, min: number, max: number): num
     : fallback;
 }
 
+const ITEM_SLOTS = new Set(["weapon", "helmet", "armor"]);
+const ITEM_RARITIES = new Set(["comum", "incomum", "raro", "epico", "lendario"]);
+
+function normalizeItem(value: unknown, expectedSlot?: ItemSlot): Item | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(value.id)) return null;
+  if (typeof value.baseId !== "string" || !/^[a-zA-Z0-9_-]{1,48}$/.test(value.baseId)) return null;
+  if (typeof value.slot !== "string" || !ITEM_SLOTS.has(value.slot)) return null;
+  if (expectedSlot && value.slot !== expectedSlot) return null;
+  if (typeof value.name !== "string" || value.name.trim().length === 0) return null;
+  if (typeof value.rarity !== "string" || !ITEM_RARITIES.has(value.rarity)) return null;
+  return {
+    id: value.id,
+    baseId: value.baseId,
+    slot: value.slot as ItemSlot,
+    name: value.name.slice(0, 80),
+    rarity: value.rarity as ItemRarity,
+    level: Math.floor(finite(value.level, 1, 1, 99)),
+    damage: Math.floor(finite(value.damage, 0, 0, 999)),
+    defense: Math.floor(finite(value.defense, 0, 0, 60)),
+    hp: Math.floor(finite(value.hp, 0, 0, 999)),
+    crit: Math.floor(finite(value.crit, 0, 0, 60)),
+  };
+}
+
+function starterEquipment(): SaveState["equipment"] {
+  return {
+    weapon: { id: "inicial-espada-exilio", baseId: "espada-exilio", slot: "weapon", name: "Espada do Exílio", rarity: "comum", level: 1, damage: 0, defense: 0, hp: 0, crit: 0 },
+    helmet: { id: "inicial-capuz-exilio", baseId: "capuz-exilio", slot: "helmet", name: "Capuz do Exílio", rarity: "comum", level: 1, damage: 0, defense: 0, hp: 0, crit: 0 },
+    armor: { id: "inicial-armadura-viagem", baseId: "armadura-viagem", slot: "armor", name: "Armadura de Viagem", rarity: "comum", level: 1, damage: 0, defense: 0, hp: 0, crit: 0 },
+  };
+}
+
 function normalizeSave(value: unknown): SaveState | null {
   if (!isRecord(value) || value.version !== 1 || !STAGES.has(value.stage as SaveState["stage"])) return null;
   if (!isRecord(value.choices) || !isRecord(value.upgrades)) return null;
@@ -64,6 +115,25 @@ function normalizeSave(value: unknown): SaveState | null {
     typeof id === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(id),
   ))].slice(0, 100);
 
+  // Saves antigos (sem inventário/equipamento) recebem o conjunto inicial.
+  const starter = starterEquipment();
+  const rawEquipment = isRecord(value.equipment) ? value.equipment : {};
+  const equipment: SaveState["equipment"] = {
+    weapon: normalizeItem(rawEquipment.weapon, "weapon") ?? starter.weapon,
+    helmet: normalizeItem(rawEquipment.helmet, "helmet") ?? starter.helmet,
+    armor: normalizeItem(rawEquipment.armor, "armor") ?? starter.armor,
+  };
+  const equippedIds = new Set([equipment.weapon?.id, equipment.helmet?.id, equipment.armor?.id]);
+  const inventory: Item[] = [];
+  if (Array.isArray(value.inventory)) {
+    for (const raw of value.inventory.slice(0, 120)) {
+      const item = normalizeItem(raw);
+      if (!item || equippedIds.has(item.id) || inventory.some((entry) => entry.id === item.id)) continue;
+      inventory.push(item);
+      if (inventory.length >= 60) break;
+    }
+  }
+
   return {
     version: 1,
     stage: value.stage as SaveState["stage"],
@@ -81,6 +151,8 @@ function normalizeSave(value: unknown): SaveState | null {
     upgrades,
     choices,
     chests,
+    inventory,
+    equipment,
     hasKey: value.hasKey === true,
     gateOpen: value.gateOpen === true,
     kills: Math.floor(finite(value.kills, 0, 0, 1_000_000)),

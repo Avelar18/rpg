@@ -1,6 +1,8 @@
 // Dados do Capítulo 1 de "Cinzas de Valdris": história, missões, melhorias
 // e o cálculo de atributos a partir do progresso salvo.
-import type { SaveState } from "../save";
+import type { Item, ItemRarity, ItemSlot, SaveState } from "../save";
+
+export type { Item, ItemRarity, ItemSlot };
 
 export type Stage = SaveState["stage"];
 
@@ -71,11 +73,135 @@ export function newSave(): SaveState {
     upgrades: {},
     choices: {},
     chests: [],
+    inventory: [],
+    equipment: starterEquipment(),
     hasKey: false,
     gateOpen: false,
     kills: 0,
     deaths: 0,
   };
+}
+
+
+// ---- Equipamento: progressão por drops (sem escolha ao subir de nível) ----
+export const RARITY_LABEL: Record<ItemRarity, string> = {
+  comum: "Comum", incomum: "Incomum", raro: "Raro", epico: "Épico", lendario: "Lendário",
+};
+export const RARITY_COLOR: Record<ItemRarity, string> = {
+  comum: "#cbd5e1", incomum: "#4ade80", raro: "#60a5fa", epico: "#c084fc", lendario: "#fbbf24",
+};
+export const SLOT_LABEL: Record<ItemSlot, string> = {
+  weapon: "Arma", helmet: "Capacete", armor: "Armadura",
+};
+
+export function starterEquipment(): SaveState["equipment"] {
+  return {
+    weapon: { id: "inicial-espada-exilio", baseId: "espada-exilio", slot: "weapon", name: "Espada do Exílio", rarity: "comum", level: 1, damage: 0, defense: 0, hp: 0, crit: 0 },
+    helmet: { id: "inicial-capuz-exilio", baseId: "capuz-exilio", slot: "helmet", name: "Capuz do Exílio", rarity: "comum", level: 1, damage: 0, defense: 0, hp: 0, crit: 0 },
+    armor: { id: "inicial-armadura-viagem", baseId: "armadura-viagem", slot: "armor", name: "Armadura de Viagem", rarity: "comum", level: 1, damage: 0, defense: 0, hp: 0, crit: 0 },
+  };
+}
+
+interface ItemBase {
+  baseId: string;
+  slot: ItemSlot;
+  name: string;
+  damage: number;
+  defense: number;
+  hp: number;
+  crit: number;
+  weight: number;
+}
+
+// Bases variadas: cada drop combina base + raridade + nível do mob +
+// prefixo/sufixo, então duas peças do mesmo tipo raramente são iguais.
+export const ITEM_BASES: ItemBase[] = [
+  { baseId: "espada-curta", slot: "weapon", name: "Espada Curta", damage: 3, defense: 0, hp: 0, crit: 1, weight: 10 },
+  { baseId: "espada-longa", slot: "weapon", name: "Espada Longa", damage: 5, defense: 0, hp: 0, crit: 1, weight: 9 },
+  { baseId: "adaga-ossos", slot: "weapon", name: "Adaga de Ossos", damage: 3, defense: 0, hp: 0, crit: 5, weight: 8 },
+  { baseId: "machado-guerra", slot: "weapon", name: "Machado de Guerra", damage: 7, defense: 0, hp: 4, crit: 0, weight: 7 },
+  { baseId: "maca-ferro", slot: "weapon", name: "Maça de Ferro Negro", damage: 6, defense: 1, hp: 6, crit: 0, weight: 7 },
+  { baseId: "lanca-exilado", slot: "weapon", name: "Lança do Exilado", damage: 6, defense: 0, hp: 0, crit: 3, weight: 7 },
+  { baseId: "foice-cinzas", slot: "weapon", name: "Foice das Cinzas", damage: 8, defense: 0, hp: 0, crit: 4, weight: 5 },
+  { baseId: "martelo-sino", slot: "weapon", name: "Martelo de Sino", damage: 9, defense: 1, hp: 10, crit: 0, weight: 5 },
+  { baseId: "lamina-eclipse", slot: "weapon", name: "Lâmina do Eclipse", damage: 11, defense: 0, hp: 0, crit: 5, weight: 3 },
+  { baseId: "espada-aurora", slot: "weapon", name: "Espada da Aurora", damage: 12, defense: 1, hp: 12, crit: 3, weight: 2 },
+  { baseId: "capuz-couro", slot: "helmet", name: "Capuz de Couro", damage: 0, defense: 1, hp: 6, crit: 1, weight: 10 },
+  { baseId: "elmo-ferro", slot: "helmet", name: "Elmo de Ferro", damage: 0, defense: 2, hp: 10, crit: 0, weight: 9 },
+  { baseId: "mascara-cultista", slot: "helmet", name: "Máscara do Cultista", damage: 1, defense: 1, hp: 4, crit: 3, weight: 7 },
+  { baseId: "capacete-placas", slot: "helmet", name: "Capacete de Placas", damage: 0, defense: 3, hp: 14, crit: 0, weight: 7 },
+  { baseId: "coroa-cinzas", slot: "helmet", name: "Coroa de Cinzas", damage: 2, defense: 2, hp: 12, crit: 3, weight: 4 },
+  { baseId: "elmo-cavaleiro", slot: "helmet", name: "Elmo do Cavaleiro Caído", damage: 1, defense: 4, hp: 18, crit: 1, weight: 4 },
+  { baseId: "diadema-aurora", slot: "helmet", name: "Diadema da Aurora", damage: 3, defense: 3, hp: 16, crit: 4, weight: 2 },
+  { baseId: "armadura-couro", slot: "armor", name: "Armadura de Couro", damage: 0, defense: 2, hp: 12, crit: 1, weight: 10 },
+  { baseId: "cota-malha", slot: "armor", name: "Cota de Malha", damage: 0, defense: 4, hp: 18, crit: 0, weight: 9 },
+  { baseId: "manto-sombras", slot: "armor", name: "Manto das Sombras", damage: 2, defense: 3, hp: 14, crit: 4, weight: 7 },
+  { baseId: "placas-negras", slot: "armor", name: "Placas Negras", damage: 0, defense: 6, hp: 26, crit: 0, weight: 7 },
+  { baseId: "armadura-osso", slot: "armor", name: "Armadura de Ossos", damage: 2, defense: 5, hp: 22, crit: 2, weight: 5 },
+  { baseId: "couraça-eclipse", slot: "armor", name: "Couraça do Eclipse", damage: 3, defense: 7, hp: 30, crit: 3, weight: 4 },
+  { baseId: "armadura-aurora", slot: "armor", name: "Armadura da Aurora", damage: 3, defense: 8, hp: 38, crit: 2, weight: 2 },
+];
+
+const ITEM_PREFIX = ["", "", "Reforjada", "Sombria", "Antiga", "Do Eclipse", "Da Aurora", "Enferrujada", "Sagrada", "Amaldiçoada"];
+const ITEM_SUFFIX = ["", "", "do Exílio", "das Cinzas", "do Carrasco", "da Vigília", "do Eclipse", "de Valdris", "do Sem-Nome"];
+
+export function rollItem(random: () => number, mobLevel: number, guaranteedRarity?: ItemRarity): Item {
+  const totalWeight = ITEM_BASES.reduce((sum, base) => sum + base.weight, 0);
+  let pick = random() * totalWeight;
+  let base = ITEM_BASES[0] as ItemBase;
+  for (const candidate of ITEM_BASES) {
+    pick -= candidate.weight;
+    if (pick <= 0) { base = candidate; break; }
+  }
+  const roll = random();
+  const rarity: ItemRarity = guaranteedRarity
+    ?? (roll < 0.015 ? "lendario" : roll < 0.07 ? "epico" : roll < 0.22 ? "raro" : roll < 0.52 ? "incomum" : "comum");
+  const rarityMult = { comum: 1, incomum: 1.35, raro: 1.8, epico: 2.5, lendario: 3.6 }[rarity];
+  const level = Math.max(1, Math.round(mobLevel + (random() * 2 - 0.5)));
+  const scale = rarityMult * (0.75 + level * 0.16) * (0.85 + random() * 0.35);
+  const prefix = rarity === "comum" ? "" : (ITEM_PREFIX[Math.floor(random() * ITEM_PREFIX.length)] ?? "");
+  const suffix = rarity === "epico" || rarity === "lendario"
+    ? (ITEM_SUFFIX[Math.floor(random() * ITEM_SUFFIX.length)] ?? "")
+    : "";
+  const name = [prefix, base.name, suffix].filter(Boolean).join(" ").slice(0, 80);
+  const id = `item-${Math.floor(random() * 0xffffffff).toString(36)}-${Math.floor(random() * 0xffff).toString(36)}`;
+  return {
+    id,
+    baseId: base.baseId,
+    slot: base.slot,
+    name,
+    rarity,
+    level,
+    damage: Math.max(0, Math.round(base.damage * scale)),
+    defense: Math.max(0, Math.round(base.defense * scale)),
+    hp: Math.max(0, Math.round(base.hp * scale)),
+    crit: Math.max(0, Math.round(base.crit * Math.sqrt(scale))),
+  };
+}
+
+/** Poder resumido p/ comparar peças do mesmo slot (dano pesa na arma,
+ *  defesa/vida pesam na armadura/capacete). */
+export function itemPower(item: Item): number {
+  return item.damage * 3 + item.defense * 5 + item.hp * 0.45 + item.crit * 1.6;
+}
+
+export function itemMainStat(item: Item): string {
+  if (item.slot === "weapon") return `Dano +${item.damage}`;
+  return `Defesa +${item.defense}%`;
+}
+
+export function itemStatLine(item: Item): string {
+  const parts: string[] = [];
+  if (item.damage > 0) parts.push(`Dano +${item.damage}`);
+  if (item.defense > 0) parts.push(`Def +${item.defense}%`);
+  if (item.hp > 0) parts.push(`Vida +${item.hp}`);
+  if (item.crit > 0) parts.push(`Crít +${item.crit}%`);
+  return parts.join(" · ") || "Sem bônus";
+}
+
+export function itemSellValue(item: Item): number {
+  const rarityValue = { comum: 8, incomum: 18, raro: 42, epico: 95, lendario: 220 }[item.rarity];
+  return Math.round(rarityValue + itemPower(item) * 1.2 + item.level * 3);
 }
 
 export interface Stats {
@@ -94,9 +220,14 @@ export interface Stats {
 export function computeStats(save: SaveState): Stats {
   const u = save.upgrades;
   const get = (id: string) => u[id] ?? 0;
-  let maxHp = 130 + (save.level - 1) * 12 + get("vida") * 30;
-  let damage = 17 * Math.pow(1.18, get("dano")) + (save.level - 1) * 1.6;
-  let armor = Math.min(0.5, get("armadura") * 0.12);
+  const eq = save.equipment;
+  const gearDamage = (eq.weapon?.damage ?? 0) + (eq.helmet?.damage ?? 0) + (eq.armor?.damage ?? 0);
+  const gearHp = (eq.weapon?.hp ?? 0) + (eq.helmet?.hp ?? 0) + (eq.armor?.hp ?? 0);
+  const gearDefense = (eq.weapon?.defense ?? 0) + (eq.helmet?.defense ?? 0) + (eq.armor?.defense ?? 0);
+  const gearCrit = (eq.weapon?.crit ?? 0) + (eq.helmet?.crit ?? 0) + (eq.armor?.crit ?? 0);
+  let maxHp = 130 + (save.level - 1) * 12 + get("vida") * 30 + gearHp;
+  let damage = (17 + gearDamage) * Math.pow(1.18, get("dano")) + (save.level - 1) * 1.6;
+  let armor = Math.min(0.62, get("armadura") * 0.12 + gearDefense / 100);
   if (save.choices.altar === "sangue") {
     damage *= 1.18;
     maxHp -= 15;
@@ -110,7 +241,7 @@ export function computeStats(save: SaveState): Stats {
     speed: 248 * Math.pow(1.1, get("velocidade")),
     dashCooldown: 1.15 * Math.pow(0.72, get("dash")),
     specialDamage: 46 * Math.pow(1.35, get("especial")) * (damage / 17),
-    critChance: 0.05 + get("critico") * 0.13 + (save.choices.prisioneiro === "deixar" ? 0.1 : 0),
+    critChance: 0.05 + gearCrit / 100 + get("critico") * 0.13 + (save.choices.prisioneiro === "deixar" ? 0.1 : 0),
     energyRegen: 9 + get("energia") * 6,
     potionHeal: 55 + get("pocao") * 30,
     armor,
@@ -120,37 +251,6 @@ export function computeStats(save: SaveState): Stats {
 
 export function xpForNext(level: number): number {
   return Math.round(55 * Math.pow(1.45, level - 1));
-}
-
-export interface Upgrade {
-  id: string;
-  name: string;
-  desc: string;
-  icon: string;
-}
-
-export const UPGRADES: Upgrade[] = [
-  { id: "dano", name: "Lâmina Afiada", desc: "+18% de dano da espada", icon: "sword" },
-  { id: "vida", name: "Coração de Ferro", desc: "+30 de vida máxima e cura 40%", icon: "heart" },
-  { id: "velocidade", name: "Passos do Exílio", desc: "+10% de velocidade de movimento", icon: "fog" },
-  { id: "dash", name: "Sombra Veloz", desc: "Dash recarrega 28% mais rápido", icon: "dash" },
-  { id: "especial", name: "Fúria do Eclipse", desc: "+35% de dano do ataque especial", icon: "eclipse" },
-  { id: "critico", name: "Olho do Carrasco", desc: "+13% de chance de crítico (dano dobrado)", icon: "target" },
-  { id: "energia", name: "Alma Faminta", desc: "Energia regenera bem mais rápido", icon: "flame" },
-  { id: "pocao", name: "Elixir Forte", desc: "Poções curam +30 e ganhe 1 poção", icon: "potion" },
-  { id: "armadura", name: "Placas Negras", desc: "Recebe 12% menos dano", icon: "shield" },
-  { id: "combo", name: "Dança da Guerra", desc: "O combo demora mais para cair", icon: "sword" },
-];
-
-export function rollUpgrades(): Upgrade[] {
-  const pool = [...UPGRADES];
-  const out: Upgrade[] = [];
-  while (out.length < 3 && pool.length > 0) {
-    const i = Math.floor(Math.random() * pool.length);
-    const [picked] = pool.splice(i, 1);
-    if (picked) out.push(picked);
-  }
-  return out;
 }
 
 // ---- História ---------------------------------------------------------------

@@ -14,7 +14,7 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import type { Enemy, Game } from "./engine";
-import { OBJECTIVES } from "./data";
+import { OBJECTIVES, RARITY_COLOR } from "./data";
 import { buildGothicStructures } from "./structures";
 import {
   CHESTS,
@@ -26,6 +26,7 @@ import {
   PATHS,
   PUDDLES,
   REGIONS,
+  SAFE_ZONES,
   TORCHES,
   WORLD_H,
   WORLD_W,
@@ -154,6 +155,7 @@ interface Rig {
   mats: THREE.MeshStandardMaterial[];
   barBg?: THREE.Sprite;
   barFg?: THREE.Sprite;
+  levelSprite?: THREE.Sprite;
   deadT: number;
   seen: boolean;
 }
@@ -172,12 +174,30 @@ const ENEMY_MODEL: Record<Enemy["kind"], string> = {
   arqueiro: "esqueleto",
   bruto: "bruto",
   chefao: "malachar",
+  necromante: "cultista",
+  cavaleiro: "esqueleto",
+  espectro: "cultista",
+  golem: "bruto",
+  cacador: "esqueleto",
 };
 const ENEMY_HEIGHT: Record<Enemy["kind"], number> = {
   cultista: 2.1,
   arqueiro: 2.1,
   bruto: 2.9,
   chefao: 3.9,
+  necromante: 2.35,
+  cavaleiro: 2.45,
+  espectro: 2.0,
+  golem: 3.35,
+  cacador: 2.05,
+};
+const ENEMY_SCALE: Record<Enemy["kind"], number> = {
+  cultista: 1, arqueiro: 1, bruto: 1, chefao: 1,
+  necromante: 1.08, cavaleiro: 1.16, espectro: 0.94, golem: 1.22, cacador: 0.96,
+};
+const ENEMY_TINT: Partial<Record<Enemy["kind"], number>> = {
+  necromante: 0x8b5cf6, cavaleiro: 0xb91c1c, espectro: 0x7dd3fc,
+  golem: 0x9aa3b8, cacador: 0x65a30d,
 };
 
 export class Renderer3D {
@@ -212,7 +232,7 @@ export class Renderer3D {
   private ashVel: Float32Array | null = null;
   private eclipse: THREE.Group | null = null;
   private projPool: THREE.Mesh[] = [];
-  private dropPool: { grp: THREE.Group; coin: THREE.Object3D | null; flask: THREE.Object3D | null }[] = [];
+  private dropPool: { grp: THREE.Group; coin: THREE.Object3D | null; flask: THREE.Object3D | null; item: THREE.Group | null; itemMats: THREE.MeshStandardMaterial[] }[] = [];
   private cullSprites: THREE.Sprite[] = [];
   private beaconDiamond: THREE.Object3D | null = null;
   private floaterTexCache = new Map<string, THREE.CanvasTexture>();
@@ -292,7 +312,7 @@ export class Renderer3D {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.info.autoReset = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.18;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 400);
     // Bloom discreto nos realces emissivos: runas, eclipse, tochas e efeitos.
@@ -319,8 +339,8 @@ export class Renderer3D {
       this.composer.addPass(this.bloom);
       this.composer.addPass(new OutputPass());
     }
-    this.scene.fog = new THREE.FogExp2(0x232838, 0.0044);
-    this.scene.background = new THREE.Color(0x111625);
+    this.scene.fog = new THREE.FogExp2(0x252c3a, 0.0036);
+    this.scene.background = new THREE.Color(0x141a28);
 
     // Em aparelhos no perfil mínimo, evita o custo do mapa de ambiente.
     // Nos demais, gera o mapa PBR e libera o gerador temporário.
@@ -331,9 +351,9 @@ export class Renderer3D {
       pmrem.dispose();
     }
 
-    const hemi = new THREE.HemisphereLight(0xb9c8e2, 0x2a2c30, 1.22);
+    const hemi = new THREE.HemisphereLight(0xc4d2e8, 0x33302a, 1.38);
     this.scene.add(hemi);
-    this.sun = new THREE.DirectionalLight(0xffe3c0, 2.2);
+    this.sun = new THREE.DirectionalLight(0xffdfb4, 2.45);
     this.sunShadowQuality();
     const sc = this.sun.shadow.camera;
     sc.left = -27; sc.right = 27; sc.top = 27; sc.bottom = -27;
@@ -345,7 +365,7 @@ export class Renderer3D {
     this.playerFill = new THREE.PointLight(0xa8aef2, 1.7, 6.4, 2);
     this.scene.add(this.playerFill);
     // Preenchimento frio violeta do eclipse, sem sombra.
-    const fill = new THREE.DirectionalLight(0x9b83ef, 0.52);
+    const fill = new THREE.DirectionalLight(0x9b83ef, 0.38);
     fill.position.set(30, 40, 20);
     this.scene.add(fill);
     for (let i = 0; i < 3; i++) {
@@ -386,7 +406,7 @@ export class Renderer3D {
       : /ferro|metal|aco|aço|prata|ouro|iron|steel/.test(name) ? "metal"
       : /couro|leather|tecido|tunica|túnica|capa|cloth|vestido|avental/.test(name) ? "fabric"
       : "surface";
-    const strength = style === "stone" ? 0.105 : style === "organic" ? 0.13 : style === "metal" ? 0.035 : style === "fabric" ? 0.045 : 0.055;
+    const strength = style === "stone" ? 0.032 : style === "organic" ? 0.04 : style === "metal" ? 0.012 : style === "fabric" ? 0.015 : 0.018;
     material.onBeforeCompile = (shader) => {
       shader.vertexShader = shader.vertexShader.replace(
         "#include <common>",
@@ -427,14 +447,13 @@ export class Renderer3D {
         `#include <color_fragment>
          vec3 valdrisP = vValdrisWorldPosition * ${style === "organic" ? "vec3(2.2, 8.0, 2.2)" : "vec3(3.4)"};
          float valdrisBroad = valdrisNoise(valdrisP);
-         float valdrisFine = ${lightProfile ? "valdrisBroad" : "valdrisNoise(valdrisP * 3.7)"};
-         float valdrisGrain = (valdrisBroad - 0.5) * ${strength.toFixed(3)} + (valdrisFine - 0.5) * ${(strength * 0.42).toFixed(3)};
+         float valdrisGrain = (valdrisBroad - 0.5) * ${strength.toFixed(3)};
          diffuseColor.rgb *= 1.0 + valdrisGrain;`,
       );
       shader.fragmentShader = shader.fragmentShader.replace(
         "#include <roughnessmap_fragment>",
         `#include <roughnessmap_fragment>
-         roughnessFactor = clamp(roughnessFactor + (valdrisBroad - 0.5) * ${style === "metal" ? "0.08" : "0.16"}, 0.04, 1.0);`,
+         roughnessFactor = clamp(roughnessFactor + (valdrisBroad - 0.5) * ${style === "metal" ? "0.03" : "0.06"}, 0.04, 1.0);`,
       );
     };
     material.customProgramCacheKey = () => `valdris-surface-${style}-${strength}-${lightProfile ? "light" : "full"}`;
@@ -524,21 +543,20 @@ export class Renderer3D {
          // as depressões e assenta o chão.
          float valdrisHeightMix = smoothstep(0.42, 0.72,
            valdrisBroad * 0.55 + valdrisMid * 0.45);
-         float valdrisDetail = (valdrisMacro - 0.5) * 0.20
-           + (valdrisBroad - 0.5) * 0.20
-           + (valdrisMid - 0.5) * (0.10 + 0.12 * valdrisFade)
-           + (valdrisFine - 0.5) * 0.17 * valdrisFade
-           + (valdrisGrain - 0.5) * 0.09 * valdrisFade
-           + (valdrisMicro - 0.5) * 0.045 * valdrisFade
-           + valdrisPebble * valdrisFade
-           - valdrisCrack * 0.20 * valdrisFade;
+         float valdrisDetail = (valdrisMacro - 0.5) * 0.08
+           + (valdrisBroad - 0.5) * 0.07
+           + (valdrisMid - 0.5) * (0.03 + 0.04 * valdrisFade)
+           + (valdrisFine - 0.5) * 0.035 * valdrisFade
+           + (valdrisGrain - 0.5) * 0.015 * valdrisFade
+           + valdrisPebble * 0.35 * valdrisFade
+           - valdrisCrack * 0.07 * valdrisFade;
          diffuseColor.rgb *= 1.0 + valdrisDetail;
          // Paleta dessaturada e fria por cima do albedo do bioma: cinza-azul
          // nas depressões, pedra/cinza clara nos altos — sem o véu marrom.
          diffuseColor.rgb *= mix(vec3(0.86, 0.92, 1.04), vec3(1.07, 1.05, 1.0), valdrisHeightMix);
          diffuseColor.rgb *= mix(vec3(0.94, 0.97, 1.05), vec3(1.05, 1.01, 0.95), valdrisMacro);
          diffuseColor.rgb *= mix(vec3(1.0), vec3(1.06, 0.97, 0.86), valdrisLeaf * valdrisFade * 0.7);
-         float valdrisContactAO = smoothstep(0.62, 0.18, valdrisFine) * 0.16 * valdrisFade;
+         float valdrisContactAO = smoothstep(0.62, 0.18, valdrisFine) * 0.05 * valdrisFade;
          diffuseColor.rgb *= 1.0 - valdrisContactAO;
          // Altura procedural p/ relevo na normal (pedra, grão e rachadura).
          float valdrisHeight = valdrisFine * 0.45 + valdrisGrain * 0.35
@@ -547,7 +565,7 @@ export class Renderer3D {
       shader.fragmentShader = shader.fragmentShader.replace(
         "#include <roughnessmap_fragment>",
         `#include <roughnessmap_fragment>
-         roughnessFactor = clamp(roughnessFactor + (valdrisMid - 0.5) * 0.24 + (valdrisFine - 0.5) * 0.14 * valdrisFade + valdrisPebble * 0.25, 0.05, 1.0);`,
+         roughnessFactor = clamp(roughnessFactor + (valdrisMid - 0.5) * 0.1 + (valdrisFine - 0.5) * 0.05 * valdrisFade + valdrisPebble * 0.1, 0.05, 1.0);`,
       );
       // Relevo PBR fino: perturba a normal com o gradiente da altura
       // procedural — pedras e grão pegam luz sem geometria nem textura nova.
@@ -557,8 +575,8 @@ export class Renderer3D {
          {
            vec3 valdrisQ0 = dFdx(vValdrisGroundPos);
            vec3 valdrisQ1 = dFdy(vValdrisGroundPos);
-           float valdrisH0 = dFdx(valdrisHeight) * ${this.quality > 0 ? "0.55" : "0.3"} * valdrisFade;
-           float valdrisH1 = dFdy(valdrisHeight) * ${this.quality > 0 ? "0.55" : "0.3"} * valdrisFade;
+           float valdrisH0 = dFdx(valdrisHeight) * ${this.quality > 0 ? "0.2" : "0.12"} * valdrisFade;
+           float valdrisH1 = dFdy(valdrisHeight) * ${this.quality > 0 ? "0.2" : "0.12"} * valdrisFade;
            vec3 valdrisR1 = cross(valdrisQ1, normal);
            vec3 valdrisR2 = cross(normal, valdrisQ0);
            float valdrisDet = dot(valdrisQ0, valdrisR1);
@@ -567,7 +585,7 @@ export class Renderer3D {
          }`,
       );
     };
-    material.customProgramCacheKey = () => `valdris-ground-v3-${this.quality > 0 ? "full" : "light"}`;
+    material.customProgramCacheKey = () => `valdris-ground-v4-clean-${this.quality > 0 ? "full" : "light"}`;
   }
 
   async init(onProgress?: (label: string) => void): Promise<void> {
@@ -873,12 +891,12 @@ export class Renderer3D {
         const grain = hash(x, y);
         const fine = hash(x * 3 + 19, y * 3 + 7);
         // O albedo contribui com relevo amplo; grão fino impede aspecto plástico.
-        heightField[i] = luminance * 0.55 + grain * 0.24 + fine * 0.13;
+        heightField[i] = luminance * 0.72 + grain * 0.06 + fine * 0.03;
         // Neve e gelo: ligeiramente menos ásperos; húmus/vegetação: mais rugosos.
         const isCold = b > r * 1.06 && b > g * 0.98;
         const isOrganic = g > r * 1.08 && g > b * 0.82;
         const baseRoughness = isCold ? 184 : isOrganic ? 238 : 218;
-        const roughValue = clamp(baseRoughness + (grain - 0.5) * 42 + (fine - 0.5) * 18, 128, 250);
+        const roughValue = clamp(baseRoughness + (grain - 0.5) * 14 + (fine - 0.5) * 6, 128, 250);
         rough.data[p] = roughValue;
         rough.data[p + 1] = roughValue;
         rough.data[p + 2] = roughValue;
@@ -899,8 +917,8 @@ export class Renderer3D {
         const right = heightField[y * width + Math.min(width - 1, x + 1)] as number;
         const up = heightField[Math.max(0, y - 1) * width + x] as number;
         const down = heightField[Math.min(height - 1, y + 1) * width + x] as number;
-        const nx = clamp((left - right) * 2.3, -0.6, 0.6);
-        const ny = clamp((up - down) * 2.3, -0.6, 0.6);
+        const nx = clamp((left - right) * 0.9, -0.35, 0.35);
+        const ny = clamp((up - down) * 0.9, -0.35, 0.35);
         const nz = Math.sqrt(Math.max(0.08, 1 - nx * nx - ny * ny));
         normal.data[p] = Math.round((nx * 0.5 + 0.5) * 255);
         normal.data[p + 1] = Math.round((ny * 0.5 + 0.5) * 255);
@@ -997,7 +1015,7 @@ export class Renderer3D {
             : r.id === "terras-crepusculo"
               ? ["rgba(165,124,190,0.2)", "rgba(79,60,105,0.22)", "rgba(188,143,99,0.14)"]
               : ["rgba(174,164,142,0.16)", "rgba(10,12,18,0.24)", "rgba(125,112,91,0.2)"];
-      const microCount = this.quality === 2 ? 650 : this.quality === 1 ? 380 : 180;
+      const microCount = this.quality === 2 ? 220 : this.quality === 1 ? 140 : 70;
       for (let i = 0; i < microCount; i++) {
         const bx = (r.x + rnd() * r.w) * px;
         const by = (r.y + rnd() * r.h) * py;
@@ -1065,9 +1083,9 @@ export class Renderer3D {
         g.stroke();
       }
     }
-    // Estradas de terra/pedra.
+    // Estradas sólidas de paralelepípedo: leito de pedra com borda e juntas.
     for (const path of PATHS) {
-      for (const [width, color] of [[142, "#191b20"], [124, "#26282e"], [92, "#33353b"], [60, "#3e4046"]] as const) {
+      for (const [width, color] of [[148, "#14161c"], [132, "#2c3038"], [112, "#454b55"], [88, "#565d68"]] as const) {
         g.strokeStyle = color;
         g.lineWidth = width * px;
         g.lineCap = "round";
@@ -1076,6 +1094,44 @@ export class Renderer3D {
         path.forEach((p, i) => (i === 0 ? g.moveTo(p.x * px, p.y * py) : g.lineTo(p.x * px, p.y * py)));
         g.stroke();
       }
+    }
+    // Paralelepípedos desenhados no atlas: fileiras desencontradas ao longo
+    // de cada estrada, com junta escura e topo pegando luz.
+    for (const path of PATHS) {
+      const cobbleRnd = mulberry32(path.length * 131 + Math.floor(path[0]?.x ?? 0));
+      for (let i = 1; i < path.length; i++) {
+        const a = path[i - 1]!, b = path[i]!;
+        const len = Math.hypot(b.x - a.x, b.y - a.y);
+        const ang = Math.atan2(b.y - a.y, b.x - a.x);
+        const step = this.quality === 0 ? 54 : 42;
+        for (let d = step / 2; d < len; d += step) {
+          const t = d / len;
+          const cx = a.x + (b.x - a.x) * t;
+          const cy = a.y + (b.y - a.y) * t;
+          for (const off of [-40, -13, 13, 40]) {
+            const stagger = ((Math.floor(d / step) + (off > 0 ? 1 : 0)) % 2) * 10 - 5;
+            const x = (cx - Math.sin(ang) * off + Math.cos(ang) * stagger) * px;
+            const y = (cy + Math.cos(ang) * off + Math.sin(ang) * stagger) * py;
+            g.save();
+            g.translate(x, y);
+            g.rotate(ang);
+            const wdt = 34 * px, hgt = 22 * py;
+            g.fillStyle = "rgba(10,12,17,0.75)";
+            g.fillRect(-wdt / 2, -hgt / 2, wdt, hgt);
+            const tone = cobbleRnd();
+            g.fillStyle = tone > 0.66 ? "#6b727e" : tone > 0.33 ? "#59606b" : "#4b525d";
+            g.beginPath();
+            g.ellipse(0, 0, wdt * 0.44, hgt * 0.42, 0, 0, Math.PI * 2);
+            g.fill();
+            g.fillStyle = "rgba(232,236,244,0.22)";
+            g.beginPath();
+            g.ellipse(-wdt * 0.12, -hgt * 0.16, wdt * 0.26, hgt * 0.16, -0.2, 0, Math.PI * 2);
+            g.fill();
+            g.restore();
+          }
+        }
+      }
+      await this.yieldToBrowser();
     }
     // Microtextura por bioma: o ruído deixa de ser uma camada cinza uniforme
     // e passa a respeitar a matéria local (húmus, basalto, gelo, areia e cinza).
@@ -1092,7 +1148,7 @@ export class Renderer3D {
       "costa-cinzas": ["rgba(12,18,24,0.31)", "rgba(169,184,189,0.23)", "rgba(119,133,145,0.25)", "rgba(151,118,94,0.18)"],
       "terras-crepusculo": ["rgba(19,12,27,0.31)", "rgba(157,119,181,0.22)", "rgba(102,82,126,0.26)", "rgba(191,145,103,0.17)"],
     };
-    const detailCount = this.quality === 2 ? 3200 : this.quality === 1 ? 1800 : 900;
+    const detailCount = this.quality === 2 ? 1100 : this.quality === 1 ? 650 : 320;
     for (const region of REGIONS) {
       await this.yieldToBrowser();
       const palette = groundPalettes[region.id] ?? groundPalettes.floresta!;
@@ -1149,7 +1205,7 @@ export class Renderer3D {
     for (const region of REGIONS) {
       await this.yieldToBrowser();
       const decorRnd = mulberry32(region.x * 7 + region.y * 13 + 2027);
-      const stoneCount = this.quality === 2 ? 260 : this.quality === 1 ? 170 : 100;
+      const stoneCount = this.quality === 2 ? 120 : this.quality === 1 ? 80 : 45;
       for (let i = 0; i < stoneCount; i++) {
         const x = (region.x + decorRnd() * region.w) * px;
         const y = (region.y + decorRnd() * region.h) * py;
@@ -1164,7 +1220,7 @@ export class Renderer3D {
         g.beginPath(); g.ellipse(x - rx * 0.3, y - ry * 0.35, rx * 0.45, ry * 0.4, rot, 0, Math.PI * 2); g.fill();
       }
       if (["floresta", "charco", "cemiterio", "vila"].includes(region.id)) {
-        const leafCount = this.quality === 2 ? 420 : this.quality === 1 ? 280 : 160;
+        const leafCount = this.quality === 2 ? 160 : this.quality === 1 ? 100 : 55;
         const leafColors = ["rgba(146,104,58,0.4)", "rgba(104,122,66,0.38)", "rgba(84,66,44,0.42)", "rgba(168,138,84,0.34)"];
         for (let i = 0; i < leafCount; i++) {
           const x = (region.x + decorRnd() * region.w) * px;
@@ -1244,8 +1300,8 @@ export class Renderer3D {
     tex.magFilter = THREE.LinearFilter;
     const detail = await this.makeGroundDetailMaps(c);
     const groundMaterial = new THREE.MeshStandardMaterial({
-      map: tex, normalMap: detail.normal, normalScale: new THREE.Vector2(0.6, 0.6),
-      roughnessMap: detail.roughness, bumpMap: detail.bump, bumpScale: 0.018,
+      map: tex, normalMap: detail.normal, normalScale: new THREE.Vector2(0.28, 0.28),
+      roughnessMap: detail.roughness, bumpMap: detail.bump, bumpScale: 0.007,
       roughness: 0.92, metalness: 0,
     });
     this.applyGroundDetail(groundMaterial);
@@ -1256,6 +1312,7 @@ export class Renderer3D {
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     this.scene.add(ground);
+    this.buildCobbleRoads();
 
     // Solo além das bordas (some na névoa).
     const outer = new THREE.Mesh(
@@ -1284,7 +1341,7 @@ export class Renderer3D {
       const geometry = new THREE.CircleGeometry(1, 28);
       const m = new THREE.Mesh(geometry, puddleMat);
       m.rotation.x = -Math.PI / 2;
-      m.position.set(wx(p.x), 0.02, wz(p.y));
+      m.position.set(wx(p.x), 0.045, wz(p.y));
       m.scale.set(p.rx * S, p.ry * S, 1);
       m.receiveShadow = true;
       this.scene.add(m);
@@ -1294,7 +1351,7 @@ export class Renderer3D {
           clipBias: 0.003, textureWidth: 256, textureHeight: 256, color: 0x777788,
         });
         mirror.rotation.x = -Math.PI / 2;
-        mirror.position.set(wx(p.x), 0.028, wz(p.y));
+        mirror.position.set(wx(p.x), 0.052, wz(p.y));
         mirror.scale.set(p.rx * S, p.ry * S, 1);
         mirror.renderOrder = 3;
         this.scene.add(mirror);
@@ -1307,6 +1364,88 @@ export class Renderer3D {
       this.scene.add(glow);
       this.cullSprites.push(glow);
     }
+  }
+
+  /** Estradas como piso sólido elevado: fita de paralelepípedo sobre o
+   *  atlas, uma draw call, textura procedural repetida ao longo do caminho. */
+  private buildCobbleRoads() {
+    const c = document.createElement("canvas");
+    c.width = 256; c.height = 256;
+    const g = c.getContext("2d") as CanvasRenderingContext2D;
+    g.fillStyle = "#20242c";
+    g.fillRect(0, 0, 256, 256);
+    const rnd = mulberry32(777);
+    const rows = 6;
+    for (let row = 0; row < rows; row++) {
+      const y = (row / rows) * 256;
+      const offset = row % 2 ? 32 : 0;
+      for (let col = -1; col < 4; col++) {
+        const x = col * 64 + offset;
+        const tone = rnd();
+        g.fillStyle = tone > 0.66 ? "#6d747f" : tone > 0.33 ? "#5b626d" : "#4d545f";
+        g.beginPath();
+        g.ellipse(x + 32, y + 21, 29, 18, 0, 0, Math.PI * 2);
+        g.fill();
+        g.fillStyle = "rgba(235,239,246,0.20)";
+        g.beginPath();
+        g.ellipse(x + 24, y + 14, 17, 7, -0.2, 0, Math.PI * 2);
+        g.fill();
+        g.fillStyle = "rgba(8,10,14,0.28)";
+        g.beginPath();
+        g.ellipse(x + 36, y + 30, 20, 6, 0.1, 0, Math.PI * 2);
+        g.fill();
+      }
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = Math.min(this.quality === 2 ? 8 : 4, this.renderer.capabilities.getMaxAnisotropy());
+    const material = new THREE.MeshStandardMaterial({
+      map: tex, roughness: 0.94, metalness: 0,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    });
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    let vertex = 0;
+    const halfWidth = 56 * S; // ~2,8 m de largura
+    for (const path of PATHS) {
+      let travelled = 0;
+      for (let i = 1; i < path.length; i++) {
+        const a = path[i - 1]!, b = path[i]!;
+        const len = Math.hypot(b.x - a.x, b.y - a.y);
+        const steps = Math.max(1, Math.ceil(len / 90));
+        for (let stepIndex = 0; stepIndex < steps; stepIndex++) {
+          const t0 = stepIndex / steps, t1 = (stepIndex + 1) / steps;
+          const p0 = { x: a.x + (b.x - a.x) * t0, y: a.y + (b.y - a.y) * t0 };
+          const p1 = { x: a.x + (b.x - a.x) * t1, y: a.y + (b.y - a.y) * t1 };
+          const ang = Math.atan2(b.y - a.y, b.x - a.x);
+          const nx = -Math.sin(ang) * halfWidth / S;
+          const ny = Math.cos(ang) * halfWidth / S;
+          const v0 = travelled / 150;
+          const v1 = (travelled + len / steps) / 150;
+          positions.push(
+            wx(p0.x - nx), 0.032, wz(p0.y - ny),
+            wx(p0.x + nx), 0.032, wz(p0.y + ny),
+            wx(p1.x - nx), 0.032, wz(p1.y - ny),
+            wx(p1.x + nx), 0.032, wz(p1.y + ny),
+          );
+          uvs.push(0, v0, 1, v0, 0, v1, 1, v1);
+          indices.push(vertex, vertex + 2, vertex + 1, vertex + 1, vertex + 2, vertex + 3);
+          vertex += 4;
+          travelled += len / steps;
+        }
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    const roads = new THREE.Mesh(geometry, material);
+    roads.receiveShadow = true;
+    roads.renderOrder = 1;
+    this.scene.add(roads);
   }
 
   // ---- ambiente instanciado em blocos (culling por bloco) -----------------
@@ -1387,6 +1526,7 @@ export class Renderer3D {
     const rocks: Placement[] = [];
     const obelisks: Placement[] = [];
     const walls: { x: number; y: number; w: number; h: number }[] = [];
+    const houseSpecs: { x: number; y: number; w: number; h: number; seed: number; rotY: number }[] = [];
     const pillars: { x: number; y: number }[] = [];
 
     for (const o of OBSTACLES) {
@@ -1395,10 +1535,12 @@ export class Renderer3D {
         case "house": {
           const w = (o.w ?? 200) * S;
           const h = (o.h ?? 160) * S;
+          const rotY = o.seed % 2 === 0 ? 0 : Math.PI;
           houses.push({
-            x: o.x, y: o.y, rotY: o.seed % 2 === 0 ? 0 : Math.PI,
+            x: o.x, y: o.y, rotY,
             sx: w / 6.6, sy: Math.max(w / 6.6, h / 6.2), sz: h / 6.2,
           });
+          houseSpecs.push({ x: o.x, y: o.y, w: o.w ?? 200, h: o.h ?? 160, seed: o.seed, rotY });
           break;
         }
         case "tomb": {
@@ -1407,8 +1549,11 @@ export class Renderer3D {
           break;
         }
         case "tree": {
-          const s = 0.8 + rnd() * 0.45;
-          trees[Math.abs(o.seed) % 3]?.push({ x: o.x, y: o.y, rotY: rot, sx: s, sy: s * (0.9 + rnd() * 0.3), sz: s });
+          const s = 0.72 + rnd() * 0.65;
+          trees[Math.abs(o.seed) % 3]?.push({
+            x: o.x, y: o.y, rotY: rot,
+            sx: s * (0.82 + rnd() * 0.4), sy: s * (0.85 + rnd() * 0.55), sz: s * (0.82 + rnd() * 0.4),
+          });
           break;
         }
         case "rock": {
@@ -1451,6 +1596,191 @@ export class Renderer3D {
     for (const [name, placements] of instancedGroups) {
       this.addInstanced(name, placements, true);
       await this.yieldToBrowser();
+    }
+
+    // Casas refinadas: fundação, sombra de contato longa, chaminé, porta e
+    // janelas acesas — instanciado (1 draw call por peça), funciona também
+    // no perfil leve sem sombra do sol.
+    {
+      const foundation = new THREE.InstancedMesh(
+        new THREE.BoxGeometry(1, 0.32, 1),
+        new THREE.MeshStandardMaterial({ color: 0x454b57, roughness: 0.96 }),
+        houseSpecs.length,
+      );
+      const chimney = new THREE.InstancedMesh(
+        new THREE.BoxGeometry(0.55, 1.5, 0.55),
+        new THREE.MeshStandardMaterial({ color: 0x3d424e, roughness: 0.95 }),
+        houseSpecs.length,
+      );
+      const windowMat = new THREE.MeshStandardMaterial({
+        color: 0xffc46b, emissive: 0xff9a3d, emissiveIntensity: 1.5, roughness: 0.4,
+      });
+      const windows = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.62, 0.85), windowMat, houseSpecs.length * 2);
+      const door = new THREE.InstancedMesh(
+        new THREE.PlaneGeometry(0.85, 1.7),
+        new THREE.MeshStandardMaterial({ color: 0x2b1d12, roughness: 0.9 }),
+        houseSpecs.length,
+      );
+      const houseShadow = new THREE.InstancedMesh(
+        new THREE.PlaneGeometry(1, 1),
+        new THREE.MeshBasicMaterial({
+          map: this.glowTexture("rgba(2,3,8,0.62)", "rgba(2,3,8,0)"),
+          transparent: true, depthWrite: false, opacity: 0.85,
+        }),
+        houseSpecs.length,
+      );
+      const m4 = new THREE.Matrix4();
+      const q = new THREE.Quaternion();
+      const e = new THREE.Euler();
+      houseSpecs.forEach((house, i) => {
+        const w = house.w * S, h = house.h * S;
+        const facing = house.rotY === 0 ? 1 : -1;
+        e.set(0, house.rotY, 0); q.setFromEuler(e);
+        m4.compose(new THREE.Vector3(wx(house.x), 0.16, wz(house.y)), q, new THREE.Vector3(w + 0.5, 1, h + 0.5));
+        foundation.setMatrixAt(i, m4);
+        m4.compose(
+          new THREE.Vector3(wx(house.x) + facing * w * 0.28, 4.6, wz(house.y) - h * 0.18),
+          q, new THREE.Vector3(1, 1, 1),
+        );
+        chimney.setMatrixAt(i, m4);
+        // Janelas/porta na face sul (ou norte, conforme a rotação da casa).
+        const faceZ = wz(house.y) + facing * (h / 2 + 0.06);
+        const faceRot = facing > 0 ? 0 : Math.PI;
+        e.set(0, faceRot, 0); q.setFromEuler(e);
+        m4.compose(new THREE.Vector3(wx(house.x) - w * 0.26, 1.65, faceZ), q, new THREE.Vector3(1, 1, 1));
+        windows.setMatrixAt(i * 2, m4);
+        m4.compose(new THREE.Vector3(wx(house.x) + w * 0.27, 1.65, faceZ), q, new THREE.Vector3(1, 1, 1));
+        windows.setMatrixAt(i * 2 + 1, m4);
+        m4.compose(new THREE.Vector3(wx(house.x) + w * 0.02, 0.9, faceZ), q, new THREE.Vector3(1, 1, 1));
+        door.setMatrixAt(i, m4);
+        // Sombra projetada para sudeste (mesma direção da luz do eclipse).
+        e.set(-Math.PI / 2, 0, 0.5); q.setFromEuler(e);
+        m4.compose(
+          new THREE.Vector3(wx(house.x) + w * 0.34, 0.04, wz(house.y) + h * 0.3),
+          q, new THREE.Vector3(w * 1.75, h * 1.55, 1),
+        );
+        houseShadow.setMatrixAt(i, m4);
+      });
+      for (const mesh of [foundation, chimney, windows, door, houseShadow]) {
+        mesh.instanceMatrix.needsUpdate = true;
+        mesh.castShadow = mesh === chimney;
+        mesh.receiveShadow = true;
+        mesh.frustumCulled = false;
+        this.scene.add(mesh);
+      }
+      houseShadow.renderOrder = 1;
+    }
+
+    // Variação de árvores: copas procedurais por bioma sobre parte das
+    // árvores GLB — pinheiros no norte, copa musgosa no charco/floresta,
+    // copa violeta no crepúsculo e galhos secos no resto.
+    {
+      const allTrees = trees.flat();
+      const pines: Placement[] = [];
+      const canopies: Placement[] = [];
+      const canopyColors: number[] = [];
+      for (const tree of allTrees) {
+        const region = regionAt(tree.x, tree.y).id;
+        const hash = Math.abs(Math.floor(tree.x * 7 + tree.y * 13)) % 10;
+        if (region === "coroa-boreal" ? hash < 7 : hash === 0) pines.push(tree);
+        else if (hash < 4 && region !== "catedral") {
+          canopies.push(tree);
+          canopyColors.push(
+            region === "terras-crepusculo" ? 0x4a3a63
+            : region === "charco" ? 0x39543e
+            : region === "costa-cinzas" ? 0x46545a
+            : region === "ermos-leste" || region === "planalto" ? 0x5c5138
+            : 0x3d5a3a,
+          );
+        }
+      }
+      const m4 = new THREE.Matrix4();
+      const q = new THREE.Quaternion();
+      const e = new THREE.Euler();
+      // Copas/pinheiros em blocos com culling por distância (como o resto
+      // do ambiente): nada de desenhar o mapa inteiro a cada quadro.
+      const chunkedTrees = (
+        placements: Placement[],
+        geometry: THREE.BufferGeometry,
+        material: THREE.Material,
+        colors?: number[],
+      ) => {
+        const chunks = new Map<string, number[]>();
+        placements.forEach((tree, index) => {
+          const key = `${Math.floor(wx(tree.x) / 30)},${Math.floor(wz(tree.y) / 30)}`;
+          const arr = chunks.get(key) ?? [];
+          arr.push(index);
+          chunks.set(key, arr);
+        });
+        for (const indices of chunks.values()) {
+          const mesh = new THREE.InstancedMesh(geometry, material, indices.length);
+          let cx = 0, cz = 0;
+          indices.forEach((placementIndex, i) => {
+            const tree = placements[placementIndex]!;
+            cx += wx(tree.x); cz += wz(tree.y);
+            e.set(0, tree.rotY, 0); q.setFromEuler(e);
+            m4.compose(new THREE.Vector3(wx(tree.x), 0, wz(tree.y)), q,
+              new THREE.Vector3(tree.sx, tree.sy, tree.sz));
+            mesh.setMatrixAt(i, m4);
+            if (colors) mesh.setColorAt(i, new THREE.Color(colors[placementIndex] ?? 0x3d5a3a));
+          });
+          cx /= indices.length; cz /= indices.length;
+          let radius = 8;
+          for (const placementIndex of indices) {
+            const tree = placements[placementIndex]!;
+            radius = Math.max(radius, Math.hypot(wx(tree.x) - cx, wz(tree.y) - cz) + 8);
+          }
+          mesh.instanceMatrix.needsUpdate = true;
+          if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+          mesh.castShadow = this.quality === 2;
+          mesh.receiveShadow = true;
+          mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, 3, cz), radius);
+          this.scene.add(mesh);
+          this.chunkCulling.push({ objects: [mesh], cx, cz, radius });
+        }
+      };
+      if (pines.length > 0) {
+        const pineGeo = new THREE.ConeGeometry(1.35, 3.6, 7);
+        pineGeo.translate(0, 3.4, 0);
+        chunkedTrees(pines, pineGeo, new THREE.MeshStandardMaterial({ color: 0x2e4a3e, roughness: 0.95 }));
+      }
+      if (canopies.length > 0) {
+        const canopyGeo = new THREE.SphereGeometry(1.55, 8, 6);
+        canopyGeo.scale(1, 0.72, 1);
+        canopyGeo.translate(0, 4.1, 0);
+        chunkedTrees(
+          canopies,
+          canopyGeo,
+          new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.98 }),
+          canopyColors,
+        );
+      }
+    }
+
+    // Anéis dourados das zonas seguras das cidades.
+    for (const zone of SAFE_ZONES) {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(zone.r * S - 0.22, zone.r * S, 72),
+        new THREE.MeshBasicMaterial({
+          color: 0xf3d97b, transparent: true, opacity: 0.42,
+          depthWrite: false, side: THREE.DoubleSide,
+        }),
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(wx(zone.x), 0.06, wz(zone.y));
+      ring.renderOrder = 2;
+      this.scene.add(ring);
+      const disc = new THREE.Mesh(
+        new THREE.CircleGeometry(zone.r * S, 48),
+        new THREE.MeshBasicMaterial({
+          color: 0xf3d97b, transparent: true, opacity: 0.045,
+          depthWrite: false,
+        }),
+      );
+      disc.rotation.x = -Math.PI / 2;
+      disc.position.set(wx(zone.x), 0.05, wz(zone.y));
+      disc.renderOrder = 1;
+      this.scene.add(disc);
     }
 
     // Praças habitadas: placas, bancos e luzes locais para dar escala humana.
@@ -2067,7 +2397,7 @@ export class Renderer3D {
   private async buildEffects() {
     // Cinzas caindo ao redor da câmera (dispersão de luz na névoa).
     await this.yieldToBrowser();
-    const N = this.quality === 2 ? 380 : this.quality === 1 ? 240 : 130;
+    const N = this.quality === 2 ? 220 : this.quality === 1 ? 150 : 80;
     const pos = new Float32Array(N * 3);
     this.ashVel = new Float32Array(N * 3);
     const rnd = mulberry32(99);
@@ -2083,7 +2413,7 @@ export class Renderer3D {
     geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     this.ash = new THREE.Points(
       geo,
-      new THREE.PointsMaterial({ color: 0xcac2b2, size: 0.11, map: softDot(), transparent: true, opacity: 0.75, depthWrite: false }),
+      new THREE.PointsMaterial({ color: 0xcac2b2, size: 0.09, map: softDot(), transparent: true, opacity: 0.45, depthWrite: false }),
     );
     this.ash.frustumCulled = false;
     this.scene.add(this.ash);
@@ -2098,7 +2428,7 @@ export class Renderer3D {
       this.scene.add(m);
       this.projPool.push(m);
     }
-    // Pool de drops (moedas e poções).
+    // Pool de drops (moedas, poções e equipamento com cor da raridade).
     const goldMat = new THREE.MeshStandardMaterial({ color: 0xf3d97b, emissive: 0x8a6a10, emissiveIntensity: 0.7, roughness: 0.25, metalness: 0.9 });
     const potionMat = new THREE.MeshStandardMaterial({ color: 0x14532d, emissive: 0x22c55e, emissiveIntensity: 0.9, roughness: 0.3 });
     for (let i = 0; i < 44; i++) {
@@ -2112,10 +2442,32 @@ export class Renderer3D {
       neck.position.y = 0.24;
       flask.add(body, neck);
       flask.name = "pocao";
-      grp.add(coin, flask);
+      // Equipamento: espada / capacete / armadura simplificados, tingidos
+      // pela raridade no render.
+      const item = new THREE.Group();
+      const itemMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, emissive: 0x334155, emissiveIntensity: 0.9, roughness: 0.35, metalness: 0.65 });
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.85, 0.03), itemMat);
+      blade.position.y = 0.28;
+      blade.name = "item-weapon";
+      const guard = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.07, 0.07), itemMat);
+      guard.position.y = -0.16;
+      guard.name = "item-weapon";
+      const helm = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.62), itemMat);
+      helm.name = "item-helmet";
+      const cuirass = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.66, 0.3), itemMat);
+      cuirass.name = "item-armor";
+      const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: this.glowTexture("rgba(255,255,255,0.85)", "rgba(255,255,255,0)"),
+        transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending,
+      }));
+      glow.scale.setScalar(1.5);
+      glow.name = "item-glow";
+      item.add(blade, guard, helm, cuirass, glow);
+      item.name = "item";
+      grp.add(coin, flask, item);
       grp.visible = false;
       this.scene.add(grp);
-      this.dropPool.push({ grp, coin, flask });
+      this.dropPool.push({ grp, coin, flask, item, itemMats: [itemMat] });
     }
     // Partículas do motor como pontos coloridos.
     const pgeo = new THREE.BufferGeometry();
@@ -2301,12 +2653,36 @@ export class Renderer3D {
     return next;
   }
 
+  private textTexture(text: string, color: string): THREE.CanvasTexture {
+    const key = text + color;
+    let tex = this.floaterTexCache.get(key);
+    if (tex) return tex;
+    const c = document.createElement("canvas");
+    c.width = 192; c.height = 64;
+    const g = c.getContext("2d") as CanvasRenderingContext2D;
+    g.font = "700 34px Spectral, Georgia, serif";
+    g.textAlign = "center";
+    g.shadowColor = "rgba(0,0,0,0.92)";
+    g.shadowBlur = 6;
+    g.fillStyle = color;
+    g.fillText(text, 96, 42);
+    tex = new THREE.CanvasTexture(c);
+    if (this.floaterTexCache.size >= 128) {
+      const oldest = this.floaterTexCache.keys().next().value as string;
+      this.floaterTexCache.get(oldest)?.dispose();
+      this.floaterTexCache.delete(oldest);
+    }
+    this.floaterTexCache.set(key, tex);
+    return tex;
+  }
+
   // ---- renderização de um quadro -------------------------------------------
   render(game: Game, dt: number) {
     if (this.disposed || !this.kael) return;
     const renderStarted = performance.now();
     // Agrega as chamadas de todos os passes do composer para diagnóstico real.
     this.renderer.info.reset();
+    const rawDt = dt;
     dt = Math.min(dt, 0.05);
     this.clock += dt;
     const t = this.clock;
@@ -2317,7 +2693,9 @@ export class Renderer3D {
 
     // Qualidade adaptativa agressiva: janela curta, queda dupla se o FPS
     // desabar, e subida só com duas janelas boas seguidas (sem oscilar).
-    this.fpsAcc += dt;
+    // Tempo real (sem o teto de 50 ms): aparelho fraco derruba a qualidade
+    // em poucos quadros, em vez de travar minutos no perfil alto.
+    this.fpsAcc += rawDt;
     this.fpsN += 1;
     if (this.fpsAcc >= 1.4) {
       const fps = this.fpsN / this.fpsAcc;
@@ -2533,6 +2911,36 @@ export class Renderer3D {
         this.scene.add(bg, fg);
         rig.barBg = bg;
         rig.barFg = fg;
+        // Nível pequeno acima do mob.
+        const levelTex = this.textTexture(`Nv. ${e.level}`, "#e8e0cc");
+        const levelSprite = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: levelTex, transparent: true, depthTest: false,
+        }));
+        levelSprite.scale.set(0.72, 0.24, 1);
+        levelSprite.renderOrder = 22;
+        levelSprite.userData.h = h + 0.24;
+        this.scene.add(levelSprite);
+        rig.levelSprite = levelSprite;
+        // Identidade visual dos novos tipos: tinta + cristal/chifres.
+        const tint = ENEMY_TINT[e.kind];
+        if (tint !== undefined) {
+          for (const m of rig.mats) {
+            m.emissive.setHex(tint);
+            m.emissiveIntensity = e.kind === "espectro" ? 0.34 : 0.16;
+            m.userData.baseEmissive = tint;
+            m.userData.baseEmissiveI = m.emissiveIntensity;
+            if (e.kind === "espectro") { m.transparent = true; m.opacity = 0.78; }
+          }
+          const accent = new THREE.Mesh(
+            e.kind === "golem" || e.kind === "cavaleiro"
+              ? new THREE.ConeGeometry(0.16, 0.55, 6)
+              : new THREE.OctahedronGeometry(0.2, 0),
+            new THREE.MeshStandardMaterial({ color: tint, emissive: tint, emissiveIntensity: 1.1, roughness: 0.35 }),
+          );
+          accent.position.set(0, h - 0.12, 0);
+          accent.name = "acento-do-mob";
+          rig.root.add(accent);
+        }
         this.enemyRigs.set(e.id, rig);
       }
       const ex = wx(e.x);
@@ -2551,18 +2959,30 @@ export class Renderer3D {
           rig.barFg.scale.x = 1.15 * clamp(e.hp / e.maxHp, 0, 1);
         }
       }
+      if (rig.levelSprite) {
+        const showLevel = visible && e.state !== "dead" && distP < 34;
+        rig.levelSprite.visible = showLevel;
+        if (showLevel) {
+          rig.levelSprite.position.set(ex, rig.levelSprite.userData.h as number, ez);
+        }
+      }
       if (!visible) continue;
       if (e.state === "dead") rig.deadT = Math.min(1, rig.deadT + dt * 2.2);
       else rig.deadT = 0;
       rig.root.position.set(ex, -Math.max(0, rig.deadT - 0.55) * 0.9, ez);
       // Amassamento no impacto (squash): o corpo "absorve" o golpe.
       const squash = e.flash > 0 ? clamp(e.flash / 0.18, 0, 1) : 0;
-      rig.root.scale.set(1 + squash * 0.13, 1 - squash * 0.16, 1 + squash * 0.13);
+      const baseScale = ENEMY_SCALE[e.kind];
+      rig.root.scale.set(
+        baseScale * (1 + squash * 0.13),
+        baseScale * (1 - squash * 0.16),
+        baseScale * (1 + squash * 0.13),
+      );
       const eFacing = Math.atan2(Math.cos(e.angle), Math.sin(e.angle));
       rig.root.rotation.y = this.faceAngle(rig, eFacing, dt, 10);
       rig.root.rotation.x = -easeOut(rig.deadT) * Math.PI * 0.47;
       const moving = e.state === "chase" || e.state === "return";
-      const windupTotal = e.kind === "bruto" ? 0.75 : e.kind === "arqueiro" ? 0.55 : e.kind === "chefao" ? 0.6 : 0.38;
+      const windupTotal = e.kind === "golem" ? 0.9 : e.kind === "bruto" ? 0.75 : e.kind === "necromante" ? 0.65 : e.kind === "arqueiro" ? 0.55 : e.kind === "chefao" || e.kind === "cavaleiro" ? 0.55 : e.kind === "cacador" ? 0.42 : e.kind === "espectro" ? 0.24 : 0.38;
       this.pose(rig, {
         walk: e.walkPhase,
         moveAmt: moving && e.state !== "dead" ? 1 : 0,
@@ -2574,8 +2994,8 @@ export class Renderer3D {
         lean: e.kind === "bruto" ? 0.3 : e.state === "chase" ? 0.12 : 0,
         phase: e.id * 1.7,
       });
-      // O cultista flutua em repouso, reforçando sua silhueta sobrenatural.
-      if (e.kind === "cultista" && rig.hips) {
+      // O cultista/espectro flutua em repouso, reforçando a silhueta sobrenatural.
+      if ((e.kind === "cultista" || e.kind === "espectro" || e.kind === "necromante") && rig.hips) {
         rig.hips.position.y += Math.sin(t * 2.4 + e.id * 1.7) * 0.045;
       }
       this.setFlash(rig, e.flash > 0 ? clamp(e.flash / 0.14, 0, 1) : 0, 0xffffff);
@@ -2585,6 +3005,7 @@ export class Renderer3D {
         this.scene.remove(rig.root);
         if (rig.barBg) this.scene.remove(rig.barBg);
         if (rig.barFg) this.scene.remove(rig.barFg);
+        if (rig.levelSprite) this.scene.remove(rig.levelSprite);
         for (const m of rig.mats) m.dispose();
         this.enemyRigs.delete(id);
       }
@@ -2650,6 +3071,24 @@ export class Renderer3D {
       entry.grp.rotation.y = t * 2.6 + i;
       if (entry.coin) entry.coin.visible = d.kind === "gold";
       if (entry.flask) entry.flask.visible = d.kind === "potion";
+      if (entry.item) {
+        const isItem = d.kind === "item" && !!d.item;
+        entry.item.visible = isItem;
+        if (isItem && d.item) {
+          const color = new THREE.Color(RARITY_COLOR[d.item.rarity]);
+          for (const mat of entry.itemMats) {
+            mat.color.copy(color);
+            mat.emissive.copy(color);
+          }
+          entry.item.traverse((child) => {
+            if (child.name.startsWith("item-")) {
+              child.visible = child.name === `item-${d.item?.slot}` || child.name === "item-glow";
+              if (child instanceof THREE.Sprite) child.material.color.copy(color);
+            }
+          });
+          entry.item.scale.setScalar(1.25);
+        }
+      }
     });
     if (this.particlePoints) {
       const posAttr = this.particlePoints.geometry.getAttribute("position") as THREE.BufferAttribute;
@@ -2759,7 +3198,7 @@ export class Renderer3D {
       const ashMaterial = this.ash.material as THREE.PointsMaterial;
       ashMaterial.color.setHex(snowBiome ? 0xe6f2ff : 0xcac2b2);
       ashMaterial.size = snowBiome ? 0.12 : 0.09;
-      ashMaterial.opacity = snowBiome ? 0.88 : 0.75;
+      ashMaterial.opacity = snowBiome ? 0.6 : 0.45;
     }
     if (this.eclipse) {
       this.eclipse.position.set(px - 150, 82, pz - 205);

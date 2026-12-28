@@ -1,8 +1,8 @@
 // Motor do jogo: mundo aberto, combate hack and slash, IA e chefão.
 // A apresentação é 3D (renderer3d.ts); o desenho canvas 2D abaixo é o
 // fallback se o WebGL não estiver disponível.
-import type { SaveState } from "../save";
-import { computeStats, xpForNext, OBJECTIVES, type Stats } from "./data";
+import type { Item, SaveState } from "../save";
+import { computeStats, xpForNext, OBJECTIVES, rollItem, itemSellValue, RARITY_COLOR, RARITY_LABEL, type Stats } from "./data";
 import {
   WORLD_W,
   WORLD_H,
@@ -16,6 +16,8 @@ import {
   CHESTS,
   ENEMY_SPAWNS,
   NPCS,
+  SAFE_ZONES,
+  safeZoneAt,
   KEY_POS,
   regionAt,
   type EnemyKind,
@@ -23,7 +25,6 @@ import {
 } from "./world";
 
 export type GameEvent =
-  | { type: "levelup" }
   | { type: "death" }
   | { type: "boss-intro" }
   | { type: "boss-defeated" }
@@ -79,6 +80,8 @@ export interface Enemy {
   ky: number;
   walkPhase: number;
   power: number;
+  level: number;
+  name: string;
   // chefão
   summonStage?: number;
   specialTimer?: number;
@@ -119,7 +122,8 @@ export interface Floater {
 }
 
 export interface Drop {
-  kind: "gold" | "potion";
+  kind: "gold" | "potion" | "item";
+  item?: Item;
   x: number;
   y: number;
   vx: number;
@@ -136,10 +140,15 @@ const ENEMY_BASE: Record<
   // Malachar em ~12 s de spam no nível 1. Vida/dano sobem para o combo
   // inteiro importar e o chefão exigir esquiva, sem virar esponja no
   // nível esperado (3-5, com a lâmina da Marta).
-  cultista: { hp: 78, speed: 152, damage: 14, xp: 22, gold: 11, radius: 20 },
+  cultista: { hp: 88, speed: 152, damage: 14, xp: 22, gold: 11, radius: 20 },
   arqueiro: { hp: 62, speed: 132, damage: 13, xp: 26, gold: 14, radius: 19 },
   bruto: { hp: 300, speed: 86, damage: 30, xp: 70, gold: 52, radius: 34 },
   chefao: { hp: 1650, speed: 132, damage: 26, xp: 260, gold: 340, radius: 44 },
+  necromante: { hp: 88, speed: 118, damage: 17, xp: 38, gold: 24, radius: 20 },
+  cavaleiro: { hp: 185, speed: 128, damage: 22, xp: 48, gold: 34, radius: 24 },
+  espectro: { hp: 58, speed: 205, damage: 15, xp: 34, gold: 18, radius: 18 },
+  golem: { hp: 420, speed: 68, damage: 36, xp: 85, gold: 68, radius: 38 },
+  cacador: { hp: 72, speed: 168, damage: 16, xp: 36, gold: 22, radius: 19 },
 };
 
 function dist(ax: number, ay: number, bx: number, by: number) {
@@ -260,6 +269,13 @@ export class Game {
   private makeEnemy(kind: EnemyKind, x: number, y: number, power: number): Enemy {
     const b = ENEMY_BASE[kind];
     const hp = Math.round(b.hp * power);
+    const kindBonus = kind === "chefao" ? 6 : kind === "golem" || kind === "bruto" ? 3 : kind === "cavaleiro" || kind === "necromante" ? 2 : 0;
+    const level = Math.max(1, Math.round(1 + (power - 0.8) * 6) + kindBonus);
+    const names: Record<EnemyKind, string> = {
+      cultista: "Cultista do Eclipse", arqueiro: "Esqueleto Arqueiro", bruto: "Bruto Corrompido",
+      chefao: "Malachar", necromante: "Necromante", cavaleiro: "Cavaleiro Caído",
+      espectro: "Espectro", golem: "Golem de Cinzas", cacador: "Caçador Sombrio",
+    };
     return {
       id: this.nextId++,
       kind,
@@ -283,6 +299,8 @@ export class Game {
       ky: 0,
       walkPhase: this.random() * 6,
       power,
+      level,
+      name: names[kind],
       summonStage: 0,
       specialTimer: kind === "chefao" ? 2.6 : 4,
     };
@@ -330,6 +348,40 @@ export class Game {
     this.refreshStats(id === "vida" ? 0.4 : 0.15);
     this.burst(this.px, this.py, 26, "#f3d97b", 160);
     this.onEvent({ type: "save" });
+  }
+
+  /** Equipa um item da mochila, devolvendo a peça antiga para ela. */
+  equipItem(itemId: string): boolean {
+    const index = this.save.inventory.findIndex((item) => item.id === itemId);
+    if (index < 0) return false;
+    const [item] = this.save.inventory.splice(index, 1);
+    if (!item) return false;
+    const previous = this.save.equipment[item.slot];
+    this.save.equipment[item.slot] = item;
+    if (previous) this.save.inventory.push(previous);
+    this.refreshStats(0);
+    this.burst(this.px, this.py, 18, RARITY_COLOR[item.rarity], 130);
+    this.onEvent({ type: "sound", name: "key" });
+    this.onEvent({ type: "toast", text: `${item.name} equipado.` });
+    this.onEvent({ type: "save" });
+    return true;
+  }
+
+  sellItem(itemId: string): boolean {
+    const index = this.save.inventory.findIndex((item) => item.id === itemId);
+    if (index < 0) return false;
+    const [item] = this.save.inventory.splice(index, 1);
+    if (!item) return false;
+    const value = itemSellValue(item);
+    this.save.gold += value;
+    this.onEvent({ type: "sound", name: "coin" });
+    this.onEvent({ type: "toast", text: `${item.name} vendido por ${value} de ouro.` });
+    this.onEvent({ type: "save" });
+    return true;
+  }
+
+  playerInSafeZone(): boolean {
+    return safeZoneAt(this.px, this.py) !== null;
   }
 
   respawn(x: number, y: number) {
@@ -507,6 +559,7 @@ export class Game {
       dashReady: this.dashCd <= 0,
       hasKey: this.save.hasKey,
       kills: this.save.kills,
+      safeZone: safeZoneAt(this.px, this.py)?.name ?? null,
     };
   }
 
@@ -827,7 +880,7 @@ export class Game {
       this.energy = clamp(this.energy + 8, 0, 100);
     }
     // Empurrão com velocidade (desliza e para), não teleporte.
-    const kb = e.kind === "chefao" || e.kind === "bruto" ? knock * 0.3 : knock;
+    const kb = e.kind === "chefao" || e.kind === "bruto" || e.kind === "golem" ? knock * 0.3 : e.kind === "cavaleiro" ? knock * 0.55 : knock;
     e.kx += Math.cos(angle) * kb * 1.9;
     e.ky += Math.sin(angle) * kb * 1.9;
     // Peso do golpe: hit-stop curto + tremor leve no crítico/finalizador.
@@ -873,6 +926,19 @@ export class Game {
     if (this.random() < 0.13 || e.kind === "bruto") {
       this.drops.push({ kind: "potion", x: e.x, y: e.y, vx: 40, vy: -30, amount: 1, life: 25 });
     }
+    // Drop de equipamento: a progressão agora vem das peças dos mobs.
+    const dropChance = e.kind === "chefao" || e.kind === "bruto" || e.kind === "golem" ? 1
+      : e.kind === "cavaleiro" || e.kind === "necromante" ? 0.55 : 0.38;
+    if (this.random() < dropChance) {
+      const item = rollItem(() => this.random(), e.level,
+        e.kind === "chefao" ? (this.random() < 0.35 ? "lendario" : "epico") : undefined);
+      const a = this.random() * Math.PI * 2;
+      this.drops.push({
+        kind: "item", item, x: e.x, y: e.y,
+        vx: Math.cos(a) * 90, vy: Math.sin(a) * 90 - 40, amount: 1, life: 45,
+      });
+      this.floater(e.x, e.y - e.radius - 34, `${RARITY_LABEL[item.rarity]}: ${item.name}`, RARITY_COLOR[item.rarity], 16);
+    }
     this.gainXp(e.xp, e.x, e.y);
     if (e.kind === "chefao") {
       this.shake = 14;
@@ -894,14 +960,21 @@ export class Game {
       need = xpForNext(this.save.level);
     }
     if (leveled) {
+      // Subir de nível não abre mais escolha de melhoria: só cura um pouco
+      // e avisa. Quem deixa o Kael forte são os itens dropados.
       this.refreshStats(0.25);
+      this.floater(this.px, this.py - 74, `Nível ${this.save.level}!`, "#f3d97b", 24);
+      this.ring(this.px, this.py, "#f3d97b");
       this.onEvent({ type: "sound", name: "levelup" });
-      this.onEvent({ type: "levelup" });
+      this.onEvent({ type: "toast", text: `Nível ${this.save.level}! Derrote mobs e equipe os itens que eles dropam para ficar mais forte.` });
+      this.onEvent({ type: "save" });
     }
   }
 
   private hurtPlayer(raw: number) {
     if (this.iframes > 0 || this.dead) return;
+    // Zona segura: nenhum mob consegue ferir quem está dentro da cidade.
+    if (this.playerInSafeZone()) return;
     const dmg = Math.max(1, Math.round(raw * (1 - this.stats.armor)));
     this.hp -= dmg;
     this.iframes = 0.55;
@@ -951,7 +1024,24 @@ export class Game {
         continue;
       }
       const dPlayer = dist(e.x, e.y, this.px, this.py);
-      const aggroRange = e.kind === "chefao" ? 520 : e.kind === "arqueiro" ? 430 : 360;
+      const aggroRange = e.kind === "chefao" ? 520 : e.kind === "arqueiro" || e.kind === "cacador" || e.kind === "necromante" ? 450 : e.kind === "espectro" ? 420 : 360;
+      // Zona segura: mob nunca fica dentro da cidade. Se um empurrão ou
+      // patrulha o colocar lá dentro, ele é devolvido para a borda e
+      // desiste da perseguição.
+      const zone = safeZoneAt(e.x, e.y);
+      if (zone && e.kind !== "chefao") {
+        const dx = e.x - zone.x, dy = e.y - zone.y;
+        const d = Math.hypot(dx, dy) || 1;
+        e.x = zone.x + (dx / d) * (zone.r + e.radius + 6);
+        e.y = zone.y + (dy / d) * (zone.r + e.radius + 6);
+        e.kx = 0; e.ky = 0;
+        if (e.state === "chase" || e.state === "windup") e.state = "return";
+      }
+      // Jogador dentro da cidade: ninguém persegue nem prepara ataque.
+      if (this.playerInSafeZone() && e.kind !== "chefao"
+        && (e.state === "chase" || e.state === "windup")) {
+        e.state = "return";
+      }
 
       if (e.state === "dormant") {
         if (dPlayer < 470 && this.save.gateOpen) {
@@ -1003,7 +1093,7 @@ export class Game {
         e.x += Math.cos(e.angle) * patrolSpeed * dt;
         e.y += Math.sin(e.angle) * patrolSpeed * dt;
         e.walkPhase += dt * 4;
-        if (dPlayer < aggroRange) e.state = "chase";
+        if (dPlayer < aggroRange && !this.playerInSafeZone()) e.state = "chase";
       } else if (e.state === "return") {
         const dHome = dist(e.x, e.y, e.homeX, e.homeY);
         e.angle = Math.atan2(e.homeY - e.y, e.homeX - e.x);
@@ -1014,11 +1104,12 @@ export class Game {
           e.state = "idle";
           e.hp = Math.min(e.maxHp, e.hp + e.maxHp * 0.5);
         }
-        if (dPlayer < aggroRange * 0.8) e.state = "chase";
+        if (dPlayer < aggroRange * 0.8 && !this.playerInSafeZone()) e.state = "chase";
       } else if (e.state === "windup") {
         e.timer -= dt;
         e.angle = Math.atan2(this.py - e.y, this.px - e.x);
-        if (e.timer <= 0) this.enemyStrike(e, dPlayer);
+        if (this.playerInSafeZone() && e.kind !== "chefao") e.state = "return";
+        else if (e.timer <= 0) this.enemyStrike(e, dPlayer);
       } else if (e.state === "recover") {
         e.timer -= dt;
         if (e.timer <= 0) e.state = "chase";
@@ -1041,7 +1132,7 @@ export class Game {
           const push = minBody - dPlayer;
           const ux = (e.x - this.px) / dPlayer;
           const uy = (e.y - this.py) / dPlayer;
-          if (e.kind === "chefao" || e.kind === "bruto") {
+          if (e.kind === "chefao" || e.kind === "bruto" || e.kind === "golem") {
             this.px -= ux * push * 0.75;
             this.py -= uy * push * 0.75;
             e.x += ux * push * 0.25;
@@ -1071,6 +1162,20 @@ export class Game {
       e.x = clamp(e.x, 40, WORLD_W - 40);
       e.y = clamp(e.y, 40, WORLD_H - 40);
       this.collide(e, e.radius * 0.8);
+      // A fronteira da zona segura é sólida para mobs, mesmo perseguindo.
+      if (e.kind !== "chefao") {
+        for (const zone of SAFE_ZONES) {
+          const dx = e.x - zone.x, dy = e.y - zone.y;
+          const d = Math.hypot(dx, dy);
+          const min = zone.r + e.radius + 4;
+          if (d < min) {
+            const ux = d > 0.01 ? dx / d : 1;
+            const uy = d > 0.01 ? dy / d : 0;
+            e.x = zone.x + ux * min;
+            e.y = zone.y + uy * min;
+          }
+        }
+      }
     }
     this.enemies = this.enemies.filter((e) => !(e.state === "dead" && e.timer <= 0));
   }
@@ -1082,11 +1187,38 @@ export class Game {
       e.y += Math.sin(e.angle) * speed * dir * dt;
       e.walkPhase += dt * 9;
     };
-    if (e.kind === "cultista") {
-      if (dPlayer > 58) move(e.speed);
+    if (e.kind === "cultista" || e.kind === "espectro") {
+      const reach = e.kind === "espectro" ? 52 : 58;
+      if (dPlayer > reach) move(e.speed);
       else if (e.attackCd <= 0) {
         e.state = "windup";
-        e.timer = 0.38;
+        e.timer = e.kind === "espectro" ? 0.24 : 0.38;
+      }
+    } else if (e.kind === "cavaleiro") {
+      if (dPlayer > 72) move(e.speed);
+      else if (e.attackCd <= 0) {
+        e.state = "windup";
+        e.timer = 0.5;
+      }
+    } else if (e.kind === "necromante") {
+      if (dPlayer < 260) move(e.speed * 0.85, false);
+      else if (dPlayer > 400) move(e.speed);
+      if (e.attackCd <= 0 && dPlayer < 470) {
+        e.state = "windup";
+        e.timer = 0.65;
+      }
+    } else if (e.kind === "cacador") {
+      if (dPlayer < 210) move(e.speed, false);
+      else if (dPlayer > 340) move(e.speed);
+      if (e.attackCd <= 0 && dPlayer < 430) {
+        e.state = "windup";
+        e.timer = 0.42;
+      }
+    } else if (e.kind === "golem") {
+      if (dPlayer > 104) move(e.speed);
+      else if (e.attackCd <= 0) {
+        e.state = "windup";
+        e.timer = 0.9;
       }
     } else if (e.kind === "arqueiro") {
       if (dPlayer < 240) move(e.speed * 0.9, false);
@@ -1166,6 +1298,52 @@ export class Game {
         damage: e.damage, hostile: true, life: 1.6, kind: "bolt",
       });
       this.onEvent({ type: "sound", name: "bolt" });
+    } else if (e.kind === "espectro") {
+      e.timer = 0.4;
+      e.attackCd = 0.85;
+      e.x += Math.cos(e.angle) * 34;
+      e.y += Math.sin(e.angle) * 34;
+      this.burst(e.x, e.y, 10, "#a78bfa", 160);
+      if (dPlayer < 88) this.hurtPlayer(e.damage);
+    } else if (e.kind === "cavaleiro") {
+      e.timer = 0.65;
+      e.attackCd = 1.5;
+      e.x += Math.cos(e.angle) * 30;
+      e.y += Math.sin(e.angle) * 30;
+      this.ring(e.x, e.y, "#f87171");
+      if (dPlayer < 108) this.hurtPlayer(e.damage);
+    } else if (e.kind === "necromante") {
+      e.timer = 0.7;
+      e.attackCd = 2.6;
+      const base = Math.atan2(this.py - e.y, this.px - e.x);
+      for (const spread of [-0.16, 0, 0.16]) {
+        this.projectiles.push({
+          x: e.x + Math.cos(base + spread) * 24, y: e.y + Math.sin(base + spread) * 24,
+          vx: Math.cos(base + spread) * 360, vy: Math.sin(base + spread) * 360,
+          damage: e.damage, hostile: true, life: 1.8, kind: "eclipse",
+        });
+      }
+      this.onEvent({ type: "sound", name: "special" });
+    } else if (e.kind === "cacador") {
+      e.timer = 0.5;
+      e.attackCd = 1.7;
+      const a = Math.atan2(this.py - e.y, this.px - e.x);
+      for (const spread of [-0.07, 0.07]) {
+        this.projectiles.push({
+          x: e.x + Math.cos(a + spread) * 24, y: e.y + Math.sin(a + spread) * 24,
+          vx: Math.cos(a + spread) * 500, vy: Math.sin(a + spread) * 500,
+          damage: e.damage, hostile: true, life: 1.4, kind: "bolt",
+        });
+      }
+      this.onEvent({ type: "sound", name: "bolt" });
+    } else if (e.kind === "golem") {
+      e.timer = 1.05;
+      e.attackCd = 2.3;
+      this.shake = Math.max(this.shake, 9);
+      this.ring(e.x, e.y, "#d6c9a8");
+      this.burst(e.x, e.y, 34, "#8b93a7", 280);
+      this.onEvent({ type: "sound", name: "slam" });
+      if (dPlayer < 158) this.hurtPlayer(e.damage);
     } else if (e.kind === "bruto") {
       e.timer = 0.9;
       e.attackCd = 1.9;
@@ -1220,6 +1398,11 @@ export class Game {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.life -= dt;
+      // Projétil inimigo se desfaz na fronteira da zona segura.
+      if (p.hostile && safeZoneAt(p.x, p.y)) {
+        p.life = 0;
+        continue;
+      }
       if (p.hostile && dist(p.x, p.y, this.px, this.py) < 24) {
         p.life = 0;
         this.hurtPlayer(p.damage);
@@ -1232,7 +1415,8 @@ export class Game {
     for (const d of this.drops) {
       d.life -= dt;
       const dd = dist(d.x, d.y, this.px, this.py);
-      if (dd < 250) {
+      const magnetRange = d.kind === "item" ? 170 : 250;
+      if (dd < magnetRange) {
         const a = Math.atan2(this.py - d.y, this.px - d.x);
         d.vx += Math.cos(a) * 1900 * dt;
         d.vy += Math.sin(a) * 1900 * dt;
@@ -1249,6 +1433,18 @@ export class Game {
           this.save.gold += d.amount;
           this.floater(this.px + (this.random() - 0.5) * 30, this.py - 44, `+${d.amount} ouro`, "#f3d97b", 14);
           this.onEvent({ type: "sound", name: "coin" });
+        } else if (d.kind === "item" && d.item) {
+          if (this.save.inventory.length < 60) {
+            this.save.inventory.push(d.item);
+            this.floater(this.px, this.py - 56, `${d.item.name} na mochila`, RARITY_COLOR[d.item.rarity], 16);
+            this.onEvent({ type: "toast", text: `Item dropado: ${d.item.name} (${RARITY_LABEL[d.item.rarity]}). Abra o inventário para equipar.` });
+          } else {
+            const value = itemSellValue(d.item);
+            this.save.gold += value;
+            this.floater(this.px, this.py - 56, `Mochila cheia: +${value} ouro`, "#f3d97b", 15);
+          }
+          this.onEvent({ type: "sound", name: "key" });
+          this.onEvent({ type: "save" });
         } else {
           this.save.potions = Math.min(20, this.save.potions + 1);
           this.floater(this.px, this.py - 48, "+1 poção", "#4ade80", 16);
@@ -1583,7 +1779,7 @@ export class Game {
     // vinheta + flash de dano
     const vg = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.42, w / 2, h / 2, Math.max(w, h) * 0.78);
     vg.addColorStop(0, "rgba(0,0,0,0)");
-    vg.addColorStop(1, "rgba(2,3,8,0.62)");
+    vg.addColorStop(1, "rgba(2,3,8,0.4)");
     ctx.fillStyle = vg;
     ctx.fillRect(0, 0, w, h);
     if (this.hurtFlash > 0) {
@@ -1728,7 +1924,7 @@ export class Game {
           tctx.fill();
         }
         // grão grosso: pedrinhas claras e escuras com ponto de luz
-        for (let i = 0; i < 2600; i++) {
+        for (let i = 0; i < 500; i++) {
           const x = rnd() * 512;
           const y = rnd() * 512;
           const r = 1 + rnd() * 3.2;
@@ -1742,11 +1938,11 @@ export class Game {
     }
     if (this.noisePattern) {
       ctx.save();
-      ctx.globalAlpha = 0.3;
+      ctx.globalAlpha = 0.07;
       ctx.globalCompositeOperation = "overlay";
       ctx.fillStyle = this.noisePattern;
       ctx.fillRect(view.x, view.y, view.w, view.h);
-      ctx.globalAlpha = 0.08;
+      ctx.globalAlpha = 0.02;
       ctx.globalCompositeOperation = "soft-light";
       ctx.fillRect(view.x + 173, view.y + 97, view.w, view.h);
       ctx.restore();
@@ -1816,6 +2012,23 @@ export class Game {
     ctx.lineWidth = 4;
     ctx.stroke();
     ctx.restore();
+    // fronteira das zonas seguras: anel dourado suave no chão
+    for (const zone of SAFE_ZONES) {
+      if (zone.x + zone.r < view.x || zone.x - zone.r > view.x + view.w || zone.y + zone.r < view.y || zone.y - zone.r > view.y + view.h) continue;
+      ctx.save();
+      ctx.strokeStyle = "rgba(243,217,123,0.4)";
+      ctx.lineWidth = 5;
+      ctx.setLineDash([26, 18]);
+      ctx.beginPath();
+      ctx.arc(zone.x, zone.y, zone.r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "rgba(243,217,123,0.05)";
+      ctx.beginPath();
+      ctx.arc(zone.x, zone.y, zone.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
     // praça da vila
     ctx.save();
     ctx.translate(650, 2050);
@@ -1840,12 +2053,15 @@ export class Game {
       ctx.strokeStyle = "rgba(16,13,10,0.95)";
       ctx.lineWidth = 104;
       trace();
-      // terra batida clara o bastante para receber sombra e textura
-      ctx.strokeStyle = "rgba(72,61,47,0.92)";
-      ctx.lineWidth = 88;
+      // piso sólido de paralelepípedo: base de pedra fria com juntas
+      ctx.strokeStyle = "rgba(52,56,64,0.98)";
+      ctx.lineWidth = 92;
       trace();
-      ctx.strokeStyle = "rgba(94,81,61,0.85)";
-      ctx.lineWidth = 62;
+      ctx.strokeStyle = "rgba(74,79,88,0.98)";
+      ctx.lineWidth = 78;
+      trace();
+      ctx.strokeStyle = "rgba(92,97,106,0.9)";
+      ctx.lineWidth = 58;
       trace();
       // sulcos de rodas/pés: dois trilhos escuros com fio de luz (relevo)
       for (const off of [-19, 19]) {
@@ -1886,8 +2102,26 @@ export class Game {
           const t = steps === 0 ? 0 : i / steps;
           const px = a.x + (b.x - a.x) * t + (rnd() - 0.5) * 74;
           const py = a.y + (b.y - a.y) * t + (rnd() - 0.5) * 54;
+          // paralelepípedos alinhados à estrada (fileiras desencontradas)
+          if (i % 2 === 0) {
+            const ang = Math.atan2(b.y - a.y, b.x - a.x);
+            for (const off of [-27, -9, 9, 27]) {
+              const cxp = a.x + (b.x - a.x) * t - Math.sin(ang) * off + ((i / 2 + off) % 2) * 7;
+              const cyp = a.y + (b.y - a.y) * t + Math.cos(ang) * off;
+              ctx.save();
+              ctx.translate(cxp, cyp);
+              ctx.rotate(ang);
+              ctx.fillStyle = "rgba(18,20,26,0.55)";
+              ctx.fillRect(-13, -7, 26, 14);
+              ctx.fillStyle = rnd() > 0.5 ? "rgba(128,134,144,0.9)" : "rgba(104,110,120,0.9)";
+              ctx.fillRect(-12, -8, 24, 13);
+              ctx.fillStyle = "rgba(226,230,238,0.28)";
+              ctx.fillRect(-12, -8, 24, 3);
+              ctx.restore();
+            }
+          }
           const kind = rnd();
-          if (kind < 0.45) {
+          if (kind < 0.2) {
             // pedra com sombra de contato e topo iluminado
             const r = 4 + rnd() * 8;
             ctx.fillStyle = "rgba(0,0,0,0.45)";
@@ -2328,6 +2562,33 @@ export class Game {
       // porta
       ctx.fillStyle = "#17110a";
       ctx.fillRect(w * 0.12, h / 2 - 52, 36, 52);
+      ctx.strokeStyle = "#5a4632";
+      ctx.lineWidth = 3;
+      ctx.strokeRect(w * 0.12, h / 2 - 52, 36, 52);
+      // segunda janela + luz quente vazando (casa habitada/refinada)
+      const lit = o.seed % 3 !== 1;
+      if (lit) {
+        const glow = ctx.createRadialGradient(w * 0.3, h * 0.18, 2, w * 0.3, h * 0.18, 58);
+        glow.addColorStop(0, "rgba(255,190,100,0.4)");
+        glow.addColorStop(1, "rgba(255,190,100,0)");
+        ctx.fillStyle = glow;
+        ctx.fillRect(w * 0.3 - 58, h * 0.18 - 58, 116, 116);
+      }
+      ctx.fillStyle = lit ? "rgba(255,196,105,0.95)" : "#0a0c12";
+      ctx.fillRect(w * 0.24, h * 0.02, 24, 32);
+      ctx.strokeStyle = "#3d4356";
+      ctx.strokeRect(w * 0.24, h * 0.02, 24, 32);
+      ctx.beginPath();
+      ctx.moveTo(w * 0.24 + 12, h * 0.02); ctx.lineTo(w * 0.24 + 12, h * 0.02 + 32);
+      ctx.moveTo(w * 0.24, h * 0.02 + 16); ctx.lineTo(w * 0.24 + 24, h * 0.02 + 16);
+      ctx.stroke();
+      // fundação de pedra + chaminé com fumaça leve
+      ctx.fillStyle = "rgba(70,76,88,0.9)";
+      ctx.fillRect(-w / 2 - 4, h / 2 - 10, w + 8, 12);
+      ctx.fillStyle = "#3a3f4d";
+      ctx.fillRect(w * 0.28, -h / 2 - 72, 26, 44);
+      ctx.fillStyle = "rgba(210,214,224,0.28)";
+      ctx.beginPath(); ctx.ellipse(w * 0.28 + 18, -h / 2 - 88, 16, 9, 0.3, 0, Math.PI * 2); ctx.fill();
     } else if (o.kind === "wall") {
       const w = o.w ?? 200;
       const h = o.h ?? 44;
@@ -2467,6 +2728,38 @@ export class Game {
         ctx.moveTo(-4, -30);
         ctx.lineTo(Math.cos(a) * 62, -44 + Math.sin(a) * 34);
         ctx.stroke();
+      }
+      // variação de copa por semente/região: pinheiro, copa musgosa ou morta
+      const variant = Math.abs(o.seed) % 4;
+      const regionId = regionAt(o.x, o.y).id;
+      if (variant === 0 || regionId === "coroa-boreal") {
+        ctx.fillStyle = regionId === "coroa-boreal" ? "rgba(52,78,72,0.92)" : "rgba(38,62,44,0.9)";
+        for (let layer = 0; layer < 3; layer++) {
+          const wdt = 58 - layer * 14;
+          const yy = -34 - layer * 30;
+          ctx.beginPath();
+          ctx.moveTo(-wdt / 2, yy);
+          ctx.lineTo(0, yy - 44);
+          ctx.lineTo(wdt / 2, yy);
+          ctx.closePath();
+          ctx.fill();
+        }
+        if (regionId === "coroa-boreal") {
+          ctx.fillStyle = "rgba(226,238,246,0.55)";
+          ctx.beginPath(); ctx.ellipse(0, -112, 16, 7, 0, 0, Math.PI * 2); ctx.fill();
+        }
+      } else if (variant === 1) {
+        ctx.fillStyle = regionId === "terras-crepusculo" ? "rgba(74,58,96,0.88)" : "rgba(52,74,48,0.88)";
+        for (const [cx, cy, r] of [[-26, -58, 30], [24, -66, 34], [0, -88, 36]] as const) {
+          ctx.beginPath(); ctx.ellipse(cx, cy, r, r * 0.72, 0.2, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.fillStyle = "rgba(220,228,210,0.16)";
+        ctx.beginPath(); ctx.ellipse(-12, -92, 24, 12, -0.3, 0, Math.PI * 2); ctx.fill();
+      } else if (variant === 2) {
+        ctx.fillStyle = "rgba(96,84,52,0.75)";
+        for (const [cx, cy, r] of [[-34, -52, 18], [30, -70, 20], [2, -92, 16]] as const) {
+          ctx.beginPath(); ctx.ellipse(cx, cy, r, r * 0.6, 0.4, 0, Math.PI * 2); ctx.fill();
+        }
       }
       // raízes
       ctx.strokeStyle = "#241a10";
@@ -2835,6 +3128,23 @@ export class Game {
       ctx.beginPath();
       ctx.ellipse(-2.4, -2, 2.6, 1.5, -0.5, 0, Math.PI * 2);
       ctx.fill();
+    } else if (d.kind === "item" && d.item) {
+      const color = RARITY_COLOR[d.item.rarity];
+      ctx.fillStyle = color;
+      ctx.globalAlpha = 0.28;
+      ctx.beginPath(); ctx.arc(0, 0, 22, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3;
+      if (d.item.slot === "weapon") {
+        ctx.beginPath(); ctx.moveTo(-12, 12); ctx.lineTo(12, -14); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(-4, 2); ctx.lineTo(4, 10); ctx.stroke();
+      } else if (d.item.slot === "helmet") {
+        ctx.beginPath(); ctx.arc(0, 2, 12, Math.PI, 0); ctx.lineTo(12, 10); ctx.lineTo(-12, 10); ctx.closePath(); ctx.stroke();
+      } else {
+        ctx.strokeRect(-11, -13, 22, 26);
+        ctx.beginPath(); ctx.moveTo(-11, -4); ctx.lineTo(11, -4); ctx.stroke();
+      }
     } else {
       ctx.fillStyle = "rgba(74,222,128,0.9)";
       ctx.beginPath();
@@ -3217,7 +3527,7 @@ export class Game {
     this.shadow(ctx, 0, e.radius * 0.72, e.radius * 1.05);
     // telegraph do ataque
     if (e.state === "windup") {
-      const range = e.kind === "bruto" ? 138 : e.kind === "chefao" ? 165 : e.kind === "cultista" ? 92 : 0;
+      const range = e.kind === "golem" ? 158 : e.kind === "bruto" ? 138 : e.kind === "chefao" ? 165 : e.kind === "cavaleiro" ? 108 : e.kind === "cultista" || e.kind === "espectro" ? 92 : 0;
       if (range > 0) {
         ctx.fillStyle = "rgba(185,28,28,0.16)";
         ctx.strokeStyle = "rgba(248,113,113,0.65)";
@@ -3236,13 +3546,26 @@ export class Game {
     const windupLean = e.state === "windup" ? -0.16 : 0;
     ctx.rotate(windupLean);
 
-    if (e.kind === "cultista") this.drawCultist(ctx, e, flash);
-    else if (e.kind === "arqueiro") this.drawArcher(ctx, e, flash);
-    else if (e.kind === "bruto") this.drawBrute(ctx, e, flash);
+    if (e.kind === "cultista" || e.kind === "necromante" || e.kind === "espectro") {
+      if (e.kind === "espectro") ctx.globalAlpha *= 0.72;
+      this.drawCultist(ctx, e, flash);
+    } else if (e.kind === "arqueiro" || e.kind === "cacador") this.drawArcher(ctx, e, flash);
+    else if (e.kind === "bruto" || e.kind === "golem" || e.kind === "cavaleiro") this.drawBrute(ctx, e, flash);
     else this.drawBoss(ctx, e, flash);
 
     ctx.restore();
 
+    // nível pequeno acima do mob
+    if (e.state !== "dead") {
+      ctx.font = "700 11px Spectral, Georgia, serif";
+      ctx.textAlign = "center";
+      ctx.strokeStyle = "rgba(0,0,0,0.85)";
+      ctx.lineWidth = 3;
+      const label = `Nv. ${e.level}`;
+      ctx.strokeText(label, e.x, e.y - e.radius - 40);
+      ctx.fillStyle = "#e8e0cc";
+      ctx.fillText(label, e.x, e.y - e.radius - 40);
+    }
     // barra de vida (menos chefão, que tem barra grande no HUD)
     if (e.kind !== "chefao" && e.hp < e.maxHp && e.state !== "dead") {
       const w = e.radius * 2;

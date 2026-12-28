@@ -18,16 +18,16 @@ export interface Region {
 }
 
 export const REGIONS: Region[] = [
-  { id: "floresta", name: "Floresta Morta", x: 0, y: 0, w: 2000, h: 1400, ground: "#1d2820", groundAlt: "#151f17" },
-  { id: "catedral", name: "Catedral do Eclipse", x: 2000, y: 0, w: 1600, h: 1400, ground: "#232836", groundAlt: "#1a1f2c" },
-  { id: "vila", name: "Vila em Ruínas", x: 0, y: 1400, w: 1700, h: 1200, ground: "#26262f", groundAlt: "#1d1d24" },
-  { id: "cemiterio", name: "Cemitério dos Sem-Nome", x: 1700, y: 1400, w: 1900, h: 1200, ground: "#202a2e", groundAlt: "#182023" },
-  { id: "charco", name: "Charco das Lamentações", x: 3600, y: 0, w: 800, h: 3200, ground: "#202b29", groundAlt: "#172321" },
-  { id: "planalto", name: "Planalto dos Exilados", x: 0, y: 2600, w: 3600, h: 600, ground: "#302b29", groundAlt: "#211f20" },
-  { id: "coroa-boreal", name: "Coroa Boreal", x: 4400, y: 0, w: 5440, h: 1800, ground: "#303b43", groundAlt: "#202c35" },
-  { id: "ermos-leste", name: "Ermos do Leste", x: 4400, y: 1800, w: 5440, h: 1400, ground: "#34302d", groundAlt: "#242321" },
-  { id: "costa-cinzas", name: "Costa das Cinzas", x: 0, y: 3200, w: 4400, h: 3955, ground: "#292e35", groundAlt: "#1b242b" },
-  { id: "terras-crepusculo", name: "Terras do Crepúsculo", x: 4400, y: 3200, w: 5440, h: 3955, ground: "#302b3b", groundAlt: "#211e2d" },
+  { id: "floresta", name: "Floresta Morta", x: 0, y: 0, w: 2000, h: 1400, ground: "#22301f", groundAlt: "#18251a" },
+  { id: "catedral", name: "Catedral do Eclipse", x: 2000, y: 0, w: 1600, h: 1400, ground: "#262b38", groundAlt: "#1d222e" },
+  { id: "vila", name: "Vila em Ruínas", x: 0, y: 1400, w: 1700, h: 1200, ground: "#2c2c30", groundAlt: "#222226" },
+  { id: "cemiterio", name: "Cemitério dos Sem-Nome", x: 1700, y: 1400, w: 1900, h: 1200, ground: "#24302c", groundAlt: "#1a2422" },
+  { id: "charco", name: "Charco das Lamentações", x: 3600, y: 0, w: 800, h: 3200, ground: "#22332b", groundAlt: "#192722" },
+  { id: "planalto", name: "Planalto dos Exilados", x: 0, y: 2600, w: 3600, h: 600, ground: "#35302a", groundAlt: "#28241f" },
+  { id: "coroa-boreal", name: "Coroa Boreal", x: 4400, y: 0, w: 5440, h: 1800, ground: "#394650", groundAlt: "#2a363f" },
+  { id: "ermos-leste", name: "Ermos do Leste", x: 4400, y: 1800, w: 5440, h: 1400, ground: "#3a352c", groundAlt: "#2b2822" },
+  { id: "costa-cinzas", name: "Costa das Cinzas", x: 0, y: 3200, w: 4400, h: 3955, ground: "#30363d", groundAlt: "#232b32" },
+  { id: "terras-crepusculo", name: "Terras do Crepúsculo", x: 4400, y: 3200, w: 5440, h: 3955, ground: "#332e40", groundAlt: "#262233" },
 ];
 
 // Poças grandes em pontos-chave: superfície lisa (rugosidade ~0) que espelha
@@ -79,7 +79,26 @@ export function regionAt(x: number, y: number): Region {
   return nearest;
 }
 
-// Caminhos de terra/pedra ligando as regiões (polilinhas desenhadas no chão).
+// Zonas seguras das cidades: mobs não entram, não perseguem para dentro
+// e não conseguem atacar quem está dentro (nem de longe).
+export interface SafeZone { name: string; x: number; y: number; r: number }
+export const SAFE_ZONES: SafeZone[] = [
+  { name: "Vila em Ruínas", x: 700, y: 2050, r: 560 },
+  { name: "Porto das Cinzas", x: 2240, y: 4920, r: 540 },
+  { name: "Coroa Boreal", x: 7040, y: 760, r: 540 },
+  { name: "Cidade do Crepúsculo", x: 7660, y: 5660, r: 540 },
+];
+export function safeZoneAt(x: number, y: number): SafeZone | null {
+  for (const zone of SAFE_ZONES) {
+    if (Math.hypot(x - zone.x, y - zone.y) <= zone.r) return zone;
+  }
+  return null;
+}
+export function isSafeZone(x: number, y: number): boolean {
+  return safeZoneAt(x, y) !== null;
+}
+
+// Caminhos de paralelepípedo ligando as regiões (polilinhas desenhadas no chão).
 export const PATHS: { x: number; y: number }[][] = [
   // Vila -> Cemitério (estrada sul)
   [
@@ -485,7 +504,7 @@ export const CHESTS: ChestDef[] = [
   { id: "bau-peregrino", x: 4650, y: 3300, gold: 240, potions: 2, label: "Baú do Peregrino" },
 ];
 
-export type EnemyKind = "cultista" | "arqueiro" | "bruto" | "chefao";
+export type EnemyKind = "cultista" | "arqueiro" | "bruto" | "chefao" | "necromante" | "cavaleiro" | "espectro" | "golem" | "cacador";
 
 export interface EnemySpawn {
   kind: EnemyKind;
@@ -497,8 +516,8 @@ export interface EnemySpawn {
 
 export const ENEMY_SPAWNS: EnemySpawn[] = [
   // Vila (início gentil)
-  { kind: "cultista", x: 1000, y: 1950, power: 0.85 },
-  { kind: "cultista", x: 420, y: 1880, power: 0.85 },
+  { kind: "cultista", x: 1420, y: 1780, power: 0.85 },
+  { kind: "espectro", x: 180, y: 1620, power: 0.8 },
   { kind: "cultista", x: 1250, y: 2250, power: 0.9 },
   { kind: "arqueiro", x: 1350, y: 2000, power: 0.9 },
   // Estrada sul
@@ -544,7 +563,7 @@ export const ENEMY_SPAWNS: EnemySpawn[] = [
   { kind: "cultista", x: 520, y: 2780, power: 1.4 },
   { kind: "cultista", x: 5200, y: 820, power: 1.45 },
   { kind: "arqueiro", x: 5900, y: 1050, power: 1.5 },
-  { kind: "bruto", x: 7100, y: 650, power: 1.65 },
+  { kind: "golem", x: 6620, y: 1120, power: 1.65 },
   { kind: "cultista", x: 8100, y: 1450, power: 1.55 },
   { kind: "arqueiro", x: 9200, y: 850, power: 1.65 },
   { kind: "bruto", x: 5000, y: 2450, power: 1.6 },
@@ -568,14 +587,37 @@ export const ENEMY_SPAWNS: EnemySpawn[] = [
   { kind: "arqueiro", x: 8200, y: 6750, power: 1.9 },
   // Patrulhas nas estradas e fronteiras; as praças permanecem como zonas seguras.
   { kind: "cultista", x: 1750, y: 4520, power: 1.55 },
-  { kind: "arqueiro", x: 2680, y: 4650, power: 1.6 },
+  { kind: "arqueiro", x: 2920, y: 4520, power: 1.6 },
   { kind: "bruto", x: 3050, y: 5200, power: 1.75 },
   { kind: "cultista", x: 6500, y: 500, power: 1.6 },
-  { kind: "arqueiro", x: 7500, y: 520, power: 1.7 },
+  { kind: "arqueiro", x: 7720, y: 420, power: 1.7 },
   { kind: "bruto", x: 8100, y: 1050, power: 1.8 },
   { kind: "cultista", x: 7100, y: 5300, power: 1.7 },
   { kind: "arqueiro", x: 8200, y: 5480, power: 1.8 },
   { kind: "bruto", x: 8700, y: 6200, power: 1.9 },
+  // Novos tipos espalhados pelas regiões (fora das zonas seguras).
+  { kind: "espectro", x: 1550, y: 2380, power: 0.95 },
+  { kind: "necromante", x: 2380, y: 1620, power: 1.1 },
+  { kind: "cavaleiro", x: 3350, y: 2280, power: 1.15 },
+  { kind: "cacador", x: 620, y: 820, power: 1.2 },
+  { kind: "espectro", x: 1320, y: 320, power: 1.25 },
+  { kind: "necromante", x: 2280, y: 980, power: 1.35 },
+  { kind: "cavaleiro", x: 3180, y: 760, power: 1.4 },
+  { kind: "golem", x: 3980, y: 980, power: 1.5 },
+  { kind: "cacador", x: 2420, y: 2980, power: 1.5 },
+  { kind: "necromante", x: 5750, y: 760, power: 1.55 },
+  { kind: "cavaleiro", x: 8550, y: 1050, power: 1.7 },
+  { kind: "golem", x: 5850, y: 2550, power: 1.65 },
+  { kind: "espectro", x: 7050, y: 2380, power: 1.65 },
+  { kind: "cacador", x: 9250, y: 2450, power: 1.75 },
+  { kind: "necromante", x: 1650, y: 4200, power: 1.55 },
+  { kind: "cavaleiro", x: 3350, y: 4850, power: 1.65 },
+  { kind: "golem", x: 1250, y: 5750, power: 1.75 },
+  { kind: "espectro", x: 5450, y: 4350, power: 1.65 },
+  { kind: "necromante", x: 7950, y: 4450, power: 1.8 },
+  { kind: "cavaleiro", x: 6950, y: 6100, power: 1.85 },
+  { kind: "golem", x: 9050, y: 5050, power: 1.9 },
+  { kind: "cacador", x: 6050, y: 6650, power: 1.8 },
 ];
 
 export const NPCS = {
