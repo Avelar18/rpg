@@ -1,6 +1,11 @@
-import { itemPower, newSave, REGION_HOOKS, rollItem } from "./data";
+// QA automático do motor (sincronizado do GitHub Avelar18/rpg, commit
+// 62dd819). No repo, este arquivo traz a suíte completa e roda no CI via
+// `npm run test`; o Space não carrega a suíte inteira (ela não entra no
+// bundle do jogo), então aqui ficam os checks de regiões desse commit,
+// executáveis avulsos pelo engine.qa.runner.ts.
+import { DUNGEON, ENEMY_SPAWNS, NPCS, OBSTACLES, PATHS, REGIONS, SAFE_ZONES, isSafeZone, regionAt, SPAWN, WORLD_H, WORLD_W } from "./world";
 import { Game } from "./engine";
-import { ENEMY_SPAWNS, isSafeZone, NPCS, REGIONS, regionAt, SAFE_ZONES, SPAWN, WORLD_H, WORLD_W } from "./world";
+import { itemPower, newSave, REGION_HOOKS, rollItem } from "./data";
 
 export interface QaCheck {
   name: string;
@@ -15,7 +20,10 @@ export interface QaReport {
   checks: QaCheck[];
 }
 
-/** Smoke tests determinísticos do motor, executáveis no console do navegador. */
+function assert(condition: boolean, message: string): void {
+  if (!condition) throw new Error(message);
+}
+
 export function runEngineQaSuite(): QaReport {
   const checks: QaCheck[] = [];
   const check = (name: string, run: () => string) => {
@@ -29,153 +37,6 @@ export function runEngineQaSuite(): QaReport {
       });
     }
   };
-  const assert: (condition: unknown, message: string) => void = (condition, message) => {
-    if (!condition) throw new Error(message);
-  };
-
-  check("Movimentação altera a posição", () => {
-    const game = new Game(newSave(), () => undefined);
-    const before = game.snapshot();
-    game.setMove(0, 1);
-    for (let i = 0; i < 30; i++) game.update(1 / 60);
-    const after = game.snapshot();
-    assert(Number.isFinite(after.x) && Number.isFinite(after.y), "posição não finita");
-    assert(Math.hypot(after.x - before.x, after.y - before.y) > 1, "jogador não se moveu");
-    return `deslocamento ${Math.round(Math.hypot(after.x - before.x, after.y - before.y))} unidades`;
-  });
-
-  check("Pausa congela a simulação", () => {
-    const game = new Game(newSave(), () => undefined);
-    const before = game.snapshot();
-    game.paused = true;
-    game.setMove(1, 0);
-    for (let i = 0; i < 10; i++) game.update(1 / 60);
-    const after = game.snapshot();
-    assert(after.x === before.x && after.y === before.y, "posição mudou durante a pausa");
-    return "posição preservada durante 10 passos";
-  });
-
-  check("Poção consome carga e restaura vida", () => {
-    const game = new Game(newSave(), () => undefined);
-    game.hp = 20;
-    game.queuePotion();
-    game.update(1 / 60);
-    assert(game.hp > 20, "poção não restaurou vida");
-    assert(game.save.potions === 1, "carga da poção não foi consumida corretamente");
-    return `vida ${Math.round(game.hp)}, poções restantes ${game.save.potions}`;
-  });
-
-  check("Especial consome energia e causa dano", () => {
-    const game = new Game(newSave(), () => undefined);
-    const target = game.enemies[0];
-    if (!target) throw new Error("nenhum inimigo disponível para o teste");
-    target.x = game.px + 70;
-    target.y = game.py;
-    target.homeX = target.x;
-    target.homeY = target.y;
-    target.speed = 0;
-    target.state = "idle";
-    target.timer = 100;
-    const hpBefore = target.hp;
-    game.energy = 100;
-    game.queueSpecial();
-    game.update(1 / 60);
-    assert(game.energy < 100, "energia não foi consumida");
-    assert(target.hp < hpBefore, "especial não atingiu o alvo de teste");
-    return `dano aplicado: ${Math.round(hpBefore - target.hp)}`;
-  });
-
-  check("Limites do mundo permanecem válidos", () => {
-    const game = new Game(newSave(), () => undefined);
-    game.setMove(1, 1);
-    for (let i = 0; i < 600; i++) game.update(1 / 60);
-    const state = game.snapshot();
-    assert(state.x >= 60 && state.x <= WORLD_W - 60, `X fora do mundo: ${state.x}`);
-    assert(state.y >= 60 && state.y <= WORLD_H - 60, `Y fora do mundo: ${state.y}`);
-    return `posição final ${Math.round(state.x)}, ${Math.round(state.y)}`;
-  });
-
-  check("Simulação é determinística para o mesmo save", () => {
-    const a = new Game(newSave(), () => undefined);
-    const b = new Game(newSave(), () => undefined);
-    a.setMove(0.7, 0.3);
-    b.setMove(0.7, 0.3);
-    for (let i = 0; i < 90; i++) {
-      a.update(1 / 60);
-      b.update(1 / 60);
-    }
-    const sa = a.snapshot();
-    const sb = b.snapshot();
-    assert(sa.x === sb.x && sa.y === sb.y, "posições divergiram");
-    assert(a.enemies.length === b.enemies.length, "quantidade de inimigos divergiu");
-    for (let i = 0; i < a.enemies.length; i++) {
-      const enemyA = a.enemies[i];
-      const enemyB = b.enemies[i];
-      if (!enemyA || !enemyB) throw new Error(`inimigo ${i} ausente`);
-      assert(enemyA.x === enemyB.x && enemyA.y === enemyB.y, `inimigo ${i} divergiu`);
-    }
-    return "jogador e inimigos reproduziram o mesmo estado";
-  });
-
-
-  check("Ataque básico causa dano e inicia combo", () => {
-    const game = new Game(newSave(), () => undefined);
-    const target = game.enemies.find((enemy) => enemy.kind !== "chefao");
-    if (!target) throw new Error("nenhum inimigo comum disponível");
-    // Fora da zona segura da vila, senão o mob é empurrado para a fronteira.
-    game.px = 1900;
-    game.py = 2250;
-    target.x = game.px + 68;
-    target.y = game.py;
-    target.homeX = target.x;
-    target.homeY = target.y;
-    target.speed = 0;
-    target.state = "idle";
-    target.timer = 100;
-    const before = target.hp;
-    game.queueAttack();
-    for (let i = 0; i < 12; i++) game.update(1 / 60);
-    assert(target.hp < before, "ataque não atingiu o inimigo próximo");
-    assert(game.combo > 0, "combo não foi contabilizado");
-    return `dano ${Math.round(before - target.hp)}, combo x${game.combo}`;
-  });
-
-  check("Dash desloca e concede invulnerabilidade", () => {
-    const game = new Game(newSave(), () => undefined);
-    const before = game.snapshot();
-    game.setMove(1, 0);
-    game.queueDash();
-    game.update(1 / 60);
-    const after = game.snapshot();
-    assert(after.x > before.x + 5, "dash não deslocou o jogador");
-    assert(game.viewState().iframes > 0, "dash não concedeu frames de invulnerabilidade");
-    assert(!after.dashReady, "recarga do dash não foi iniciada");
-    return `deslocamento inicial ${Math.round(after.x - before.x)} unidades`;
-  });
-
-  check("Poção não é desperdiçada com vida cheia", () => {
-    const game = new Game(newSave(), () => undefined);
-    const before = game.save.potions;
-    game.hp = game.stats.maxHp;
-    game.queuePotion();
-    game.update(1 / 60);
-    assert(game.save.potions === before, "poção foi consumida sem necessidade");
-    assert(game.hp === game.stats.maxHp, "vida excedeu o máximo");
-    return `${before} poção(ões) preservada(s)`;
-  });
-
-  check("Ressurgimento restaura estado essencial", () => {
-    const game = new Game(newSave(), () => undefined);
-    game.hp = 0;
-    game.dead = true;
-    game.setMove(1, 1);
-    game.respawn(650, 2200);
-    assert(!game.dead, "jogador continuou morto");
-    assert(game.hp === game.stats.maxHp, "vida não foi restaurada");
-    assert(game.energy === 60, "energia não foi restaurada");
-    assert(game.moveX === 0 && game.moveY === 0, "movimento antigo permaneceu ativo");
-    return "vida, energia e controles restaurados";
-  });
 
   check("Regiões cobrem todo o mapa", () => {
     for (let y = 0; y < WORLD_H; y += 173) {
@@ -320,6 +181,71 @@ export function runEngineQaSuite(): QaReport {
     assert(game.save.level > 1, "XP não subiu o nível");
     assert(!game.paused, "subir de nível pausou o jogo (modal de evolução)");
     return `${kinds.size} tipos de mob; nível ${game.save.level} sem pausa/modal`;
+  });
+
+  check("Cidade viva: NPCs andam e guardas interceptam mob na safe", () => {
+    const save = newSave();
+    const game = new Game(save, () => undefined);
+    assert(game.ambientNpcs.length >= 40, `poucos moradores: ${game.ambientNpcs.length}`);
+    assert(game.cityGuards.length >= 20, `poucos guardas: ${game.cityGuards.length}`);
+    const zone = SAFE_ZONES[0]!;
+    game.px = zone.x; game.py = zone.y;
+    const before = game.ambientNpcs.filter((n) => n.town === zone.name).map((n) => ({ x: n.x, y: n.y }));
+    for (let i = 0; i < 600; i++) game.update(1 / 60);
+    const moved = game.ambientNpcs.filter((n) => n.town === zone.name)
+      .filter((n, i) => Math.hypot(n.x - before[i]!.x, n.y - before[i]!.y) > 35).length;
+    assert(moved >= 5, `moradores não andaram (${moved})`);
+    const mob = game.enemies.find((e) => e.kind === "cultista")!;
+    game.enemies = [mob];
+    mob.x = zone.x + 40; mob.y = zone.y + zone.r + 70;
+    mob.homeX = mob.x; mob.homeY = mob.y; mob.state = "chase";
+    const hpBefore = mob.hp;
+    let guardReacted = false;
+    for (let i = 0; i < 900; i++) {
+      game.update(1 / 60);
+      if (game.cityGuards.some((g) => g.town === zone.name && g.state !== "patrulha")) guardReacted = true;
+      if (mob.hp < hpBefore) break;
+    }
+    assert(guardReacted, "guarda não reagiu ao mob na borda da safe");
+    assert(mob.hp < hpBefore, "guarda não atacou o mob");
+    assert(!isSafeZone(mob.x, mob.y), "mob entrou na safe");
+    assert(game.cityGuards.every((g) => Math.hypot(g.x - g.zoneX, g.y - g.zoneY) <= g.zoneR), "guarda saiu da safe");
+    return `${moved} moradores andaram; guarda interceptou e feriu o mob na borda`;
+  });
+
+  check("Arquiteto: árvores fora de ruas/casas/safe e dungeon conectada", () => {
+    const trees = OBSTACLES.filter((o) => o.kind === "tree");
+    assert(trees.length > 250, `árvores demais removidas: ${trees.length}`);
+    const segDist = (x: number, y: number, a: { x: number; y: number }, b: { x: number; y: number }) => {
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / Math.max(1, dx * dx + dy * dy)));
+      return Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t));
+    };
+    for (const tree of trees) {
+      assert(!isSafeZone(tree.x, tree.y), `árvore dentro de safe (${tree.x},${tree.y})`);
+      for (const path of PATHS) for (let i = 1; i < path.length; i++) {
+        assert(segDist(tree.x, tree.y, path[i - 1]!, path[i]!) >= 110, `árvore na rua (${tree.x},${tree.y})`);
+      }
+    }
+    const houses = OBSTACLES.filter((o) => o.kind === "house");
+    for (let i = 0; i < houses.length; i++) for (let j = i + 1; j < houses.length; j++) {
+      const a = houses[i]!, b = houses[j]!;
+      const gapX = Math.abs(a.x - b.x) - ((a.w ?? 0) + (b.w ?? 0)) / 2;
+      const gapY = Math.abs(a.y - b.y) - ((a.h ?? 0) + (b.h ?? 0)) / 2;
+      assert(gapX > 55 || gapY > 55, `casas coladas (${a.x},${a.y}) x (${b.x},${b.y})`);
+    }
+    // Dungeon: caminho livre entrada -> vestíbulo -> santuário (amostragem).
+    const save = newSave();
+    const game = new Game(save, () => undefined);
+    const blocked = (x: number, y: number) => OBSTACLES.some((o) => {
+      if (o.w && o.h) return Math.abs(x - o.x) < o.w / 2 + 18 && Math.abs(y - o.y) < o.h / 2 + 18;
+      return Math.hypot(x - o.x, y - o.y) < o.r * 0.82 + 18;
+    });
+    for (const [x, y] of [[DUNGEON.entrance.x, 4990], [5900, 4740], [5900, 4550], [5900, 4360], [5530, 4740], [6270, 4740]] as const) {
+      assert(!blocked(x, y), `dungeon bloqueada em ${x},${y}`);
+    }
+    assert(game.enemies.some((e) => Math.abs(e.homeX - DUNGEON.x) < DUNGEON.w / 2 && Math.abs(e.homeY - DUNGEON.y) < DUNGEON.h / 2), "dungeon sem guardiões");
+    return `${trees.length} árvores no lugar certo; casas espaçadas; dungeon aberta`;
   });
 
   const failures = checks.filter((item) => !item.passed).length;

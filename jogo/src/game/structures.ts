@@ -31,6 +31,11 @@ export interface GothicStructuresOptions {
   quality: number; // 0 leve (celular), 1 médio, 2 alto (PC)
   registerChunk: (objects: THREE.Object3D[], cx: number, cz: number) => void;
   applySurface: (material: THREE.MeshStandardMaterial) => void;
+  /** Texturas PBR CC0 (Poly Haven) por família de material. */
+  textures?: {
+    stone: string; stoneNormal: string; medieval: string; medievalNormal: string;
+    wood: string; woodNormal: string; roof: string; roofNormal: string; plaster: string;
+  };
   /** Cede a thread entre etapas pesadas (tela de carregamento continua viva). */
   yieldControl?: () => Promise<void>;
 }
@@ -44,7 +49,7 @@ type MatId =
   | "clothRed" | "clothViolet" | "clothTeal" | "clothBlue" | "clothAsh"
   | "crystalViolet" | "crystalIce" | "darkVoid" | "goldTrim";
 
-function buildMaterials(applySurface: (m: THREE.MeshStandardMaterial) => void) {
+function buildMaterials(applySurface: (m: THREE.MeshStandardMaterial) => void, textures?: GothicStructuresOptions["textures"]) {
   const defs: Record<MatId, { name: string; color: number; roughness: number; metalness?: number; emissive?: number; emissiveIntensity?: number; flat?: boolean }> = {
     stonePale: { name: "pedra calcaria gasta", color: 0x5f646e, roughness: 0.92 },
     stoneMid: { name: "pedra cinzenta gasta", color: 0x4e515d, roughness: 0.95 },
@@ -90,6 +95,28 @@ function buildMaterials(applySurface: (m: THREE.MeshStandardMaterial) => void) {
     });
     m.name = d.name;
     m.envMapIntensity = 0.5;
+    // Textura real CC0 por família: pedra, madeira, telha e reboco.
+    if (textures) {
+      const load = (url: string, srgb: boolean) => {
+        const tex = new THREE.TextureLoader().load(url);
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(1.6, 1.6);
+        tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+        tex.anisotropy = 4;
+        return tex;
+      };
+      const family = /pedra|stone|rocha|basalto|arenito/.test(d.name) ? [textures.stone, textures.stoneNormal]
+        : /madeira|timber/.test(d.name) ? [textures.wood, textures.woodNormal]
+        : /telhado|ardósia/.test(d.name) ? [textures.roof, textures.roofNormal]
+        : null;
+      if (family) {
+        m.map = load(family[0]!, true);
+        m.normalMap = load(family[1]!, false);
+        m.normalScale = new THREE.Vector2(0.55, 0.55);
+        // A foto é clara; a cor do material tinge para o eclipse.
+        m.color.lerp(new THREE.Color(0xffffff), 0.42);
+      }
+    }
     applySurface(m);
     mats[id] = m;
   }
@@ -1041,23 +1068,26 @@ function placeLandmarks(b: Builder) {
   ];
   for (const town of towns) {
     const pal = P[town.region];
-    b.archGate(b.frame(town.x, town.y + 455), 5.6, 7.2, pal, { rose: true, banners: true });
-    b.wallRun(b.frame(town.x - 330, town.y + 455), 8.5, 4.8, pal, { broken: 0.3, niches: true });
-    b.wallRun(b.frame(town.x + 330, town.y + 455), 8.5, 4.8, pal, { broken: 0.3, niches: true });
-    b.tower(b.frame(town.x - 395, town.y - 330), 2.0, 13.5, pal, { spire: true, banner: true });
-    b.tower(b.frame(town.x + 405, town.y - 300), 1.45, 9.5, pal, { broken: town.region !== "coroa-boreal" });
+    b.archGate(b.frame(town.x, town.y + 590), 5.6, 7.2, pal, { rose: true, banners: true });
+    b.wallRun(b.frame(town.x - 430, town.y + 590), 10.5, 4.8, pal, { broken: 0.3, niches: true });
+    b.wallRun(b.frame(town.x + 430, town.y + 590), 10.5, 4.8, pal, { broken: 0.3, niches: true });
+    b.tower(b.frame(town.x - 610, town.y - 430), 2.0, 13.5, pal, { spire: true, banner: true });
+    b.tower(b.frame(town.x + 640, town.y - 360), 1.45, 9.5, pal, { broken: town.region !== "coroa-boreal" });
     // Arco de fundo atrás da estátua da praça.
     const backdrop = b.frame(town.x, town.y - 95);
     b.p(backdrop, "arch", pal.stone, 0, 0, 0.4, { sx: 2.6, sy: 2.5, sz: 1.5 });
     b.rose(backdrop, 0, 0.45, 5.9, 0.95, pal);
     b.p(backdrop, "pinnacle", pal.dark, 0, 0, 7.7, { sx: 1.1, sy: 1.1, sz: 1.1 });
-    b.stall(b.frame(town.x - 185, town.y + 150, 0.55), pal);
-    b.stall(b.frame(town.x + 195, town.y + 135, -0.5), pal);
-    b.well(b.frame(town.x + 165, town.y - 150), pal);
-    b.lampPost(b.frame(town.x - 120, town.y + 110), 0, 0, pal);
-    b.lampPost(b.frame(town.x + 120, town.y + 110), 0, 0, pal);
-    b.fenceRun(b.frame(town.x - 250, town.y - 190, Math.PI / 2), 7, pal);
-    b.fenceRun(b.frame(town.x + 260, town.y - 170, Math.PI / 2), 7, pal);
+    // Distrito do mercado a leste da praça, residencial a oeste.
+    b.stall(b.frame(town.x + 285, town.y + 185, 0.55), pal);
+    b.stall(b.frame(town.x + 365, town.y + 35, -0.5), pal);
+    b.stall(b.frame(town.x + 250, town.y - 135, 0.2), pal);
+    b.well(b.frame(town.x - 235, town.y + 165), pal);
+    b.lampPost(b.frame(town.x - 175, town.y + 150), 0, 0, pal);
+    b.lampPost(b.frame(town.x + 175, town.y + 150), 0, 0, pal);
+    b.lampPost(b.frame(town.x, town.y + 430), 0, 0, pal);
+    b.fenceRun(b.frame(town.x - 385, town.y - 215, Math.PI / 2), 8, pal);
+    b.fenceRun(b.frame(town.x + 405, town.y - 205, Math.PI / 2), 8, pal);
   }
 
   // ---- Coroa Boreal: portal de gelo do mercador, cristais, torre nevada.
@@ -1124,10 +1154,59 @@ function placeLandmarks(b: Builder) {
     b.rose(obs, 0, 2.02, 10.6, 1.15, pal);
     b.crystals(b.frame(7950, 4320), 0, 0, "crystalViolet", 1.5);
     b.crystals(b.frame(8480, 3980), 0, 0, "crystalViolet", 1.1);
-    b.archGate(b.frame(6480, 4520, 0.55), 5.6, 7.6, pal, { rose: true, banners: true });
+    b.archGate(b.frame(6720, 4520, 0.55), 5.6, 7.6, pal, { rose: true, banners: true });
     b.colonnade(b.frame(5450, 3950, -0.2), 6, 3.7, 6.4, pal, [2, 5]);
     b.standingStones(b.frame(9250, 5050), 4.6, 9, pal);
     b.tower(b.frame(5050, 6050), 1.7, 11.5, pal, { broken: true, banner: true });
+  }
+
+  // ---- Cripta do Arquiteto: dungeon de salas/corredores (tileset coeso,
+  //      variações inteiro/quebrado, luz só de tochas e vitrais).
+  {
+    const pal = P["terras-crepusculo"];
+    const cx = 5900, cy = 4550;
+    // Paredes externas e internas alinhadas à colisão de world.ts.
+    const wall = (x: number, y: number, lenM: number, rot: number, h = 5.6, broken = 0.18) =>
+      b.wallRun(b.frame(x, y, rot), lenM, h, pal, { broken, niches: true });
+    wall(cx, 4170, 24.5, 0, 6.2, 0.12);
+    wall(5410, cy, 19, Math.PI / 2, 6.2, 0.15);
+    wall(6390, cy, 19, Math.PI / 2, 6.2, 0.15);
+    wall(5610, 4930, 10, 0, 6.2, 0.1);
+    wall(6190, 4930, 10, 0, 6.2, 0.1);
+    wall(5580, 4550, 8.5, 0, 5.2, 0.22);
+    wall(6220, 4550, 8.5, 0, 5.2, 0.22);
+    wall(5750, 4235, 3.4, Math.PI / 2, 5.2, 0.3);
+    wall(5750, 4500, 2.6, Math.PI / 2, 5.2, 0.3);
+    wall(6050, 4235, 3.4, Math.PI / 2, 5.2, 0.3);
+    wall(6050, 4500, 2.6, Math.PI / 2, 5.2, 0.3);
+    wall(5650, 4615, 3.4, Math.PI / 2, 5.2, 0.28);
+    wall(5650, 4875, 2.8, Math.PI / 2, 5.2, 0.28);
+    wall(6150, 4615, 3.4, Math.PI / 2, 5.2, 0.28);
+    wall(6150, 4875, 2.8, Math.PI / 2, 5.2, 0.28);
+    // Entrada marcante: portal ogival, torres gêmeas, estandartes.
+    b.archGate(b.frame(cx, 4995), 5.2, 7.4, pal, { rose: true, banners: true });
+    b.tower(b.frame(5720, 4930), 1.55, 10.5, pal, { spire: true, banner: true });
+    b.tower(b.frame(6080, 4930), 1.55, 10.5, pal, { spire: true, banner: true });
+    b.statue(b.frame(cx - 215, 5035, 0.3), 0, 0, 1.2, pal, true, 1.25);
+    b.statue(b.frame(cx + 215, 5035, -0.3), 0, 0, 1.2, pal, true, 1.25);
+    // Portas internas em arco (vãos largos, sem bloquear o corredor).
+    for (const [x, y, rot] of [[5900, 4550, 0], [5750, 4375, Math.PI / 2], [6050, 4375, Math.PI / 2], [5650, 4750, Math.PI / 2], [6150, 4750, Math.PI / 2]] as const) {
+      const f = b.frame(x, y, rot);
+      b.p(f, "arch", pal.stone, 0, 0, 1.15, { sx: 2.15, sy: 1.75, sz: 1.35 });
+      b.box(f, "goldTrim", 0, 0.42, 4.55, 0.3, 0.7, 0.1);
+    }
+    // Salas com identidade: criptas a oeste, capela a leste, santuário norte.
+    for (const y of [4660, 4840]) b.crypt(b.frame(5505, y), 0, 0, pal, Math.PI / 2);
+    for (const y of [4660, 4840]) b.crypt(b.frame(6295, y), 0, 0, pal, -Math.PI / 2);
+    b.canopy(b.frame(cx, 4315), 2.7, 5.6, pal);
+    b.statue(b.frame(5580, 4300, 0.4), 0, 0, 1.1, pal, true);
+    b.statue(b.frame(6220, 4300, -0.4), 0, 0, 1.1, pal, true);
+    b.colonnade(b.frame(cx, 4740), 4, 3.4, 5.2, pal, [1]);
+    for (const [x, y] of [[5530, 4740], [6270, 4740], [5900, 4550], [5580, 4360], [6220, 4360]] as const) {
+      b.brazier(b.frame(x, y), 0, 0, pal);
+    }
+    b.crystals(b.frame(cx - 150, 4245), 0, 0, "crystalViolet", 1.25);
+    b.crystals(b.frame(cx + 150, 4245), 0, 0, "crystalViolet", 1.25);
   }
 
   // ---- Santuários das fronteiras: baldaquino + anjos.
@@ -1312,7 +1391,7 @@ export async function buildGothicStructures(
   scene: THREE.Scene,
   opts: GothicStructuresOptions,
 ): Promise<{ instances: number; meshes: number }> {
-  const mats = buildMaterials(opts.applySurface);
+  const mats = buildMaterials(opts.applySurface, opts.textures);
   const geos = buildGeometries();
   const b = new Builder(opts.quality);
   placeLandmarks(b);

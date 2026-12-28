@@ -27,6 +27,7 @@ import {
   PUDDLES,
   REGIONS,
   SAFE_ZONES,
+  DUNGEON,
   TORCHES,
   WORLD_H,
   WORLD_W,
@@ -48,18 +49,43 @@ import lapideRedondaUrl from "../../../modelos3d/ambientes/lapide_arredondada.gl
 import lapideCruzUrl from "../../../modelos3d/ambientes/lapide_cruz.glb";
 import lapideObeliscoUrl from "../../../modelos3d/ambientes/lapide_obelisco.glb";
 import mausoleuUrl from "../../../modelos3d/ambientes/mausoleu.glb";
-import arvoreAUrl from "../../../modelos3d/ambientes/arvore_morta_a.glb";
-import arvoreBUrl from "../../../modelos3d/ambientes/arvore_morta_b.glb";
-import arvoreCUrl from "../../../modelos3d/ambientes/arvore_morta_c.glb";
 import tochaUrl from "../../../modelos3d/ambientes/tocha.glb";
 import bauUrl from "../../../modelos3d/ambientes/bau_loot.glb";
 import altarUrl from "../../../modelos3d/ambientes/altar_coracao.glb";
 import rochasUrl from "../../../modelos3d/ambientes/rochas.glb";
+// Texturas PBR CC0 do Poly Haven (512px WebP, ver CREDITOS.md na raiz do
+// Space): chão por bioma, paralelepípedo, pedra, madeira, telha e casca.
+import forestDiff from "../assets/textures/forest-diff.webp";
+import grassDiff from "../assets/textures/grass-diff.webp";
+import cobbleDiff from "../assets/textures/cobble-diff.webp";
+import cobbleNor from "../assets/textures/cobble-nor.webp";
+import cobbleRough from "../assets/textures/cobble-rough.webp";
+import medievalDiff from "../assets/textures/medieval-diff.webp";
+import medievalNor from "../assets/textures/medieval-nor.webp";
+import castleDiff from "../assets/textures/castle-diff.webp";
+import castleNor from "../assets/textures/castle-nor.webp";
+import woodDiff from "../assets/textures/wood-diff.webp";
+import woodNor from "../assets/textures/wood-nor.webp";
+import roofDiff from "../assets/textures/roof-diff.webp";
+import roofNor from "../assets/textures/roof-nor.webp";
+import plasterDiff from "../assets/textures/plaster-diff.webp";
+import snowDiff from "../assets/textures/snow-diff.webp";
+import sandDiff from "../assets/textures/sand-diff.webp";
+import barkDiff from "../assets/textures/bark-diff.webp";
+import barkNor from "../assets/textures/bark-nor.webp";
+
+export const TEXTURE_URLS = {
+  forest: forestDiff, grass: grassDiff, cobble: cobbleDiff,
+  medieval: medievalDiff, castle: castleDiff, wood: woodDiff,
+  roof: roofDiff, plaster: plasterDiff, snow: snowDiff, sand: sandDiff,
+  bark: barkDiff,
+} as const;
+export type TextureName = keyof typeof TEXTURE_URLS;
 
 const MODEL_URLS = [
   kaelUrl, martaUrl, prisioneiroUrl, esqueletoUrl, cultistaUrl, brutoUrl,
   malacharUrl, casaUrl, portaoUrl, fachadaUrl, lapideRedondaUrl, lapideCruzUrl,
-  lapideObeliscoUrl, mausoleuUrl, arvoreAUrl, arvoreBUrl, arvoreCUrl, tochaUrl,
+  lapideObeliscoUrl, mausoleuUrl, tochaUrl,
   bauUrl, altarUrl, rochasUrl,
 ];
 
@@ -192,10 +218,11 @@ const ENEMY_HEIGHT: Record<Enemy["kind"], number> = {
   cacador: 2.05,
 };
 const ENEMY_SCALE: Record<Enemy["kind"], number> = {
-  cultista: 1, arqueiro: 1, bruto: 1, chefao: 1,
+  cultista: 1.07, arqueiro: 1.07, bruto: 1.05, chefao: 1,
   necromante: 1.08, cavaleiro: 1.16, espectro: 0.94, golem: 1.22, cacador: 0.96,
 };
-const ENEMY_TINT: Partial<Record<Enemy["kind"], number>> = {
+const ENEMY_TINT: Record<Enemy["kind"], number> = {
+  cultista: 0x7c3aed, arqueiro: 0xd6c9a8, bruto: 0xdc2626, chefao: 0xa78bfa,
   necromante: 0x8b5cf6, cavaleiro: 0xb91c1c, espectro: 0x7dd3fc,
   golem: 0x9aa3b8, cacador: 0x65a30d,
 };
@@ -222,6 +249,12 @@ export class Renderer3D {
   private prisioneiro: Rig | null = null;
   private cage: THREE.Group | null = null;
   private enemyRigs = new Map<number, Rig>();
+  private textureImages = new Map<TextureName, HTMLImageElement>();
+  private cityFigures: {
+    root: THREE.Group; cloakMat: THREE.MeshStandardMaterial;
+    armL: THREE.Group; armR: THREE.Group; guardGear: THREE.Group;
+    satchel: THREE.Group; body: THREE.Group;
+  }[] = [];
   private chests = new Map<string, { group: THREE.Group; glow: THREE.Sprite; openT: number }>();
   private gateBars: THREE.Mesh | null = null;
   private gateT = 0;
@@ -546,9 +579,9 @@ export class Renderer3D {
          float valdrisDetail = (valdrisMacro - 0.5) * 0.08
            + (valdrisBroad - 0.5) * 0.07
            + (valdrisMid - 0.5) * (0.03 + 0.04 * valdrisFade)
-           + (valdrisFine - 0.5) * 0.035 * valdrisFade
-           + (valdrisGrain - 0.5) * 0.015 * valdrisFade
-           + valdrisPebble * 0.35 * valdrisFade
+           + (valdrisFine - 0.5) * 0.018 * valdrisFade
+           + (valdrisGrain - 0.5) * 0.006 * valdrisFade
+           + valdrisPebble * 0.12 * valdrisFade
            - valdrisCrack * 0.07 * valdrisFade;
          diffuseColor.rgb *= 1.0 + valdrisDetail;
          // Paleta dessaturada e fria por cima do albedo do bioma: cinza-azul
@@ -585,7 +618,51 @@ export class Renderer3D {
          }`,
       );
     };
-    material.customProgramCacheKey = () => `valdris-ground-v4-clean-${this.quality > 0 ? "full" : "light"}`;
+    material.customProgramCacheKey = () => `valdris-ground-v5-cc0-${this.quality > 0 ? "full" : "light"}`;
+  }
+
+  private async loadTextureImages() {
+    await Promise.all((Object.entries(TEXTURE_URLS) as [TextureName, string][]).map(async ([name, url]) => {
+      const img = new Image();
+      img.src = url;
+      try { await img.decode(); } catch { /* textura procedural cobre a falha */ }
+      if (img.naturalWidth > 0) this.textureImages.set(name, img);
+    }));
+  }
+
+  private threeTexture(url: string, srgb = true): THREE.Texture {
+    const tex = new THREE.TextureLoader().load(url);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    tex.anisotropy = Math.min(this.quality === 2 ? 8 : 4, this.renderer.capabilities.getMaxAnisotropy());
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    return tex;
+  }
+
+  /** Aplica textura CC0 real nos materiais dos GLBs pelo nome da peça. */
+  private applyModelTextures(material: THREE.MeshStandardMaterial) {
+    if (material.map || material.userData.valdrisTexApplied) return;
+    const name = material.name.toLowerCase();
+    const pick = /telha|roof/.test(name) ? [roofDiff, roofNor]
+      : /reboco|plaster|parede/.test(name) ? [plasterDiff, null]
+      : /madeira|wood|timber|porta/.test(name) ? [woodDiff, woodNor]
+      : /pedra|stone|rocha|muro/.test(name) ? [castleDiff, castleNor]
+      : /casca|bark/.test(name) ? [barkDiff, barkNor]
+      : null;
+    if (!pick) return;
+    material.map = this.threeTexture(pick[0] as string);
+    material.map.repeat.set(2, 2);
+    if (pick[1]) {
+      material.normalMap = this.threeTexture(pick[1] as string, false);
+      material.normalMap.repeat.set(2, 2);
+      material.normalScale = new THREE.Vector2(0.55, 0.55);
+    }
+    // Textura fotográfica clara demais para o eclipse: tinge para a paleta.
+    material.color.multiply(new THREE.Color(0x8f96a3));
+    material.userData.valdrisTexApplied = true;
+    material.needsUpdate = true;
   }
 
   async init(onProgress?: (label: string) => void): Promise<void> {
@@ -597,6 +674,8 @@ export class Renderer3D {
       await new Promise((resolve) => setTimeout(resolve, 0));
       if (this.disposed) throw new Error("renderer descartado durante o carregamento");
     };
+    onProgress?.("Carregando texturas de Valdris…");
+    await this.loadTextureImages();
     const loader = new GLTFLoader();
     const urls: Record<string, string> = {
       kael: kaelUrl, marta: martaUrl, prisioneiro: prisioneiroUrl,
@@ -604,8 +683,7 @@ export class Renderer3D {
       malachar: malacharUrl, casa: casaUrl, portao: portaoUrl,
       fachada: fachadaUrl, lapideRedonda: lapideRedondaUrl,
       lapideCruz: lapideCruzUrl, lapideObelisco: lapideObeliscoUrl,
-      mausoleu: mausoleuUrl, arvoreA: arvoreAUrl, arvoreB: arvoreBUrl,
-      arvoreC: arvoreCUrl, tocha: tochaUrl, bau: bauUrl, altar: altarUrl,
+      mausoleu: mausoleuUrl, tocha: tochaUrl, bau: bauUrl, altar: altarUrl,
       rochas: rochasUrl,
     };
     const total = Object.keys(urls).length;
@@ -627,6 +705,7 @@ export class Renderer3D {
             const mats = Array.isArray(o.material) ? o.material : [o.material];
             for (const m of mats) {
               if (m instanceof THREE.MeshStandardMaterial) {
+                this.applyModelTextures(m);
                 this.applyProceduralSurface(m);
                 m.envMapIntensity = 0.55;
                 // Texturas com anisotropia moderada ficam mais nítidas em ângulos rasantes.
@@ -957,6 +1036,33 @@ export class Renderer3D {
       await this.yieldToBrowser();
       g.fillStyle = r.ground;
       g.fillRect(r.x * px, r.y * py, r.w * px, r.h * py);
+      // Textura real CC0 por bioma, tingida para a paleta do eclipse:
+      // padrão repetido em escala grande + véu da cor do bioma por cima.
+      {
+        const texName: TextureName = r.id === "coroa-boreal" ? "snow"
+          : r.id === "costa-cinzas" || r.id === "ermos-leste" || r.id === "planalto" ? "sand"
+          : r.id === "catedral" ? "castle"
+          : r.id === "vila" ? "grass"
+          : "forest";
+        const img = this.textureImages.get(texName);
+        if (img) {
+          const pattern = g.createPattern(img, "repeat");
+          if (pattern) {
+            const tile = (r.id === "catedral" ? 340 : 460) * px;
+            pattern.setTransform(new DOMMatrix().scale(tile / img.naturalWidth, tile / img.naturalHeight));
+            g.save();
+            g.beginPath(); g.rect(r.x * px, r.y * py, r.w * px, r.h * py); g.clip();
+            g.globalAlpha = r.id === "catedral" ? 0.8 : 0.78;
+            g.fillStyle = pattern;
+            g.fillRect(r.x * px, r.y * py, r.w * px, r.h * py);
+            g.globalAlpha = 0.3;
+            g.fillStyle = r.ground;
+            g.fillRect(r.x * px, r.y * py, r.w * px, r.h * py);
+            g.restore();
+            g.globalAlpha = 1;
+          }
+        }
+      }
       g.fillStyle = r.groundAlt;
       const rnd = mulberry32(r.x + r.y + 13);
       for (let i = 0; i < 90; i++) {
@@ -1015,7 +1121,7 @@ export class Renderer3D {
             : r.id === "terras-crepusculo"
               ? ["rgba(165,124,190,0.2)", "rgba(79,60,105,0.22)", "rgba(188,143,99,0.14)"]
               : ["rgba(174,164,142,0.16)", "rgba(10,12,18,0.24)", "rgba(125,112,91,0.2)"];
-      const microCount = this.quality === 2 ? 220 : this.quality === 1 ? 140 : 70;
+      const microCount = this.quality === 2 ? 70 : this.quality === 1 ? 45 : 24;
       for (let i = 0; i < microCount; i++) {
         const bx = (r.x + rnd() * r.w) * px;
         const by = (r.y + rnd() * r.h) * py;
@@ -1083,6 +1189,29 @@ export class Renderer3D {
         g.stroke();
       }
     }
+    // Piso da Cripta do Arquiteto: pedra medieval CC0 + tapete do corredor.
+    {
+      const img = this.textureImages.get("castle");
+      const dx = (DUNGEON.x - DUNGEON.w / 2) * px, dy = (DUNGEON.y - DUNGEON.h / 2) * py;
+      const dw = DUNGEON.w * px, dh = DUNGEON.h * py;
+      g.fillStyle = "#241f31";
+      g.fillRect(dx, dy, dw, dh);
+      if (img) {
+        const pattern = g.createPattern(img, "repeat");
+        if (pattern) {
+          pattern.setTransform(new DOMMatrix().scale((300 * px) / img.naturalWidth, (300 * py) / img.naturalHeight));
+          g.save();
+          g.beginPath(); g.rect(dx, dy, dw, dh); g.clip();
+          g.globalAlpha = 0.66; g.fillStyle = pattern; g.fillRect(dx, dy, dw, dh);
+          g.globalAlpha = 0.42; g.fillStyle = "#2c2440"; g.fillRect(dx, dy, dw, dh);
+          g.restore(); g.globalAlpha = 1;
+        }
+      }
+      g.fillStyle = "rgba(94,35,48,0.78)";
+      g.fillRect((DUNGEON.x - 52) * px, (DUNGEON.y - DUNGEON.h / 2 + 60) * py, 104 * px, (DUNGEON.h - 90) * py);
+      g.strokeStyle = "rgba(216,190,120,0.5)"; g.lineWidth = 1.4;
+      g.strokeRect((DUNGEON.x - 52) * px, (DUNGEON.y - DUNGEON.h / 2 + 60) * py, 104 * px, (DUNGEON.h - 90) * py);
+    }
     // Estradas sólidas de paralelepípedo: leito de pedra com borda e juntas.
     for (const path of PATHS) {
       for (const [width, color] of [[148, "#14161c"], [132, "#2c3038"], [112, "#454b55"], [88, "#565d68"]] as const) {
@@ -1148,7 +1277,7 @@ export class Renderer3D {
       "costa-cinzas": ["rgba(12,18,24,0.31)", "rgba(169,184,189,0.23)", "rgba(119,133,145,0.25)", "rgba(151,118,94,0.18)"],
       "terras-crepusculo": ["rgba(19,12,27,0.31)", "rgba(157,119,181,0.22)", "rgba(102,82,126,0.26)", "rgba(191,145,103,0.17)"],
     };
-    const detailCount = this.quality === 2 ? 1100 : this.quality === 1 ? 650 : 320;
+    const detailCount = this.quality === 2 ? 320 : this.quality === 1 ? 200 : 110;
     for (const region of REGIONS) {
       await this.yieldToBrowser();
       const palette = groundPalettes[region.id] ?? groundPalettes.floresta!;
@@ -1205,7 +1334,7 @@ export class Renderer3D {
     for (const region of REGIONS) {
       await this.yieldToBrowser();
       const decorRnd = mulberry32(region.x * 7 + region.y * 13 + 2027);
-      const stoneCount = this.quality === 2 ? 120 : this.quality === 1 ? 80 : 45;
+      const stoneCount = this.quality === 2 ? 55 : this.quality === 1 ? 38 : 22;
       for (let i = 0; i < stoneCount; i++) {
         const x = (region.x + decorRnd() * region.w) * px;
         const y = (region.y + decorRnd() * region.h) * py;
@@ -1220,7 +1349,7 @@ export class Renderer3D {
         g.beginPath(); g.ellipse(x - rx * 0.3, y - ry * 0.35, rx * 0.45, ry * 0.4, rot, 0, Math.PI * 2); g.fill();
       }
       if (["floresta", "charco", "cemiterio", "vila"].includes(region.id)) {
-        const leafCount = this.quality === 2 ? 160 : this.quality === 1 ? 100 : 55;
+        const leafCount = this.quality === 2 ? 70 : this.quality === 1 ? 48 : 28;
         const leafColors = ["rgba(146,104,58,0.4)", "rgba(104,122,66,0.38)", "rgba(84,66,44,0.42)", "rgba(168,138,84,0.34)"];
         for (let i = 0; i < leafCount; i++) {
           const x = (region.x + decorRnd() * region.w) * px;
@@ -1369,39 +1498,13 @@ export class Renderer3D {
   /** Estradas como piso sólido elevado: fita de paralelepípedo sobre o
    *  atlas, uma draw call, textura procedural repetida ao longo do caminho. */
   private buildCobbleRoads() {
-    const c = document.createElement("canvas");
-    c.width = 256; c.height = 256;
-    const g = c.getContext("2d") as CanvasRenderingContext2D;
-    g.fillStyle = "#20242c";
-    g.fillRect(0, 0, 256, 256);
-    const rnd = mulberry32(777);
-    const rows = 6;
-    for (let row = 0; row < rows; row++) {
-      const y = (row / rows) * 256;
-      const offset = row % 2 ? 32 : 0;
-      for (let col = -1; col < 4; col++) {
-        const x = col * 64 + offset;
-        const tone = rnd();
-        g.fillStyle = tone > 0.66 ? "#6d747f" : tone > 0.33 ? "#5b626d" : "#4d545f";
-        g.beginPath();
-        g.ellipse(x + 32, y + 21, 29, 18, 0, 0, Math.PI * 2);
-        g.fill();
-        g.fillStyle = "rgba(235,239,246,0.20)";
-        g.beginPath();
-        g.ellipse(x + 24, y + 14, 17, 7, -0.2, 0, Math.PI * 2);
-        g.fill();
-        g.fillStyle = "rgba(8,10,14,0.28)";
-        g.beginPath();
-        g.ellipse(x + 36, y + 30, 20, 6, 0.1, 0, Math.PI * 2);
-        g.fill();
-      }
-    }
-    const tex = new THREE.CanvasTexture(c);
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = Math.min(this.quality === 2 ? 8 : 4, this.renderer.capabilities.getMaxAnisotropy());
+    // Paralelepípedo real CC0 (Poly Haven) com normal/roughness.
     const material = new THREE.MeshStandardMaterial({
-      map: tex, roughness: 0.94, metalness: 0,
+      map: this.threeTexture(cobbleDiff),
+      normalMap: this.threeTexture(cobbleNor, false),
+      roughnessMap: this.threeTexture(cobbleRough, false),
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      color: 0x9aa0ad, roughness: 0.94, metalness: 0,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     });
     const positions: number[] = [];
@@ -1590,8 +1693,7 @@ export class Renderer3D {
 
     const instancedGroups: [string, Placement[]][] = [
       ["casa", houses], ["lapideRedonda", tombs[0] ?? []], ["lapideCruz", tombs[1] ?? []],
-      ["lapideObelisco", [...(tombs[2] ?? []), ...obelisks]], ["arvoreA", trees[0] ?? []],
-      ["arvoreB", trees[1] ?? []], ["arvoreC", trees[2] ?? []], ["rochas", rocks],
+      ["lapideObelisco", [...(tombs[2] ?? []), ...obelisks]], ["rochas", rocks],
     ];
     for (const [name, placements] of instancedGroups) {
       this.addInstanced(name, placements, true);
@@ -1661,6 +1763,53 @@ export class Renderer3D {
         );
         houseShadow.setMatrixAt(i, m4);
       });
+      // Quintal com grama, cerca-viva arredondada e toldo de telha:
+      // cada casa respira no seu lote, sem colar na vizinha.
+      const yard = new THREE.InstancedMesh(
+        new THREE.CircleGeometry(1, 24),
+        new THREE.MeshStandardMaterial({ color: 0x44543e, roughness: 1 }),
+        houseSpecs.length,
+      );
+      const hedge = new THREE.InstancedMesh(
+        new THREE.SphereGeometry(1, 12, 9),
+        new THREE.MeshStandardMaterial({ color: 0x39543c, roughness: 0.95 }),
+        houseSpecs.length * 4,
+      );
+      const awning = new THREE.InstancedMesh(
+        new THREE.BoxGeometry(1.7, 0.09, 0.95),
+        new THREE.MeshStandardMaterial({
+          map: this.threeTexture(roofDiff), normalMap: this.threeTexture(roofNor, false),
+          color: 0xa8aeb8, roughness: 0.9,
+        }),
+        houseSpecs.length,
+      );
+      houseSpecs.forEach((house, i) => {
+        const w = house.w * S, h = house.h * S;
+        const facing = house.rotY === 0 ? 1 : -1;
+        e.set(-Math.PI / 2, 0, 0); q.setFromEuler(e);
+        m4.compose(new THREE.Vector3(wx(house.x), 0.025, wz(house.y) + facing * h * 0.18), q,
+          new THREE.Vector3(w * 0.95, h * 1.05, 1));
+        yard.setMatrixAt(i, m4);
+        const hedgeSpots: [number, number][] = [[-0.62, 0.72], [0.62, 0.72], [-0.72, 0.1], [0.72, 0.1]];
+        hedgeSpots.forEach(([ox, oz], k) => {
+          e.set(0, house.seed + k, 0); q.setFromEuler(e);
+          m4.compose(new THREE.Vector3(wx(house.x) + ox * w, 0.42, wz(house.y) + facing * oz * h), q,
+            new THREE.Vector3(0.85, 0.52, 0.85));
+          hedge.setMatrixAt(i * 4 + k, m4);
+        });
+        e.set(facing * 0.42, house.rotY, 0); q.setFromEuler(e);
+        m4.compose(new THREE.Vector3(wx(house.x), 2.15, wz(house.y) + facing * (h / 2 + 0.42)), q,
+          new THREE.Vector3(1, 1, 1));
+        awning.setMatrixAt(i, m4);
+      });
+      for (const mesh of [yard, hedge, awning]) {
+        mesh.instanceMatrix.needsUpdate = true;
+        mesh.receiveShadow = true;
+        mesh.castShadow = mesh === hedge;
+        mesh.frustumCulled = false;
+        this.scene.add(mesh);
+      }
+      yard.renderOrder = 1;
       for (const mesh of [foundation, chimney, windows, door, houseShadow]) {
         mesh.instanceMatrix.needsUpdate = true;
         mesh.castShadow = mesh === chimney;
@@ -1671,89 +1820,134 @@ export class Renderer3D {
       houseShadow.renderOrder = 1;
     }
 
-    // Variação de árvores: copas procedurais por bioma sobre parte das
-    // árvores GLB — pinheiros no norte, copa musgosa no charco/floresta,
-    // copa violeta no crepúsculo e galhos secos no resto.
+    // Árvores novas, suaves e estilizadas (nada de GLB facetado bugado):
+    // tronco com casca CC0, galhos e copas arredondadas por bioma —
+    // pinheiro boreal, copa musgosa, salgueiro do charco, copa violeta
+    // do crepúsculo e árvore morta elegante na floresta/cemitério.
     {
       const allTrees = trees.flat();
-      const pines: Placement[] = [];
-      const canopies: Placement[] = [];
-      const canopyColors: number[] = [];
+      interface TreePart { geo: string; x: number; y: number; h: number; rx: number; ry: number; rz: number; sx: number; sy: number; sz: number; color: number }
+      const parts: TreePart[] = [];
+      const canopyByRegion: Record<string, number[]> = {
+        floresta: [0x2f4a34, 0x3a5a3c, 0x46543a],
+        cemiterio: [0x35473e, 0x42544a, 0x2e4038],
+        charco: [0x2e5240, 0x3a6450, 0x46685a],
+        vila: [0x3d5c3a, 0x4a6a42, 0x55663e],
+        planalto: [0x5a5c3c, 0x6a6242, 0x4c5438],
+        "ermos-leste": [0x66583c, 0x75643f, 0x594e36],
+        "costa-cinzas": [0x3c5258, 0x47626a, 0x354a52],
+        "terras-crepusculo": [0x4a3a63, 0x57456e, 0x3f3358],
+        "coroa-boreal": [0x2c4a44, 0x35554e, 0x2a423e],
+        catedral: [0x333d4a, 0x3d4756, 0x2c3542],
+      };
       for (const tree of allTrees) {
         const region = regionAt(tree.x, tree.y).id;
-        const hash = Math.abs(Math.floor(tree.x * 7 + tree.y * 13)) % 10;
-        if (region === "coroa-boreal" ? hash < 7 : hash === 0) pines.push(tree);
-        else if (hash < 4 && region !== "catedral") {
-          canopies.push(tree);
-          canopyColors.push(
-            region === "terras-crepusculo" ? 0x4a3a63
-            : region === "charco" ? 0x39543e
-            : region === "costa-cinzas" ? 0x46545a
-            : region === "ermos-leste" || region === "planalto" ? 0x5c5138
-            : 0x3d5a3a,
-          );
+        const hash = Math.abs(Math.floor(tree.x * 7 + tree.y * 13)) % 100;
+        const scale = tree.sy;
+        const trunkH = 3.1 * scale;
+        const dead = (region === "floresta" && hash < 52) || (region === "cemiterio" && hash < 62) || (region === "catedral" && hash < 70);
+        const pine = !dead && (region === "coroa-boreal" ? hash < 78 : hash < 14);
+        parts.push({ geo: "trunk", x: tree.x, y: tree.y, h: 0, rx: 0, ry: tree.rotY, rz: (hash % 7 - 3) * 0.012, sx: scale, sy: trunkH, sz: scale, color: dead ? 0x8a7a68 : 0xa08a72 });
+        // Raízes aparentes assentam a árvore no chão.
+        for (let r = 0; r < 3; r++) {
+          const a = tree.rotY + r * 2.1 + hash * 0.01;
+          parts.push({ geo: "branch", x: tree.x + Math.cos(a) * 14, y: tree.y + Math.sin(a) * 14, h: 0.02, rx: Math.PI / 2.25, ry: -a, rz: 0, sx: scale * 0.8, sy: 0.85 * scale, sz: scale * 0.8, color: 0x7a6a58 });
         }
+        if (pine) {
+          const greens = canopyByRegion[region] ?? canopyByRegion.floresta!;
+          for (let layer = 0; layer < 3; layer++) {
+            const w = (2.15 - layer * 0.52) * scale;
+            parts.push({ geo: "cone", x: tree.x, y: tree.y, h: trunkH * (0.52 + layer * 0.34), rx: 0, ry: tree.rotY + layer, rz: 0, sx: w, sy: 2.35 * scale, sz: w, color: greens[(hash + layer) % greens.length]! });
+          }
+          if (region === "coroa-boreal") {
+            parts.push({ geo: "cone", x: tree.x, y: tree.y, h: trunkH * 1.62, rx: 0, ry: tree.rotY, rz: 0, sx: 0.62 * scale, sy: 0.9 * scale, sz: 0.62 * scale, color: 0xd7e6ee });
+          }
+        } else if (dead) {
+          for (let b = 0; b < 4; b++) {
+            const a = tree.rotY + b * 1.65 + hash * 0.02;
+            parts.push({ geo: "branch", x: tree.x, y: tree.y, h: trunkH * (0.72 + (b % 2) * 0.18), rx: 0.85 + (b % 3) * 0.16, ry: -a, rz: 0, sx: scale, sy: (1.55 - b * 0.16) * scale, sz: scale, color: 0x8a7a68 });
+          }
+          if (hash % 3 === 0) {
+            parts.push({ geo: "canopy", x: tree.x + 18, y: tree.y - 10, h: trunkH + 0.55 * scale, rx: 0, ry: tree.rotY, rz: 0, sx: 0.85 * scale, sy: 0.5 * scale, sz: 0.85 * scale, color: 0x3a4a3e });
+          }
+        } else {
+          for (let b = 0; b < 3; b++) {
+            const a = tree.rotY + b * 2.15;
+            parts.push({ geo: "branch", x: tree.x, y: tree.y, h: trunkH * 0.78, rx: 0.72, ry: -a, rz: 0, sx: scale, sy: 1.35 * scale, sz: scale, color: 0x8a755e });
+          }
+          const greens = canopyByRegion[region] ?? canopyByRegion.floresta!;
+          const droop = region === "charco" ? 1.35 : 0.78;
+          const blobs: [number, number, number, number][] = [
+            [0, 0, trunkH + 1.05 * scale, 1.72],
+            [-34, 16, trunkH + 0.62 * scale, 1.18],
+            [36, -12, trunkH + 0.72 * scale, 1.24],
+            [6, 34, trunkH + 0.5 * scale, 1.02],
+          ];
+          blobs.forEach(([dx, dy, h, w], i) => {
+            parts.push({ geo: "canopy", x: tree.x + dx * scale, y: tree.y + dy * scale, h, rx: 0, ry: tree.rotY + i, rz: 0, sx: w * scale, sy: w * droop * scale, sz: w * scale, color: greens[(hash + i) % greens.length]! });
+          });
+        }
+      }
+      const trunkGeo = new THREE.CylinderGeometry(0.17, 0.34, 1, 12);
+      trunkGeo.translate(0, 0.5, 0);
+      const branchGeo = new THREE.CylinderGeometry(0.045, 0.115, 1, 9);
+      branchGeo.translate(0, 0.5, 0);
+      const canopyGeo = new THREE.SphereGeometry(1, 16, 12);
+      const coneGeo = new THREE.ConeGeometry(1, 1, 16);
+      coneGeo.translate(0, 0.5, 0);
+      const barkMat = new THREE.MeshStandardMaterial({
+        map: this.threeTexture(barkDiff), normalMap: this.threeTexture(barkNor, false),
+        normalScale: new THREE.Vector2(0.6, 0.6), roughness: 0.96,
+      });
+      const leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94 });
+      const geos: Record<string, { geo: THREE.BufferGeometry; mat: THREE.Material }> = {
+        trunk: { geo: trunkGeo, mat: barkMat },
+        branch: { geo: branchGeo, mat: barkMat },
+        canopy: { geo: canopyGeo, mat: leafMat },
+        cone: { geo: coneGeo, mat: leafMat },
+      };
+      const chunks = new Map<string, TreePart[]>();
+      for (const part of parts) {
+        const key = Math.floor(wx(part.x) / 30) + "," + Math.floor(wz(part.y) / 30);
+        const list = chunks.get(key) ?? [];
+        list.push(part);
+        chunks.set(key, list);
       }
       const m4 = new THREE.Matrix4();
       const q = new THREE.Quaternion();
       const e = new THREE.Euler();
-      // Copas/pinheiros em blocos com culling por distância (como o resto
-      // do ambiente): nada de desenhar o mapa inteiro a cada quadro.
-      const chunkedTrees = (
-        placements: Placement[],
-        geometry: THREE.BufferGeometry,
-        material: THREE.Material,
-        colors?: number[],
-      ) => {
-        const chunks = new Map<string, number[]>();
-        placements.forEach((tree, index) => {
-          const key = `${Math.floor(wx(tree.x) / 30)},${Math.floor(wz(tree.y) / 30)}`;
-          const arr = chunks.get(key) ?? [];
-          arr.push(index);
-          chunks.set(key, arr);
-        });
-        for (const indices of chunks.values()) {
-          const mesh = new THREE.InstancedMesh(geometry, material, indices.length);
-          let cx = 0, cz = 0;
-          indices.forEach((placementIndex, i) => {
-            const tree = placements[placementIndex]!;
-            cx += wx(tree.x); cz += wz(tree.y);
-            e.set(0, tree.rotY, 0); q.setFromEuler(e);
-            m4.compose(new THREE.Vector3(wx(tree.x), 0, wz(tree.y)), q,
-              new THREE.Vector3(tree.sx, tree.sy, tree.sz));
+      for (const chunk of chunks.values()) {
+        const byGeo = new Map<string, TreePart[]>();
+        for (const part of chunk) {
+          const list = byGeo.get(part.geo) ?? [];
+          list.push(part);
+          byGeo.set(part.geo, list);
+        }
+        let cx = 0, cz = 0;
+        for (const part of chunk) { cx += wx(part.x); cz += wz(part.y); }
+        cx /= chunk.length; cz /= chunk.length;
+        let radius = 10;
+        for (const part of chunk) radius = Math.max(radius, Math.hypot(wx(part.x) - cx, wz(part.y) - cz) + 7);
+        const objects: THREE.Object3D[] = [];
+        for (const [geoId, list] of byGeo) {
+          const def = geos[geoId]!;
+          const mesh = new THREE.InstancedMesh(def.geo, def.mat, list.length);
+          list.forEach((part, i) => {
+            e.set(part.rx, part.ry, part.rz, "YXZ");
+            q.setFromEuler(e);
+            m4.compose(new THREE.Vector3(wx(part.x), part.h, wz(part.y)), q, new THREE.Vector3(part.sx, part.sy, part.sz));
             mesh.setMatrixAt(i, m4);
-            if (colors) mesh.setColorAt(i, new THREE.Color(colors[placementIndex] ?? 0x3d5a3a));
+            mesh.setColorAt(i, new THREE.Color(part.color));
           });
-          cx /= indices.length; cz /= indices.length;
-          let radius = 8;
-          for (const placementIndex of indices) {
-            const tree = placements[placementIndex]!;
-            radius = Math.max(radius, Math.hypot(wx(tree.x) - cx, wz(tree.y) - cz) + 8);
-          }
           mesh.instanceMatrix.needsUpdate = true;
           if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
           mesh.castShadow = this.quality === 2;
           mesh.receiveShadow = true;
-          mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, 3, cz), radius);
+          mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, 3.4, cz), radius);
           this.scene.add(mesh);
-          this.chunkCulling.push({ objects: [mesh], cx, cz, radius });
+          objects.push(mesh);
         }
-      };
-      if (pines.length > 0) {
-        const pineGeo = new THREE.ConeGeometry(1.35, 3.6, 7);
-        pineGeo.translate(0, 3.4, 0);
-        chunkedTrees(pines, pineGeo, new THREE.MeshStandardMaterial({ color: 0x2e4a3e, roughness: 0.95 }));
-      }
-      if (canopies.length > 0) {
-        const canopyGeo = new THREE.SphereGeometry(1.55, 8, 6);
-        canopyGeo.scale(1, 0.72, 1);
-        canopyGeo.translate(0, 4.1, 0);
-        chunkedTrees(
-          canopies,
-          canopyGeo,
-          new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.98 }),
-          canopyColors,
-        );
+        this.chunkCulling.push({ objects, cx, cz, radius });
       }
     }
 
@@ -1806,7 +2000,7 @@ export class Renderer3D {
       const inset = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.34, 0.025), new THREE.MeshStandardMaterial({ color: town.tint, roughness: 0.72, emissive: town.tint, emissiveIntensity: 0.12 }));
       inset.position.set(0, 1.48, 0.075);
       sign.add(post, board, inset);
-      sign.position.set(wx(town.x), 0, wz(town.y + 390));
+      sign.position.set(wx(town.x), 0, wz(town.y + 525));
       sign.rotation.y = Math.PI;
       sign.traverse((o) => { if (o instanceof THREE.Mesh) { o.castShadow = true; o.receiveShadow = true; } });
       this.scene.add(sign);
@@ -1859,29 +2053,6 @@ export class Renderer3D {
         }
       }
 
-      // Moradores cenográficos nas praças, sem IA de combate ou colisão.
-      const residentOffsets: [number, number][] = [[-2.6, -1.8], [2.8, 1.2], [0.8, -3.4]];
-      residentOffsets.forEach(([ox, oy], residentIndex) => {
-        const person = new THREE.Group();
-        const cloth = residentCloth[(townIndex + residentIndex) % residentCloth.length]!;
-        const body = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.34, 0.95, 7), cloth);
-        body.position.y = 0.78;
-        const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 9, 7), residentSkin);
-        head.position.y = 1.42;
-        const hood = new THREE.Mesh(new THREE.SphereGeometry(0.205, 9, 6, 0, Math.PI * 2, 0, Math.PI * 0.58), cloth);
-        hood.position.y = 1.48;
-        const armL = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.09, 0.62, 6), cloth);
-        const armR = armL.clone();
-        armL.position.set(-0.27, 0.88, 0);
-        armR.position.set(0.27, 0.88, 0);
-        armL.rotation.z = -0.18;
-        armR.rotation.z = 0.18;
-        person.add(body, head, hood, armL, armR);
-        person.position.set(wx(town.x + ox * 40), 0, wz(town.y + oy * 40));
-        person.rotation.y = (residentIndex * 2.1 + townIndex) % (Math.PI * 2);
-        person.traverse((o) => { if (o instanceof THREE.Mesh) { o.castShadow = true; o.receiveShadow = true; } });
-        this.scene.add(person);
-      });
     }
 
 
@@ -2072,6 +2243,13 @@ export class Renderer3D {
         this.chunkCulling.push({ objects, cx, cz, radius });
       },
       applySurface: (material) => this.applyProceduralSurface(material),
+      textures: {
+        stone: castleDiff, stoneNormal: castleNor,
+        medieval: medievalDiff, medievalNormal: medievalNor,
+        wood: woodDiff, woodNormal: woodNor,
+        roof: roofDiff, roofNormal: roofNor,
+        plaster: plasterDiff,
+      },
       yieldControl: () => this.yieldToBrowser(),
     });
   }
@@ -2392,6 +2570,102 @@ export class Renderer3D {
     beacon.add(beam, diamond);
     this.beacon = beacon;
     this.scene.add(beacon);
+    this.buildCityFigures();
+  }
+
+
+  /** Moradores/guardas suaves e estilizados (pool perto da câmera). */
+  private buildCityFigures() {
+    const skin = new THREE.MeshStandardMaterial({ color: 0xc9a186, roughness: 0.85 });
+    const leather = new THREE.MeshStandardMaterial({ color: 0x4a3524, roughness: 0.92 });
+    const steel = new THREE.MeshStandardMaterial({ color: 0x9aa6b5, roughness: 0.38, metalness: 0.78 });
+    const gold = new THREE.MeshStandardMaterial({ color: 0xc9a44d, roughness: 0.42, metalness: 0.72 });
+    const cloakProfile = [
+      new THREE.Vector2(0.02, 0), new THREE.Vector2(0.42, 0.02),
+      new THREE.Vector2(0.38, 0.42), new THREE.Vector2(0.27, 0.92),
+      new THREE.Vector2(0.24, 1.22), new THREE.Vector2(0.13, 1.42),
+    ];
+    const cloakGeo = new THREE.LatheGeometry(cloakProfile, 18);
+    const headGeo = new THREE.SphereGeometry(0.205, 18, 14);
+    const hoodGeo = new THREE.SphereGeometry(0.24, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.62);
+    const armGeo = new THREE.CapsuleGeometry(0.085, 0.46, 5, 10);
+    armGeo.translate(0, -0.3, 0);
+    const shadowGeo = new THREE.CircleGeometry(0.52, 20);
+    const shadowMat = new THREE.MeshBasicMaterial({
+      map: this.glowTexture("rgba(2,3,7,0.58)", "rgba(2,3,7,0)"),
+      transparent: true, depthWrite: false,
+    });
+    for (let i = 0; i < 20; i++) {
+      const root = new THREE.Group();
+      const body = new THREE.Group();
+      const cloakMat = new THREE.MeshStandardMaterial({ color: 0x5d4634, roughness: 0.94 });
+      const cloak = new THREE.Mesh(cloakGeo, cloakMat);
+      const head = new THREE.Mesh(headGeo, skin);
+      head.position.y = 1.58;
+      const hood = new THREE.Mesh(hoodGeo, cloakMat);
+      hood.position.set(0, 1.64, -0.025);
+      hood.rotation.x = -0.18;
+      const belt = new THREE.Mesh(new THREE.TorusGeometry(0.27, 0.045, 8, 20), leather);
+      belt.position.y = 0.94;
+      belt.rotation.x = Math.PI / 2;
+      const clasp = new THREE.Mesh(new THREE.OctahedronGeometry(0.075, 0), gold);
+      clasp.position.set(0, 1.3, 0.24);
+      const armL = new THREE.Group();
+      const armR = new THREE.Group();
+      armL.position.set(-0.3, 1.28, 0);
+      armR.position.set(0.3, 1.28, 0);
+      const armLMesh = new THREE.Mesh(armGeo, cloakMat);
+      const armRMesh = new THREE.Mesh(armGeo, cloakMat);
+      armL.add(armLMesh);
+      armR.add(armRMesh);
+      armL.rotation.z = 0.16;
+      armR.rotation.z = -0.16;
+      const satchel = new THREE.Group();
+      const bag = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 9), leather);
+      bag.scale.set(1, 1.15, 0.62);
+      bag.position.set(-0.34, 0.82, 0.08);
+      satchel.add(bag);
+      const guardGear = new THREE.Group();
+      const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.24, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.58), steel);
+      helmet.position.y = 1.66;
+      const brim = new THREE.Mesh(new THREE.TorusGeometry(0.235, 0.032, 8, 22), gold);
+      brim.position.y = 1.66;
+      brim.rotation.x = Math.PI / 2;
+      const plume = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.42, 10), new THREE.MeshStandardMaterial({ color: 0x7a2432, roughness: 0.9 }));
+      plume.position.set(0, 1.98, -0.05);
+      plume.rotation.x = -0.35;
+      const cuirass = new THREE.Mesh(new THREE.SphereGeometry(0.31, 16, 12), steel);
+      cuirass.scale.set(1, 1.28, 0.78);
+      cuirass.position.set(0, 1.08, 0.03);
+      const spear = new THREE.Group();
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.034, 2.45, 9), leather);
+      shaft.position.y = 1.15;
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.42, 10), steel);
+      tip.position.y = 2.58;
+      const pennant = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.55, 4), new THREE.MeshStandardMaterial({ color: 0xc9a44d, roughness: 0.85 }));
+      pennant.position.set(0.14, 2.18, 0);
+      pennant.rotation.z = Math.PI / 2;
+      pennant.scale.z = 0.18;
+      spear.add(shaft, tip, pennant);
+      spear.position.set(0.43, 0, 0.08);
+      const shield = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.3, 0.07, 18), steel);
+      shield.rotation.x = Math.PI / 2;
+      shield.position.set(-0.42, 1.02, 0.2);
+      const boss = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 9), gold);
+      boss.position.set(-0.42, 1.02, 0.27);
+      guardGear.add(helmet, brim, plume, cuirass, spear, shield, boss);
+      guardGear.visible = false;
+      const shadow = new THREE.Mesh(shadowGeo, shadowMat);
+      shadow.rotation.x = -Math.PI / 2;
+      shadow.position.y = 0.035;
+      shadow.renderOrder = 1;
+      body.add(cloak, head, hood, belt, clasp, armL, armR, satchel, guardGear);
+      body.traverse((o) => { if (o instanceof THREE.Mesh) { o.castShadow = true; o.receiveShadow = false; } });
+      root.add(body, shadow);
+      root.visible = false;
+      this.scene.add(root);
+      this.cityFigures.push({ root, cloakMat, armL, armR, guardGear, satchel, body });
+    }
   }
 
   private async buildEffects() {
@@ -2888,6 +3162,43 @@ export class Renderer3D {
       }
     }
 
+    // --- Cidade viva: moradores andando + guardas (pool perto da câmera)
+    {
+      type FigureState = { x: number; y: number; angle: number; walkPhase: number; moving: boolean; guard: boolean; alert: boolean; hue: number };
+      const states: FigureState[] = [];
+      for (const npc of view.ambientNpcs) {
+        if (Math.hypot(wx(npc.x) - px, wz(npc.y) - pz) < 52) {
+          states.push({ x: npc.x, y: npc.y, angle: npc.angle, walkPhase: npc.walkPhase, moving: npc.moving, guard: false, alert: false, hue: npc.hue });
+        }
+      }
+      for (const guard of view.cityGuards) {
+        if (Math.hypot(wx(guard.x) - px, wz(guard.y) - pz) < 58) {
+          states.push({
+            x: guard.x, y: guard.y, angle: guard.angle, walkPhase: guard.walkPhase,
+            moving: guard.moving, guard: true,
+            alert: guard.state === "interceptando" || guard.state === "atacando", hue: 222,
+          });
+        }
+      }
+      states.sort((a, b) => Math.hypot(a.x - game.px, a.y - game.py) - Math.hypot(b.x - game.px, b.y - game.py));
+      this.cityFigures.forEach((figure, i) => {
+        const state = states[i];
+        figure.root.visible = !!state;
+        if (!state) return;
+        figure.root.position.set(wx(state.x), 0, wz(state.y));
+        figure.root.rotation.y = Math.atan2(Math.cos(state.angle), Math.sin(state.angle));
+        figure.guardGear.visible = state.guard;
+        figure.satchel.visible = !state.guard;
+        figure.cloakMat.color.setHSL(state.hue / 360, state.guard ? 0.42 : 0.34, state.guard ? 0.3 : 0.32);
+        const swing = state.moving ? Math.sin(state.walkPhase) * 0.62 : Math.sin(t * 1.6 + i * 1.7) * 0.05;
+        figure.armL.rotation.x = swing;
+        figure.armR.rotation.x = state.alert ? -1.15 + Math.sin(t * 9 + i) * 0.22 : -swing;
+        figure.body.position.y = state.moving ? Math.abs(Math.cos(state.walkPhase)) * 0.055 : Math.sin(t * 1.8 + i) * 0.012;
+        figure.body.rotation.x = state.moving ? 0.07 : 0;
+        figure.root.scale.setScalar(state.guard ? 1.08 : 1);
+      });
+    }
+
     // --- Inimigos
     const aliveIds = new Set<number>();
     for (const e of game.enemies) {
@@ -2921,26 +3232,46 @@ export class Renderer3D {
         levelSprite.userData.h = h + 0.24;
         this.scene.add(levelSprite);
         rig.levelSprite = levelSprite;
-        // Identidade visual dos novos tipos: tinta + cristal/chifres.
+        // Identidade legível por tipo: cor dominante, cristal/chifre
+        // grande na silhueta e anel no chão (Diablo: ler o mob de longe).
         const tint = ENEMY_TINT[e.kind];
-        if (tint !== undefined) {
-          for (const m of rig.mats) {
+        for (const m of rig.mats) {
+          if (e.kind !== "chefao") {
             m.emissive.setHex(tint);
-            m.emissiveIntensity = e.kind === "espectro" ? 0.34 : 0.16;
+            m.emissiveIntensity = e.kind === "espectro" ? 0.36 : 0.14;
             m.userData.baseEmissive = tint;
             m.userData.baseEmissiveI = m.emissiveIntensity;
-            if (e.kind === "espectro") { m.transparent = true; m.opacity = 0.78; }
           }
-          const accent = new THREE.Mesh(
-            e.kind === "golem" || e.kind === "cavaleiro"
-              ? new THREE.ConeGeometry(0.16, 0.55, 6)
-              : new THREE.OctahedronGeometry(0.2, 0),
-            new THREE.MeshStandardMaterial({ color: tint, emissive: tint, emissiveIntensity: 1.1, roughness: 0.35 }),
-          );
-          accent.position.set(0, h - 0.12, 0);
-          accent.name = "acento-do-mob";
-          rig.root.add(accent);
+          if (e.kind === "espectro") { m.transparent = true; m.opacity = 0.8; }
         }
+        const accentMat = new THREE.MeshStandardMaterial({
+          color: tint, emissive: tint, emissiveIntensity: 1.25, roughness: 0.32,
+        });
+        const accent = new THREE.Mesh(
+          e.kind === "golem" || e.kind === "bruto"
+            ? new THREE.ConeGeometry(0.24, 0.78, 8)
+            : e.kind === "cavaleiro" || e.kind === "cacador"
+              ? new THREE.ConeGeometry(0.17, 0.62, 8)
+              : new THREE.OctahedronGeometry(0.24, 0),
+          accentMat,
+        );
+        accent.position.set(0, h - 0.05, 0);
+        accent.scale.y = 1.45;
+        accent.name = "acento-do-mob";
+        rig.root.add(accent);
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(0.52, 0.68, 28),
+          new THREE.MeshBasicMaterial({
+            color: tint, transparent: true, opacity: 0.5,
+            depthWrite: false, side: THREE.DoubleSide,
+          }),
+        );
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.y = 0.055;
+        ring.scale.setScalar(e.kind === "bruto" || e.kind === "golem" || e.kind === "chefao" ? 1.7 : 1.15);
+        ring.renderOrder = 2;
+        ring.name = "anel-do-mob";
+        rig.root.add(ring);
         this.enemyRigs.set(e.id, rig);
       }
       const ex = wx(e.x);

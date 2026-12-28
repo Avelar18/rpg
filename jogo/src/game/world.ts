@@ -18,16 +18,16 @@ export interface Region {
 }
 
 export const REGIONS: Region[] = [
-  { id: "floresta", name: "Floresta Morta", x: 0, y: 0, w: 2000, h: 1400, ground: "#22301f", groundAlt: "#18251a" },
-  { id: "catedral", name: "Catedral do Eclipse", x: 2000, y: 0, w: 1600, h: 1400, ground: "#262b38", groundAlt: "#1d222e" },
-  { id: "vila", name: "Vila em Ruínas", x: 0, y: 1400, w: 1700, h: 1200, ground: "#2c2c30", groundAlt: "#222226" },
-  { id: "cemiterio", name: "Cemitério dos Sem-Nome", x: 1700, y: 1400, w: 1900, h: 1200, ground: "#24302c", groundAlt: "#1a2422" },
-  { id: "charco", name: "Charco das Lamentações", x: 3600, y: 0, w: 800, h: 3200, ground: "#22332b", groundAlt: "#192722" },
-  { id: "planalto", name: "Planalto dos Exilados", x: 0, y: 2600, w: 3600, h: 600, ground: "#35302a", groundAlt: "#28241f" },
-  { id: "coroa-boreal", name: "Coroa Boreal", x: 4400, y: 0, w: 5440, h: 1800, ground: "#394650", groundAlt: "#2a363f" },
-  { id: "ermos-leste", name: "Ermos do Leste", x: 4400, y: 1800, w: 5440, h: 1400, ground: "#3a352c", groundAlt: "#2b2822" },
-  { id: "costa-cinzas", name: "Costa das Cinzas", x: 0, y: 3200, w: 4400, h: 3955, ground: "#30363d", groundAlt: "#232b32" },
-  { id: "terras-crepusculo", name: "Terras do Crepúsculo", x: 4400, y: 3200, w: 5440, h: 3955, ground: "#332e40", groundAlt: "#262233" },
+  { id: "floresta", name: "Floresta Morta", x: 0, y: 0, w: 2000, h: 1400, ground: "#2b3d2c", groundAlt: "#223326" },
+  { id: "catedral", name: "Catedral do Eclipse", x: 2000, y: 0, w: 1600, h: 1400, ground: "#2e3444", groundAlt: "#252b38" },
+  { id: "vila", name: "Vila em Ruínas", x: 0, y: 1400, w: 1700, h: 1200, ground: "#3a3d3a", groundAlt: "#30332f" },
+  { id: "cemiterio", name: "Cemitério dos Sem-Nome", x: 1700, y: 1400, w: 1900, h: 1200, ground: "#2c3a36", groundAlt: "#24312d" },
+  { id: "charco", name: "Charco das Lamentações", x: 3600, y: 0, w: 800, h: 3200, ground: "#2a4038", groundAlt: "#21332d" },
+  { id: "planalto", name: "Planalto dos Exilados", x: 0, y: 2600, w: 3600, h: 600, ground: "#453d33", groundAlt: "#38312a" },
+  { id: "coroa-boreal", name: "Coroa Boreal", x: 4400, y: 0, w: 5440, h: 1800, ground: "#4a5a68", groundAlt: "#3d4c5a" },
+  { id: "ermos-leste", name: "Ermos do Leste", x: 4400, y: 1800, w: 5440, h: 1400, ground: "#4a4034", groundAlt: "#3d352b" },
+  { id: "costa-cinzas", name: "Costa das Cinzas", x: 0, y: 3200, w: 4400, h: 3955, ground: "#3b454e", groundAlt: "#303a42" },
+  { id: "terras-crepusculo", name: "Terras do Crepúsculo", x: 4400, y: 3200, w: 5440, h: 3955, ground: "#40384e", groundAlt: "#342e42" },
 ];
 
 // Poças grandes em pontos-chave: superfície lisa (rugosidade ~0) que espelha
@@ -83,11 +83,53 @@ export function regionAt(x: number, y: number): Region {
 // e não conseguem atacar quem está dentro (nem de longe).
 export interface SafeZone { name: string; x: number; y: number; r: number }
 export const SAFE_ZONES: SafeZone[] = [
-  { name: "Vila em Ruínas", x: 700, y: 2050, r: 560 },
-  { name: "Porto das Cinzas", x: 2240, y: 4920, r: 540 },
-  { name: "Coroa Boreal", x: 7040, y: 760, r: 540 },
-  { name: "Cidade do Crepúsculo", x: 7660, y: 5660, r: 540 },
+  { name: "Vila em Ruínas", x: 700, y: 2050, r: 650 },
+  { name: "Porto das Cinzas", x: 2240, y: 4920, r: 640 },
+  { name: "Coroa Boreal", x: 7040, y: 760, r: 640 },
+  { name: "Cidade do Crepúsculo", x: 7660, y: 5660, r: 640 },
 ];
+
+// Cidade viva: distritos e rotas de moradores (praça -> mercado ->
+// residencial -> portão). Os pontos ficam nas ruas largas, longe das
+// casas e da estátua central; o motor faz os NPCs andarem entre eles.
+export interface CityLifeDef {
+  zone: SafeZone;
+  routes: { role: string; points: { x: number; y: number }[] }[];
+  guardPosts: { x: number; y: number; angle: number }[];
+}
+const route = (cx: number, cy: number, pts: [number, number][]) =>
+  pts.map(([dx, dy]) => ({ x: cx + dx, y: cy + dy }));
+export const CITY_LIFE: CityLifeDef[] = SAFE_ZONES.map((zone) => ({
+  zone,
+  routes: [
+    { role: "Moradora", points: route(zone.x, zone.y, [[190, 70], [130, 215], [-70, 245], [-215, 95], [-195, -125], [-25, -225], [175, -175]]) },
+    { role: "Mercador ambulante", points: route(zone.x, zone.y, [[255, 165], [365, 40], [330, -185], [130, -285], [-35, -150], [120, 25]]) },
+    { role: "Morador", points: route(zone.x, zone.y, [[-265, 185], [-405, 55], [-395, -215], [-225, -335], [-45, -225], [-175, -35]]) },
+    { role: "Peregrina", points: route(zone.x, zone.y, [[85, 335], [45, 515], [-95, 435], [-175, 245], [-15, 175], [150, 235]]) },
+    { role: "Artesão", points: route(zone.x, zone.y, [[-150, 300], [65, 365], [285, 285], [360, 105], [205, -45], [-35, 95]]) },
+  ],
+  guardPosts: [
+    { x: zone.x - 105, y: zone.y + zone.r - 95, angle: Math.PI / 2 },
+    { x: zone.x + 105, y: zone.y + zone.r - 95, angle: Math.PI / 2 },
+    { x: zone.x - zone.r + 85, y: zone.y - 170, angle: Math.PI },
+    { x: zone.x + zone.r - 85, y: zone.y + 170, angle: 0 },
+    { x: zone.x, y: zone.y - zone.r + 85, angle: -Math.PI / 2 },
+  ],
+}));
+
+// Dungeon estruturada (salas e corredores conectados, entrada sul):
+// vestibulo, cripta oeste, capela leste e santuário norte com loot.
+export const DUNGEON = {
+  name: "Cripta do Arquiteto",
+  x: 5900, y: 4550, w: 980, h: 760,
+  entrance: { x: 5900, y: 4930 },
+  rooms: [
+    { name: "Vestíbulo", x: 5900, y: 4740 },
+    { name: "Cripta Oeste", x: 5530, y: 4740 },
+    { name: "Capela Leste", x: 6270, y: 4740 },
+    { name: "Santuário", x: 5900, y: 4360 },
+  ],
+};
 export function safeZoneAt(x: number, y: number): SafeZone | null {
   for (const zone of SAFE_ZONES) {
     if (Math.hypot(x - zone.x, y - zone.y) <= zone.r) return zone;
@@ -154,6 +196,8 @@ export const PATHS: { x: number; y: number }[][] = [
   [{ x: 900, y: 3100 }, { x: 1350, y: 3900 }, { x: 1850, y: 4550 }, { x: 2240, y: 4920 }, { x: 2850, y: 5750 }],
   [{ x: 5600, y: 980 }, { x: 6300, y: 820 }, { x: 7040, y: 760 }, { x: 7900, y: 720 }],
   [{ x: 6500, y: 5200 }, { x: 7050, y: 5480 }, { x: 7660, y: 5660 }, { x: 8500, y: 6100 }],
+  // Estrada da Cripta do Arquiteto (dungeon).
+  [{ x: 6500, y: 5200 }, { x: 6180, y: 5080 }, { x: 5900, y: 4990 }],
 ];
 
 export interface Obstacle {
@@ -185,14 +229,16 @@ function buildObstacles(): Obstacle[] {
   const add = (o: Obstacle) => obs.push(o);
 
   // ---- Vila em Ruínas: casas quebradas ao redor da praça
+  // Distritos espaçados: residencial a oeste/sul, mercado a leste,
+  // praça livre no centro e ruas largas entre cada casa (com quintal).
   const houses: [number, number, number, number][] = [
-    [300, 1650, 210, 160],
-    [1050, 1620, 230, 170],
-    [250, 2050, 190, 150],
-    [1120, 2080, 240, 180],
-    [480, 2380, 220, 150],
-    [1300, 1820, 200, 160],
-    [150, 2380, 170, 140],
+    [205, 1785, 180, 140],
+    [185, 2195, 185, 145],
+    [355, 2460, 190, 145],
+    [1025, 1645, 190, 145],
+    [1270, 1975, 195, 150],
+    [1175, 2395, 200, 150],
+    [775, 2490, 185, 140],
   ];
   houses.forEach(([x, y, w, h], i) =>
     add({ kind: "house", x, y, r: Math.max(w, h) / 2, w, h, seed: i * 7 + 1 }),
@@ -285,9 +331,9 @@ function buildObstacles(): Obstacle[] {
   // Três novos núcleos urbanos: praça central, casas em anel e caminhos de acesso.
   // Os centros ficam livres para circulação; as patrulhas ocupam as aproximações.
   const settlements = [
-    { x: 2240, y: 4920, seed: 8100, houses: [[-250,-130,190,150],[-80,-260,210,165],[150,-230,185,150],[280,-40,205,160],[180,190,190,150],[-80,260,210,160],[-280,100,185,145]] },
-    { x: 7040, y: 760, seed: 8200, houses: [[-260,-130,200,155],[-80,-270,220,170],[180,-230,190,150],[300,0,210,165],[170,220,195,155],[-100,270,210,160],[-300,90,190,150]] },
-    { x: 7660, y: 5660, seed: 8300, houses: [[-270,-140,205,160],[-90,-280,220,170],[170,-250,190,150],[310,-30,210,165],[190,210,200,155],[-70,280,210,160],[-300,100,190,150]] },
+    { x: 2240, y: 4920, seed: 8100, houses: [[-470,-300,185,145],[-120,-430,200,155],[300,-380,185,145],[520,-80,195,150],[390,330,190,150],[-40,460,200,155],[-470,250,185,145]] },
+    { x: 7040, y: 760, seed: 8200, houses: [[-470,-300,190,150],[-120,-430,205,160],[300,-380,185,145],[520,-80,200,155],[390,330,190,150],[-40,460,205,160],[-470,250,190,150]] },
+    { x: 7660, y: 5660, seed: 8300, houses: [[-470,-300,195,150],[-120,-430,210,160],[300,-380,190,150],[520,-80,200,155],[390,330,195,150],[-40,460,205,160],[-470,250,190,150]] },
   ] as const;
   settlements.forEach((town) => {
     town.houses.forEach(([dx, dy, w, h], i) => {
@@ -325,7 +371,7 @@ function buildObstacles(): Obstacle[] {
     add({ kind: "statue", x: x + 165, y, r: 30, seed: seed + 5 });
   });
     const reserved: [number, number, number][] = [
-      [2240, 4920, 390], [7040, 760, 390], [7660, 5660, 390],
+      [2240, 4920, 680], [7040, 760, 680], [7660, 5660, 680], [5900, 4550, 620],
       [5400, 720, 230], [8400, 1320, 270], [8450, 2780, 270],
       [2500, 5600, 270], [7000, 5200, 270],
       ...frontierHouses.map(([hx, hy]) => [hx, hy, 190] as [number, number, number]),
@@ -344,7 +390,7 @@ function buildObstacles(): Obstacle[] {
     const x = 80 + frontier() * 4200;
     const y = 3300 + frontier() * 3750;
     if (frontierRoutes.some((path) => routeDistance(x, y, path) < 150)) continue;
-    if (Math.hypot(x - 2240, y - 4920) < 430) continue;
+    if (Math.hypot(x - 2240, y - 4920) < 700) continue;
     const roll = frontier();
     if (roll < 0.68) add({ kind: "tree", x, y, r: 20 + frontier() * 15, seed: 5000 + i });
     else if (roll < 0.92) add({ kind: "rock", x, y, r: 18 + frontier() * 28, seed: 5500 + i });
@@ -382,12 +428,12 @@ function buildObstacles(): Obstacle[] {
   S_(2430, 2745, 78, 9145); // torre de vigia do planalto
   SR(2050, 2720, 520, 60, 9146); SR(2820, 2735, 440, 60, 9147); // muralha do forte
   for (const town of [{ x: 2240, y: 4920 }, { x: 7040, y: 760 }, { x: 7660, y: 5660 }]) {
-    S_(town.x - 395, town.y - 330, 82, 9150 + town.x); // torre de menagem
-    S_(town.x + 405, town.y - 300, 60, 9160 + town.x);
-    S_(town.x - 128, town.y + 455, 46, 9170 + town.x); // portal da cidade
-    S_(town.x + 128, town.y + 455, 46, 9180 + town.x);
-    SR(town.x - 330, town.y + 455, 340, 55, 9190 + town.x); // muros do portal
-    SR(town.x + 330, town.y + 455, 340, 55, 9200 + town.x);
+    S_(town.x - 610, town.y - 430, 82, 9150 + town.x); // torre de menagem
+    S_(town.x + 640, town.y - 360, 60, 9160 + town.x);
+    S_(town.x - 128, town.y + 590, 46, 9170 + town.x); // portal da cidade
+    S_(town.x + 128, town.y + 590, 46, 9180 + town.x);
+    SR(town.x - 430, town.y + 590, 430, 55, 9190 + town.x); // muros do portal
+    SR(town.x + 430, town.y + 590, 430, 55, 9200 + town.x);
   }
   S_(8450, 880, 76, 9211); // torre nevada boreal
   SR(6250, 2330, 1040, 60, 9212); // aqueduto (vão quebrado continua aberto)
@@ -403,7 +449,68 @@ function buildObstacles(): Obstacle[] {
   S_(2694, 144, 30, 9225); S_(3006, 144, 30, 9226); // colunas do baldaquino do altar
   S_(2694, 456, 30, 9227); S_(3006, 456, 30, 9228);
 
-  return obs;
+  // ---- Cripta do Arquiteto: dungeon de salas/corredores conectados.
+  // Paredes com vãos de porta largos (150-300): entrada sul -> vestíbulo
+  // -> cripta/capela -> corredor central -> santuário norte.
+  const DW = (x: number, y: number, w: number, h: number, seed: number) =>
+    add({ kind: "structure", x, y, r: Math.max(w, h) / 2, w, h, seed, label: "Cripta do Arquiteto" });
+  DW(5900, 4170, 980, 44, 9301); // norte
+  DW(5410, 4550, 44, 760, 9302); // oeste
+  DW(6390, 4550, 44, 760, 9303); // leste
+  DW(5610, 4930, 400, 44, 9304); DW(6190, 4930, 400, 44, 9305); // sul c/ porta
+  DW(5580, 4550, 340, 42, 9306); DW(6220, 4550, 340, 42, 9307); // corredor central
+  DW(5750, 4235, 42, 130, 9308); DW(5750, 4500, 42, 100, 9309); // cripta norte
+  DW(6050, 4235, 42, 130, 9310); DW(6050, 4500, 42, 100, 9311); // capela norte
+  DW(5650, 4615, 42, 130, 9312); DW(5650, 4875, 42, 110, 9313); // cripta sul
+  DW(6150, 4615, 42, 130, 9314); DW(6150, 4875, 42, 110, 9315); // capela sul
+  S_(5720, 4930, 48, 9316); S_(6080, 4930, 48, 9317); // torres da entrada
+
+  // ---- Arquiteto de árvores: nada em rua/praça/casa/caminho/dungeon.
+  // Agrupadas com clareiras (máscara senoidal) e espaçamento mínimo,
+  // como scatter com máscara de ruído dos geradores procedurais.
+  const solids = obs.filter((o) => o.kind !== "tree");
+  const keptTrees: Obstacle[] = [];
+  const treeGrid = new Map<string, Obstacle[]>();
+  const segDist = (x: number, y: number, a: { x: number; y: number }, b: { x: number; y: number }) => {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / Math.max(1, dx * dx + dy * dy)));
+    return Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t));
+  };
+  for (const tree of obs.filter((o) => o.kind === "tree")) {
+    if (SAFE_ZONES.some((z) => Math.hypot(tree.x - z.x, tree.y - z.y) < z.r + 55)) continue;
+    if (Math.abs(tree.x - DUNGEON.x) < DUNGEON.w / 2 + 90 && Math.abs(tree.y - DUNGEON.y) < DUNGEON.h / 2 + 90) continue;
+    let bad = false;
+    for (const path of PATHS) {
+      for (let i = 1; i < path.length && !bad; i++) if (segDist(tree.x, tree.y, path[i - 1]!, path[i]!) < 118) bad = true;
+      if (bad) break;
+    }
+    if (bad) continue;
+    for (const o of solids) {
+      const hw = (o.w ?? o.r * 2) / 2 + 62, hh = (o.h ?? o.r * 2) / 2 + 62;
+      if (Math.abs(tree.x - o.x) < hw && Math.abs(tree.y - o.y) < hh) { bad = true; break; }
+    }
+    if (bad) continue;
+    // Clareiras: a máscara derruba árvores isoladas em faixas abertas e
+    // preserva bosques agrupados (floresta/cemitério mantêm densidade).
+    const region = regionAt(tree.x, tree.y).id;
+    const mask = Math.sin(tree.x * 0.0016 + Math.sin(tree.y * 0.0011) * 2.2) * Math.cos(tree.y * 0.0013 - Math.sin(tree.x * 0.0009) * 1.8);
+    if (region !== "floresta" && mask < -0.62) continue;
+    const cell = 86;
+    const cx = Math.floor(tree.x / cell), cy = Math.floor(tree.y / cell);
+    let crowded = false;
+    for (let gx = cx - 1; gx <= cx + 1 && !crowded; gx++) for (let gy = cy - 1; gy <= cy + 1; gy++) {
+      for (const other of treeGrid.get(gx + "," + gy) ?? []) {
+        if (Math.hypot(tree.x - other.x, tree.y - other.y) < (region === "floresta" ? 64 : 82)) crowded = true;
+      }
+    }
+    if (crowded) continue;
+    keptTrees.push(tree);
+    const key = cx + "," + cy;
+    const bucket = treeGrid.get(key) ?? [];
+    bucket.push(tree);
+    treeGrid.set(key, bucket);
+  }
+  return [...solids, ...keptTrees];
 }
 
 export const OBSTACLES: Obstacle[] = buildObstacles();
@@ -473,6 +580,9 @@ export const TORCHES: { x: number; y: number }[] = [
   { x: 1990, y: 4790 }, { x: 2240, y: 4920 }, { x: 2480, y: 5050 },
   { x: 6790, y: 650 }, { x: 7040, y: 760 }, { x: 7300, y: 880 },
   { x: 7410, y: 5500 }, { x: 7660, y: 5660 }, { x: 7910, y: 5810 },
+  // Cripta do Arquiteto: luz de dungeon por tochas em cada sala/corredor.
+  { x: 5900, y: 4860 }, { x: 5530, y: 4740 }, { x: 6270, y: 4740 },
+  { x: 5900, y: 4550 }, { x: 5580, y: 4360 }, { x: 6220, y: 4360 }, { x: 5900, y: 4260 },
 ];
 
 export interface ChestDef {
@@ -502,6 +612,7 @@ export const CHESTS: ChestDef[] = [
   { id: "bau-observatorio", x: 8200, y: 4300, gold: 320, potions: 3, label: "Baú do Observatório" },
   { id: "bau-fenda", x: 9250, y: 6650, gold: 350, potions: 3, label: "Baú da Fenda" },
   { id: "bau-peregrino", x: 4650, y: 3300, gold: 240, potions: 2, label: "Baú do Peregrino" },
+  { id: "bau-cripta-arquiteto", x: 5900, y: 4285, gold: 390, potions: 3, label: "Baú do Santuário da Cripta" },
 ];
 
 export type EnemyKind = "cultista" | "arqueiro" | "bruto" | "chefao" | "necromante" | "cavaleiro" | "espectro" | "golem" | "cacador";
@@ -517,8 +628,8 @@ export interface EnemySpawn {
 export const ENEMY_SPAWNS: EnemySpawn[] = [
   // Vila (início gentil)
   { kind: "cultista", x: 1420, y: 1780, power: 0.85 },
-  { kind: "espectro", x: 180, y: 1620, power: 0.8 },
-  { kind: "cultista", x: 1250, y: 2250, power: 0.9 },
+  { kind: "espectro", x: 120, y: 1510, power: 0.8 },
+  { kind: "cultista", x: 1420, y: 2320, power: 0.9 },
   { kind: "arqueiro", x: 1350, y: 2000, power: 0.9 },
   // Estrada sul
   { kind: "cultista", x: 1650, y: 1980, power: 1 },
@@ -563,7 +674,7 @@ export const ENEMY_SPAWNS: EnemySpawn[] = [
   { kind: "cultista", x: 520, y: 2780, power: 1.4 },
   { kind: "cultista", x: 5200, y: 820, power: 1.45 },
   { kind: "arqueiro", x: 5900, y: 1050, power: 1.5 },
-  { kind: "golem", x: 6620, y: 1120, power: 1.65 },
+  { kind: "golem", x: 6500, y: 1250, power: 1.65 },
   { kind: "cultista", x: 8100, y: 1450, power: 1.55 },
   { kind: "arqueiro", x: 9200, y: 850, power: 1.65 },
   { kind: "bruto", x: 5000, y: 2450, power: 1.6 },
@@ -586,14 +697,14 @@ export const ENEMY_SPAWNS: EnemySpawn[] = [
   { kind: "cultista", x: 4800, y: 6400, power: 1.65 },
   { kind: "arqueiro", x: 8200, y: 6750, power: 1.9 },
   // Patrulhas nas estradas e fronteiras; as praças permanecem como zonas seguras.
-  { kind: "cultista", x: 1750, y: 4520, power: 1.55 },
+  { kind: "cultista", x: 1620, y: 4440, power: 1.55 },
   { kind: "arqueiro", x: 2920, y: 4520, power: 1.6 },
   { kind: "bruto", x: 3050, y: 5200, power: 1.75 },
-  { kind: "cultista", x: 6500, y: 500, power: 1.6 },
+  { kind: "cultista", x: 6380, y: 430, power: 1.6 },
   { kind: "arqueiro", x: 7720, y: 420, power: 1.7 },
   { kind: "bruto", x: 8100, y: 1050, power: 1.8 },
-  { kind: "cultista", x: 7100, y: 5300, power: 1.7 },
-  { kind: "arqueiro", x: 8200, y: 5480, power: 1.8 },
+  { kind: "cultista", x: 6980, y: 5220, power: 1.7 },
+  { kind: "arqueiro", x: 8350, y: 5400, power: 1.8 },
   { kind: "bruto", x: 8700, y: 6200, power: 1.9 },
   // Novos tipos espalhados pelas regiões (fora das zonas seguras).
   { kind: "espectro", x: 1550, y: 2380, power: 0.95 },
@@ -613,11 +724,17 @@ export const ENEMY_SPAWNS: EnemySpawn[] = [
   { kind: "necromante", x: 1650, y: 4200, power: 1.55 },
   { kind: "cavaleiro", x: 3350, y: 4850, power: 1.65 },
   { kind: "golem", x: 1250, y: 5750, power: 1.75 },
-  { kind: "espectro", x: 5450, y: 4350, power: 1.65 },
+  { kind: "espectro", x: 5200, y: 4350, power: 1.65 },
   { kind: "necromante", x: 7950, y: 4450, power: 1.8 },
   { kind: "cavaleiro", x: 6950, y: 6100, power: 1.85 },
   { kind: "golem", x: 9050, y: 5050, power: 1.9 },
   { kind: "cacador", x: 6050, y: 6650, power: 1.8 },
+  // Cripta do Arquiteto: guardiões por sala.
+  { kind: "cultista", x: 5530, y: 4780, power: 1.75 },
+  { kind: "arqueiro", x: 6270, y: 4780, power: 1.8 },
+  { kind: "cavaleiro", x: 5580, y: 4380, power: 1.9 },
+  { kind: "espectro", x: 6220, y: 4380, power: 1.85 },
+  { kind: "necromante", x: 5900, y: 4400, power: 1.95 },
 ];
 
 export const NPCS = {

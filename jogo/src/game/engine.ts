@@ -16,6 +16,8 @@ import {
   CHESTS,
   ENEMY_SPAWNS,
   NPCS,
+  CITY_LIFE,
+  DUNGEON,
   SAFE_ZONES,
   safeZoneAt,
   KEY_POS,
@@ -87,6 +89,20 @@ export interface Enemy {
   specialTimer?: number;
   chargeVx?: number;
   chargeVy?: number;
+}
+
+export interface AmbientNpc {
+  id: number; role: string; town: string;
+  x: number; y: number; angle: number; speed: number;
+  route: { x: number; y: number }[]; target: number;
+  pause: number; walkPhase: number; moving: boolean; hue: number;
+}
+export interface CityGuard {
+  id: number; town: string;
+  x: number; y: number; homeX: number; homeY: number; angle: number;
+  state: "patrulha" | "interceptando" | "atacando" | "voltando";
+  targetId: number | null; attackCd: number; walkPhase: number; moving: boolean;
+  zoneX: number; zoneY: number; zoneR: number;
 }
 
 export interface Projectile {
@@ -217,6 +233,8 @@ export class Game {
   dead = false;
 
   enemies: Enemy[] = [];
+  ambientNpcs: AmbientNpc[] = [];
+  cityGuards: CityGuard[] = [];
   private projectiles: Projectile[] = [];
   private particles: Particle[] = [];
   private floaters: Floater[] = [];
@@ -255,6 +273,7 @@ export class Game {
     this.py = save.y;
     this.hp = this.stats.maxHp;
     this.spawnEnemies();
+    this.spawnCityLife();
     this.regionName = regionAt(this.px, this.py).name;
   }
 
@@ -263,6 +282,158 @@ export class Game {
     for (const s of ENEMY_SPAWNS) {
       if (s.kind === "chefao" && this.save.stage === "vitoria") continue;
       this.enemies.push(this.makeEnemy(s.kind, s.x, s.y, s.power));
+    }
+  }
+
+  private spawnCityLife() {
+    this.ambientNpcs = [];
+    this.cityGuards = [];
+    let id = 1;
+    for (const city of CITY_LIFE) {
+      // Dois moradores por rota, defasados: a cidade nunca fica vazia.
+      city.routes.forEach((routeDef, routeIndex) => {
+        for (let copy = 0; copy < 2; copy++) {
+          const start = (routeIndex * 2 + copy * 3) % routeDef.points.length;
+          const point = routeDef.points[start]!;
+          this.ambientNpcs.push({
+            id: id++, role: routeDef.role, town: city.zone.name,
+            x: point.x, y: point.y, angle: this.random() * Math.PI * 2,
+            speed: 42 + this.random() * 34,
+            route: routeDef.points, target: (start + 1) % routeDef.points.length,
+            pause: this.random() * 2.5, walkPhase: this.random() * 6,
+            moving: false, hue: (routeIndex * 47 + copy * 83) % 360,
+          });
+        }
+      });
+      for (const post of city.guardPosts) {
+        this.cityGuards.push({
+          id: id++, town: city.zone.name,
+          x: post.x, y: post.y, homeX: post.x, homeY: post.y, angle: post.angle,
+          state: "patrulha", targetId: null, attackCd: 0,
+          walkPhase: this.random() * 6, moving: false,
+          zoneX: city.zone.x, zoneY: city.zone.y, zoneR: city.zone.r,
+        });
+      }
+    }
+  }
+
+  private turnToward(current: number, target: number, dt: number, speed = 5.5) {
+    return current + angleDiff(target, current) * Math.min(1, dt * speed);
+  }
+
+  private updateCityLife(dt: number) {
+    for (const npc of this.ambientNpcs) {
+      const near = Math.abs(npc.x - this.px) < 1500 && Math.abs(npc.y - this.py) < 1500;
+      npc.moving = false;
+      if (!near) continue; // longe da câmera não anima (celular)
+      if (npc.pause > 0) { npc.pause -= dt; continue; }
+      const target = npc.route[npc.target]!;
+      const d = dist(npc.x, npc.y, target.x, target.y);
+      if (d < 26) {
+        npc.target = (npc.target + 1) % npc.route.length;
+        npc.pause = 1.2 + this.random() * 4.2; // rotina: para, olha, segue
+        continue;
+      }
+      npc.angle = this.turnToward(npc.angle, Math.atan2(target.y - npc.y, target.x - npc.x), dt, 4.5);
+      const step = Math.min(d, npc.speed * dt);
+      npc.x += Math.cos(npc.angle) * step;
+      npc.y += Math.sin(npc.angle) * step;
+      npc.walkPhase += dt * (6 + npc.speed * 0.055);
+      npc.moving = true;
+      this.collide(npc, 16);
+    }
+    for (const guard of this.cityGuards) {
+      guard.attackCd -= dt;
+      guard.moving = false;
+      // Mob ameaçando a safe: perto da borda ou tentando entrar.
+      let threat: Enemy | null = null;
+      let threatScore = Infinity;
+      for (const e of this.enemies) {
+        if (e.state === "dead" || e.state === "dormant" || e.kind === "chefao") continue;
+        const zoneDist = dist(e.x, e.y, guard.zoneX, guard.zoneY);
+        // Só ameaça de verdade: perseguindo ou colado na borda da safe.
+        const threatening = e.state === "chase" || e.state === "windup" || zoneDist < guard.zoneR + 135;
+        if (!threatening || zoneDist > guard.zoneR + 330) continue;
+        if (dist(guard.homeX, guard.homeY, e.x, e.y) > 620) continue;
+        const score = dist(guard.x, guard.y, e.x, e.y) + Math.max(0, zoneDist - guard.zoneR) * 0.35;
+        if (score < threatScore) { threatScore = score; threat = e; }
+      }
+      if (threat && threatScore < 760) {
+        guard.targetId = threat.id;
+        const d = dist(guard.x, guard.y, threat.x, threat.y);
+        guard.angle = this.turnToward(guard.angle, Math.atan2(threat.y - guard.y, threat.x - guard.x), dt, 8);
+        if (d > 128) {
+          guard.state = "interceptando";
+          // Intercepta na borda: nunca abandona a cidade atrás do mob.
+          const ux = (threat.x - guard.zoneX) / Math.max(1, dist(threat.x, threat.y, guard.zoneX, guard.zoneY));
+          const uy = (threat.y - guard.zoneY) / Math.max(1, dist(threat.x, threat.y, guard.zoneX, guard.zoneY));
+          const sideOffset = guard.id % 2 === 0 ? 58 : -58;
+          const tx = guard.zoneX + ux * (guard.zoneR - 18) - uy * sideOffset;
+          const ty = guard.zoneY + uy * (guard.zoneR - 18) + ux * sideOffset;
+          const td = dist(guard.x, guard.y, tx, ty);
+          if (td > 18) {
+            const a = Math.atan2(ty - guard.y, tx - guard.x);
+            const beforeX = guard.x, beforeY = guard.y;
+            guard.x += Math.cos(a) * Math.min(td, 238 * dt);
+            guard.y += Math.sin(a) * Math.min(td, 238 * dt);
+            this.collide(guard, 17);
+            // Contorna casa/muro deslizando de lado em vez de travar.
+            if (Math.hypot(guard.x - beforeX, guard.y - beforeY) < 238 * dt * 0.35) {
+              const side = guard.id % 2 === 0 ? 1 : -1;
+              guard.x += Math.cos(a + side * Math.PI / 2) * 190 * dt;
+              guard.y += Math.sin(a + side * Math.PI / 2) * 190 * dt;
+            }
+            guard.moving = true;
+          }
+        } else {
+          guard.state = "atacando";
+          if (guard.attackCd <= 0) {
+            guard.attackCd = 0.85;
+            threat.hp -= 34;
+            threat.flash = 0.18;
+            const a = Math.atan2(threat.y - guard.y, threat.x - guard.x);
+            threat.kx += Math.cos(a) * 330;
+            threat.ky += Math.sin(a) * 330;
+            if (threat.state === "idle") threat.state = "return";
+            this.floater(threat.x, threat.y - threat.radius - 18, "Guarda: recue!", "#f3d97b", 15);
+            this.burst(threat.x, threat.y, 8, "#f3d97b", 170);
+            this.onEvent({ type: "sound", name: "hit" });
+            if (threat.hp <= 0 && threat.state !== "dead") this.killEnemy(threat);
+          }
+        }
+      } else {
+        guard.targetId = null;
+        const d = dist(guard.x, guard.y, guard.homeX, guard.homeY);
+        if (d > 24) {
+          guard.state = "voltando";
+          guard.angle = this.turnToward(guard.angle, Math.atan2(guard.homeY - guard.y, guard.homeX - guard.x), dt, 6);
+          guard.x += Math.cos(guard.angle) * Math.min(d, 150 * dt);
+          guard.y += Math.sin(guard.angle) * Math.min(d, 150 * dt);
+          guard.moving = true;
+        } else {
+          guard.state = "patrulha";
+          // Patrulha curta ao redor do posto, olhando para fora da cidade.
+          const sway = Math.sin(this.time * 0.45 + guard.id * 1.7) * 52;
+          const outward = Math.atan2(guard.homeY - guard.zoneY, guard.homeX - guard.zoneX);
+          const tx = guard.homeX + Math.cos(outward + Math.PI / 2) * sway;
+          const ty = guard.homeY + Math.sin(outward + Math.PI / 2) * sway;
+          const td = dist(guard.x, guard.y, tx, ty);
+          if (td > 8) {
+            guard.x += ((tx - guard.x) / td) * Math.min(td, 58 * dt);
+            guard.y += ((ty - guard.y) / td) * Math.min(td, 58 * dt);
+            guard.moving = true;
+          }
+          guard.angle = this.turnToward(guard.angle, outward + Math.sin(this.time * 0.3 + guard.id) * 0.35, dt, 3.5);
+        }
+      }
+      if (guard.moving) guard.walkPhase += dt * 9;
+      this.collide(guard, 17);
+      // Guarda nunca sai da safe zone.
+      const zd = dist(guard.x, guard.y, guard.zoneX, guard.zoneY);
+      if (zd > guard.zoneR - 14) {
+        guard.x = guard.zoneX + ((guard.x - guard.zoneX) / zd) * (guard.zoneR - 14);
+        guard.y = guard.zoneY + ((guard.y - guard.zoneY) / zd) * (guard.zoneR - 14);
+      }
     }
   }
 
@@ -535,6 +706,8 @@ export class Game {
       particles: this.particles,
       floaters: this.floaters,
       drops: this.drops,
+      ambientNpcs: this.ambientNpcs,
+      cityGuards: this.cityGuards,
     };
   }
 
@@ -577,6 +750,7 @@ export class Game {
     compactByLife(this.impacts);
     this.time += dt;
     this.updatePlayer(dt);
+    this.updateCityLife(dt);
     this.updateEnemies(dt);
     this.updateProjectiles(dt);
     this.updateDrops(dt);
@@ -1078,6 +1252,10 @@ export class Game {
         e.walkPhase += dt * 4;
         e.x = clamp(e.x, 40, WORLD_W - 40);
         e.y = clamp(e.y, 40, WORLD_H - 40);
+        if (Math.abs(e.homeX - DUNGEON.x) < DUNGEON.w / 2 && Math.abs(e.homeY - DUNGEON.y) < DUNGEON.h / 2) {
+          e.x = clamp(e.x, DUNGEON.x - DUNGEON.w / 2 + 70, DUNGEON.x + DUNGEON.w / 2 - 70);
+          e.y = clamp(e.y, DUNGEON.y - DUNGEON.h / 2 + 70, DUNGEON.y + DUNGEON.h / 2 - 70);
+        }
         continue;
       }
 
@@ -1528,6 +1706,31 @@ export class Game {
     // portão
     if (GATE.x > view.x - 300 && GATE.x < view.x + view.w + 300 && GATE.y > view.y - 300 && GATE.y < view.y + view.h + 300) {
       drawables.push({ y: GATE.y + 30, draw: () => this.drawGate(ctx) });
+    }
+    // Moradores e guardas da cidade viva (fallback 2D).
+    for (const npc of this.ambientNpcs) {
+      if (npc.x < view.x - 60 || npc.x > view.x + view.w + 60 || npc.y < view.y - 60 || npc.y > view.y + view.h + 60) continue;
+      drawables.push({ y: npc.y + 14, draw: () => {
+        ctx.fillStyle = "rgba(0,0,0,0.4)";
+        ctx.beginPath(); ctx.ellipse(npc.x, npc.y + 13, 15, 6, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = `hsl(${npc.hue} 32% 34%)`;
+        ctx.beginPath(); ctx.moveTo(npc.x - 11, npc.y + 14); ctx.lineTo(npc.x, npc.y - 22); ctx.lineTo(npc.x + 11, npc.y + 14); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = "#c9a186";
+        ctx.beginPath(); ctx.arc(npc.x, npc.y - 24, 7, 0, Math.PI * 2); ctx.fill();
+      } });
+    }
+    for (const guard of this.cityGuards) {
+      if (guard.x < view.x - 60 || guard.x > view.x + view.w + 60 || guard.y < view.y - 60 || guard.y > view.y + view.h + 60) continue;
+      drawables.push({ y: guard.y + 14, draw: () => {
+        ctx.fillStyle = "rgba(0,0,0,0.45)";
+        ctx.beginPath(); ctx.ellipse(guard.x, guard.y + 14, 16, 6, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "#33415e";
+        ctx.beginPath(); ctx.moveTo(guard.x - 12, guard.y + 15); ctx.lineTo(guard.x, guard.y - 26); ctx.lineTo(guard.x + 12, guard.y + 15); ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = "#d8c690"; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(guard.x + 13, guard.y + 12); ctx.lineTo(guard.x + 13, guard.y - 38); ctx.stroke();
+        ctx.fillStyle = "#c9a186";
+        ctx.beginPath(); ctx.arc(guard.x, guard.y - 27, 7, 0, Math.PI * 2); ctx.fill();
+      } });
     }
     // baús, chave, NPCs
     for (const c of CHESTS) {
