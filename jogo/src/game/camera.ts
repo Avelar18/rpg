@@ -7,10 +7,12 @@
 // toque duplo recentraliza atrás dele na hora, se o jogador quiser.
 
 export function angleDiff(a: number, b: number): number {
-  let d = a - b;
-  while (d > Math.PI) d -= Math.PI * 2;
-  while (d < -Math.PI) d += Math.PI * 2;
-  return d;
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return 0;
+  const tau = Math.PI * 2;
+  const delta = (a - b) % tau;
+  return Number.isFinite(delta)
+    ? ((delta + Math.PI) % tau + tau) % tau - Math.PI
+    : 0;
 }
 
 const clamp = (v: number, min: number, max: number) =>
@@ -28,12 +30,17 @@ export function stepCameraYaw(
   dt: number,
   omega: number,
 ): CameraYawState {
-  const diff = angleDiff(targetAngle, state.yaw);
-  const accel = omega * omega * diff - 2 * omega * state.vel;
-  const vel = Math.max(-4.8, Math.min(4.8, state.vel + accel * dt));
-  const yaw = state.yaw + vel * dt;
+  const safeYaw = Number.isFinite(state.yaw) ? state.yaw : 0;
+  const safeTarget = Number.isFinite(targetAngle) ? targetAngle : safeYaw;
+  const safeDt = Number.isFinite(dt) ? clamp(dt, 0, 0.05) : 0;
+  const safeOmega = Number.isFinite(omega) ? clamp(omega, 0, 12) : 0;
+  const safeVel = Number.isFinite(state.vel) ? state.vel : 0;
+  const diff = angleDiff(safeTarget, safeYaw);
+  const accel = safeOmega * safeOmega * diff - 2 * safeOmega * safeVel;
+  const vel = clamp(safeVel + accel * safeDt, -4.8, 4.8);
+  const yaw = safeYaw + vel * safeDt;
   if (Math.abs(diff) < 0.002 && Math.abs(vel) < 0.01) {
-    return { yaw: targetAngle, vel: 0 };
+    return { yaw: safeTarget, vel: 0 };
   }
   return { yaw, vel };
 }
@@ -56,11 +63,11 @@ export interface OrbitState {
 }
 
 export const ORBIT_DEFAULT_PITCH = 0.43;
-export const ORBIT_DEFAULT_DIST = 8.6;
+export const ORBIT_DEFAULT_DIST = 7.2;
 export const ORBIT_MIN_PITCH = 0.16;
 export const ORBIT_MAX_PITCH = 1.02;
-export const ORBIT_MIN_DIST = 5.2;
-export const ORBIT_MAX_DIST = 12.5;
+export const ORBIT_MIN_DIST = 4.6;
+export const ORBIT_MAX_DIST = 11.5;
 
 export function newOrbitState(yaw: number): OrbitState {
   return {
@@ -82,8 +89,9 @@ export function applyOrbitDrag(
 ): OrbitState {
   return {
     ...state,
-    yaw: state.yaw + dx * 0.0052,
-    pitch: clamp(state.pitch + dy * 0.0038, ORBIT_MIN_PITCH, ORBIT_MAX_PITCH),
+    yaw: (Number.isFinite(state.yaw) ? state.yaw : 0) + (Number.isFinite(dx) ? clamp(dx, -2000, 2000) : 0) * 0.0052,
+    pitch: clamp((Number.isFinite(state.pitch) ? state.pitch : ORBIT_DEFAULT_PITCH)
+      + (Number.isFinite(dy) ? clamp(dy, -2000, 2000) : 0) * 0.0038, ORBIT_MIN_PITCH, ORBIT_MAX_PITCH),
     idle: 0,
     vel: 0,
     recentering: false,
@@ -95,7 +103,7 @@ export function applyOrbitZoom(state: OrbitState, factor: number): OrbitState {
   if (!Number.isFinite(factor) || factor <= 0) return state;
   return {
     ...state,
-    dist: clamp(state.dist / factor, ORBIT_MIN_DIST, ORBIT_MAX_DIST),
+    dist: clamp((Number.isFinite(state.dist) ? state.dist : ORBIT_DEFAULT_DIST) / factor, ORBIT_MIN_DIST, ORBIT_MAX_DIST),
     idle: 0,
     recentering: false,
   };
@@ -119,11 +127,14 @@ export function stepOrbitCamera(
   moving: boolean,
   dt: number,
 ): OrbitState {
-  const idle = state.idle + dt;
-  const moveTime = moving ? state.moveTime + dt : Math.max(0, state.moveTime - dt * 2);
+  const safeDt = Number.isFinite(dt) ? clamp(dt, 0, 0.05) : 0;
+  const safePlayerAngle = Number.isFinite(playerAngle) ? playerAngle : state.yaw;
+  const idle = (Number.isFinite(state.idle) ? Math.max(0, state.idle) : 0) + safeDt;
+  const priorMoveTime = Number.isFinite(state.moveTime) ? Math.max(0, state.moveTime) : 0;
+  const moveTime = moving ? priorMoveTime + safeDt : Math.max(0, priorMoveTime - safeDt * 2);
   if (state.recentering) {
-    const next = stepCameraYaw({ yaw: state.yaw, vel: state.vel }, playerAngle, dt, 3.4);
-    const ease = Math.min(1, dt * 3.2);
+    const next = stepCameraYaw({ yaw: state.yaw, vel: state.vel }, safePlayerAngle, safeDt, 3.4);
+    const ease = Math.min(1, safeDt * 3.2);
     return {
       ...state,
       yaw: next.yaw,
@@ -132,13 +143,13 @@ export function stepOrbitCamera(
       dist: state.dist + (ORBIT_DEFAULT_DIST - state.dist) * ease,
       idle,
       moveTime,
-      recentering: Math.abs(angleDiff(playerAngle, next.yaw)) > 0.02,
+      recentering: Math.abs(angleDiff(safePlayerAngle, next.yaw)) > 0.02,
     };
   }
   let yaw = state.yaw;
   if (idle > 6 && moveTime > 3) {
-    const diff = angleDiff(playerAngle, yaw);
-    const maxStep = 0.09 * dt; // ~5°/s: tendência, não prisão
+    const diff = angleDiff(safePlayerAngle, yaw);
+    const maxStep = 0.09 * safeDt; // ~5°/s: tendência, não prisão
     yaw += clamp(diff, -maxStep, maxStep);
   }
   return { ...state, yaw, vel: 0, idle, moveTime };
@@ -155,13 +166,16 @@ export function cameraRelativeDirection(
   rawX: number,
   rawY: number,
 ): { x: number; y: number } {
-  const m = Math.hypot(rawX, rawY) || 1;
-  const ux = rawX / m;
-  const uy = rawY / m;
-  const fwdX = Math.cos(yaw);
-  const fwdY = Math.sin(yaw);
-  const rightX = -Math.sin(yaw);
-  const rightY = Math.cos(yaw);
+  const x = Number.isFinite(rawX) ? rawX : 0;
+  const y = Number.isFinite(rawY) ? rawY : 0;
+  const safeYaw = Number.isFinite(yaw) ? yaw : 0;
+  const m = Math.hypot(x, y) || 1;
+  const ux = x / m;
+  const uy = y / m;
+  const fwdX = Math.cos(safeYaw);
+  const fwdY = Math.sin(safeYaw);
+  const rightX = -Math.sin(safeYaw);
+  const rightY = Math.cos(safeYaw);
   return {
     x: rightX * ux + fwdX * -uy,
     y: rightY * ux + fwdY * -uy,
@@ -187,16 +201,19 @@ export function resolveAnchoredMove(
   rawY: number,
   cameraYaw: number,
 ): { anchor: InputAnchor | null; moveX: number; moveY: number } {
-  const mag = Math.min(1, Math.hypot(rawX, rawY));
-  if (mag < 0.12) return { anchor: null, moveX: 0, moveY: 0 };
-  const rawAngle = Math.atan2(rawY, rawX);
+  const x = Number.isFinite(rawX) ? rawX : 0;
+  const y = Number.isFinite(rawY) ? rawY : 0;
+  const safeYaw = Number.isFinite(cameraYaw) ? cameraYaw : 0;
+  const mag = Math.min(1, Math.hypot(x, y));
+  if (!Number.isFinite(mag) || mag < 0.12) return { anchor: null, moveX: 0, moveY: 0 };
+  const rawAngle = Math.atan2(y, x);
   let next = anchor;
   if (
     !next
     || Math.abs(angleDiff(rawAngle, next.rawAngle)) > 0.5
-    || Math.abs(angleDiff(cameraYaw, next.cameraYaw)) > 0.12
+    || Math.abs(angleDiff(safeYaw, next.cameraYaw)) > 0.12
   ) {
-    const dir = cameraRelativeDirection(cameraYaw, rawX, rawY);
+    const dir = cameraRelativeDirection(safeYaw, x, y);
     next = { rawAngle, cameraYaw, worldX: dir.x, worldY: dir.y };
   }
   return { anchor: next, moveX: next.worldX * mag, moveY: next.worldY * mag };
