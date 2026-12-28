@@ -4374,6 +4374,21 @@ export class Renderer3D {
       const distP = Math.hypot(ex - px, ez - pz);
       const visible = distP < (this.quality === 0 ? 46 : 64) || e.kind === "chefao";
       rig.root.visible = visible;
+      // Elites ganham uma assinatura visual legível no chão, sem criar
+      // meshes/luzes por quadro: o anel já existente recebe cor e pulso.
+      const eliteRing = rig.root.getObjectByName("anel-do-mob") as THREE.Mesh | undefined;
+      if (eliteRing) {
+        const ringMat = eliteRing.material as THREE.MeshBasicMaterial;
+        const eliteColor = e.affixes.includes("Vampírico") ? 0xa855f7
+          : e.affixes.includes("Explosivo") ? 0xfb923c
+          : e.affixes.includes("Espinhoso") ? 0x22c55e
+          : e.affixes.includes("Blindado") ? 0x94a3b8 : 0xf3d97b;
+        const pulse = 1 + Math.sin(t * 4.2 + e.id * 1.3) * 0.07;
+        ringMat.color.setHex(e.elite ? eliteColor : ENEMY_TINT[e.kind]);
+        ringMat.opacity = e.elite ? 0.78 + Math.sin(t * 3.2 + e.id) * 0.14 : 0.5;
+        eliteRing.rotation.z = Math.PI / 8 + (e.elite ? t * 0.42 : 0);
+        eliteRing.scale.setScalar((e.kind === "bruto" || e.kind === "golem" || e.kind === "chefao" ? 1.55 : 1.1) * (e.elite ? pulse : 1));
+      }
       if (rig.barBg && rig.barFg) {
         const showBar = visible && e.state !== "dead" && e.hp < e.maxHp && distP < 30;
         rig.barBg.visible = showBar;
