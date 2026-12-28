@@ -664,3 +664,58 @@ button:focus-visible { outline: 2px solid #f3d97b; outline-offset: 3px; }
   mix-blend-mode: normal;
 }
 .game-root .hud-layout, .game-root .game-controls { position: relative; z-index: 10; }
+
+
+/* Direção de arte revisada: leitura clara, contraste cromático e calor de cena.
+   Mantém a fantasia de Valdris, usando a legibilidade colorida de jogos de
+   cozinha cooperativos como referência, sem transformar o RPG em outro gênero. */
+:root {
+  --bg: #10131a;
+  --surface: #202630;
+  --text: #fff2d9;
+  --dim: #c0b9aa;
+  --border: #46505b;
+  --accent: #e6ad45;
+  --on-accent: #211708;
+}
+.game-root { background: #151b20; }
+.game-root .hud-panel {
+  border: 1px solid rgba(239,190,91,.72);
+  background: linear-gradient(145deg,rgba(23,31,38,.94),rgba(13,20,25,.9));
+  box-shadow: 0 10px 30px rgba(0,0,0,.38), inset 0 1px rgba(255,255,255,.09);
+  backdrop-filter: blur(7px);
+}
+.game-root .hud-meter { height: 9px; border-radius: 8px; }
+.game-root .hud-meter-label, .game-root .hud-xp-label { color: #e5dcc8; }
+.game-root .minimap {
+  border: 2px solid rgba(242,199,112,.8);
+  background: rgba(17,25,29,.94);
+}
+.btn-combat {
+  border: 1.5px solid rgba(255,235,190,.58);
+  background: radial-gradient(circle at 35% 25%,rgba(93,105,104,.82),rgba(24,34,38,.94));
+  box-shadow: 0 5px 16px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.2);
+}
+.btn-combat:active {
+  background: radial-gradient(circle at 35% 25%,rgba(225,164,65,.9),rgba(91,53,22,.96));
+}
+.valdris-menu { background:#11171b; color:#fff0d3; }
+.menu-art { filter:saturate(.96) contrast(1.04) brightness(.88); }
+.menu-vignette {
+  background:linear-gradient(90deg,rgba(9,15,18,.94) 0%,rgba(9,15,18,.68) 36%,rgba(9,15,18,.16) 70%,rgba(9,15,18,.56) 100%),linear-gradient(0deg,rgba(8,13,16,.88),transparent 52%);
+}
+.menu-panel {
+  border-color:rgba(236,185,88,.48);
+  background:linear-gradient(145deg,rgba(30,39,42,.96),rgba(13,20,23,.92));
+}
+.menu-action {
+  border-color:rgba(232,206,154,.28);
+  background:linear-gradient(110deg,rgba(54,67,64,.88),rgba(22,31,32,.9));
+}
+.menu-action-primary {
+  border-color:rgba(245,190,83,.82);
+  background:linear-gradient(110deg,rgba(111,76,30,.94),rgba(43,35,23,.94));
+}
+.menu-action-title { color:#fff1d5; }
+.menu-action-detail { color:#d1d4c9; }
+.menu-chip { color:#e5d6b7; border-color:rgba(232,199,130,.35); }
