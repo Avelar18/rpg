@@ -1535,6 +1535,22 @@ export class Game {
     if (source) this.lastHurtSource = source;
     const dmg = Math.max(1, Math.round(raw * (1 - this.stats.armor)));
     this.hp -= dmg;
+    // Afixo Vampírico: elites recuperam parte do dano real causado ao Kael.
+    // O roubo só acontece quando o golpe atravessa a janela de invulnerabilidade
+    // e a zona segura, evitando cura fantasma em ataques bloqueados.
+    const vampiric = source
+      ? this.enemies.find((enemy) => enemy.elite && enemy.affixes.includes("Vampírico")
+        && enemy.name === source && enemy.state !== "dead" && enemy.state !== "dormant")
+      : undefined;
+    if (vampiric) {
+      const healing = Math.max(1, Math.round(dmg * 0.45));
+      const restored = Math.min(healing, vampiric.maxHp - vampiric.hp);
+      if (restored > 0) {
+        vampiric.hp += restored;
+        this.floater(vampiric.x, vampiric.y - vampiric.radius - 34, `+${restored} dreno`, "#c084fc", 14);
+        this.burst(vampiric.x, vampiric.y, 7, "#a855f7", 150);
+      }
+    }
     this.iframes = 0.55;
     this.hurtFlash = 0.35;
     this.hitStop = Math.max(this.hitStop, 0.04);
