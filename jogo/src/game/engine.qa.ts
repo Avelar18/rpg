@@ -359,6 +359,21 @@ export function runEngineQaSuite(): QaReport {
     return "6 tipos de arma com ataque/especial próprios; cajado projétil; adaga teleporte";
   });
 
+  check("Diversão: emboscada na saída da vila, aggro em bando, especial a 40", () => {
+    const ambush = ENEMY_SPAWNS.filter((sp) => sp.x > 1400 && sp.x < 1700 && sp.y > 1850 && sp.y < 2300);
+    assert(ambush.length >= 3, `emboscada fraca: ${ambush.length} mobs`);
+    assert(ambush.every((sp) => !isSafeZone(sp.x, sp.y)), "emboscada dentro da safe zone");
+    const save = newSave();
+    save.x = 1450; save.y = 2060; // fora da safe, colado na emboscada
+    const game = new Game(save, () => {});
+    for (let i = 0; i < 90; i++) game.update(1 / 60);
+    const chasing = game.enemies.filter((e) => e.state === "chase" || e.state === "windup").length;
+    assert(chasing >= 2, `bando não reagiu: ${chasing} perseguindo`);
+    game.energy = 40;
+    assert(game.snapshot().specialReady, "especial não libera com 40 de energia");
+    return `emboscada com ${ambush.length} mobs fora da safe; ${chasing} perseguindo em bando; especial a 40`;
+  });
+
   const failures = checks.filter((item) => !item.passed).length;
   return { passed: failures === 0, total: checks.length, failures, checks };
 }

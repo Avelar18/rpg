@@ -293,11 +293,11 @@ export function computeStats(save: SaveState): Stats {
   return {
     maxHp: Math.round(maxHp),
     damage,
-    speed: 248 * Math.pow(1.1, get("velocidade")),
-    dashCooldown: 1.15 * Math.pow(0.72, get("dash")),
+    speed: 292 * Math.pow(1.1, get("velocidade")),
+    dashCooldown: 0.85 * Math.pow(0.72, get("dash")),
     specialDamage: 46 * Math.pow(1.35, get("especial")) * (damage / 17) * weapon.specialMult,
     critChance: 0.05 + gearCrit / 100 + weapon.critBonus + get("critico") * 0.13 + (save.choices.prisioneiro === "deixar" ? 0.1 : 0),
-    energyRegen: 9 + get("energia") * 6,
+    energyRegen: 13 + get("energia") * 6,
     potionHeal: 55 + get("pocao") * 30,
     armor,
     comboWindow: 2.6 + get("combo") * 1.2,
@@ -326,6 +326,13 @@ export const INTRO_PAGES: StoryPage[] = [
   {
     speaker: "Kael",
     text: "Minha irmã Liora entregou a dela. Agora ela dorme sem acordar, e a sombra dela serve ao Arauto. Dizem que o Coração de Cinzas, guardado no altar da catedral, pode devolver o que o Eclipse roubou.",
+  },
+  {
+    text: "Kael desperta na praça da vila em ruínas com o sino rachado tocando sozinho. Moradores atravessam a névoa, guardas vigiam o portão — e, lá fora, cultistas do Eclipse já rondam a saída leste.",
+  },
+  {
+    speaker: "Kael",
+    text: "Marta ainda vive. Se alguém sabe o caminho da Chave de Osso, é a ferreira. Primeiro ela. Depois, o cemitério. Depois, Malachar.",
   },
   {
     text: "Antes da estrada, um altar esquecido da Aurora. A chama ainda respira — fraca, teimosa. Kael se ajoelha. O que ele oferece?",

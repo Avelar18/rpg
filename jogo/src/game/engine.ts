@@ -164,15 +164,15 @@ const ENEMY_BASE: Record<
   // Malachar em ~12 s de spam no nível 1. Vida/dano sobem para o combo
   // inteiro importar e o chefão exigir esquiva, sem virar esponja no
   // nível esperado (3-5, com a lâmina da Marta).
-  cultista: { hp: 88, speed: 152, damage: 14, xp: 22, gold: 11, radius: 20 },
-  arqueiro: { hp: 62, speed: 132, damage: 13, xp: 26, gold: 14, radius: 19 },
-  bruto: { hp: 300, speed: 86, damage: 30, xp: 70, gold: 52, radius: 34 },
-  chefao: { hp: 1650, speed: 132, damage: 26, xp: 260, gold: 340, radius: 44 },
-  necromante: { hp: 88, speed: 118, damage: 17, xp: 38, gold: 24, radius: 20 },
-  cavaleiro: { hp: 185, speed: 128, damage: 22, xp: 48, gold: 34, radius: 24 },
-  espectro: { hp: 58, speed: 205, damage: 15, xp: 34, gold: 18, radius: 18 },
-  golem: { hp: 420, speed: 68, damage: 36, xp: 85, gold: 68, radius: 38 },
-  cacador: { hp: 72, speed: 168, damage: 16, xp: 36, gold: 22, radius: 19 },
+  cultista: { hp: 88, speed: 196, damage: 14, xp: 22, gold: 11, radius: 20 },
+  arqueiro: { hp: 62, speed: 158, damage: 13, xp: 26, gold: 14, radius: 19 },
+  bruto: { hp: 300, speed: 104, damage: 30, xp: 70, gold: 52, radius: 34 },
+  chefao: { hp: 1650, speed: 152, damage: 26, xp: 260, gold: 340, radius: 44 },
+  necromante: { hp: 88, speed: 142, damage: 17, xp: 38, gold: 24, radius: 20 },
+  cavaleiro: { hp: 185, speed: 156, damage: 22, xp: 48, gold: 34, radius: 24 },
+  espectro: { hp: 58, speed: 248, damage: 15, xp: 34, gold: 18, radius: 18 },
+  golem: { hp: 420, speed: 84, damage: 36, xp: 85, gold: 68, radius: 38 },
+  cacador: { hp: 72, speed: 198, damage: 16, xp: 36, gold: 22, radius: 19 },
 };
 
 function dist(ax: number, ay: number, bx: number, by: number) {
@@ -680,7 +680,10 @@ export class Game {
 
   /** Chamado pelo App ao concluir diálogos com escolha. */
   afterMarta() {
-    if (this.save.stage === "falar-marta") this.setStage(this.save.hasKey ? "floresta" : "chave");
+    if (this.save.stage === "falar-marta") {
+      this.setStage(this.save.hasKey ? "floresta" : "chave");
+      this.onEvent({ type: "toast", text: "Saia pelo portão leste: cultistas guardam a estrada. Mate, pegue o loot que cair e equipe no inventário." });
+    }
   }
   afterPrisioneiro(libertou: boolean) {
     if (libertou) {
@@ -749,7 +752,7 @@ export class Game {
       y: this.py,
       region: this.regionName,
       bossHp: b && b.state !== "dormant" ? Math.max(0, b.hp / b.maxHp) : null,
-      specialReady: this.energy >= 50,
+      specialReady: this.energy >= 40,
       dashReady: this.dashCd <= 0,
       hasKey: this.save.hasKey,
       kills: this.save.kills,
@@ -895,9 +898,9 @@ export class Game {
     // Ataque especial: muda com o tipo de arma equipada.
     if (this.queuedSpecial) {
       this.queuedSpecial = false;
-      if (this.energy >= 50 && this.specialTimer <= 0) {
+      if (this.energy >= 40 && this.specialTimer <= 0) {
         const w = s.weapon;
-        this.energy -= 50;
+        this.energy -= 40;
         this.specialDuration = w.kind === "adaga" ? 0.32 : w.kind === "machado" || w.kind === "martelo" ? 0.62 : 0.48;
         this.specialTimer = this.specialDuration;
         this.swingTimer = 0;
@@ -1182,7 +1185,7 @@ export class Game {
     e.flash = 0.18;
     this.combo += 1;
     this.comboTimer = this.stats.comboWindow;
-    this.energy = clamp(this.energy + 4, 0, 100);
+    this.energy = clamp(this.energy + 7, 0, 100);
     if (this.combo === 10 || this.combo === 25 || this.combo === 50) {
       this.floater(this.px, this.py - 78, `Combo x${this.combo}!`, "#f3d97b", 24);
       this.ring(this.px, this.py, "#f3d97b");
@@ -1194,11 +1197,11 @@ export class Game {
     e.ky += Math.sin(angle) * kb * 1.9;
     // Peso do golpe: hit-stop curto + tremor leve no crítico/finalizador.
     const finisher = knock >= 300;
-    this.hitStop = Math.max(this.hitStop, crit ? 0.055 : finisher ? 0.04 : 0.022);
-    if (crit || finisher) this.shake = Math.max(this.shake, crit ? 4.5 : 3.5);
+    this.hitStop = Math.max(this.hitStop, crit ? 0.085 : finisher ? 0.06 : 0.035);
+    if (crit || finisher) this.shake = Math.max(this.shake, crit ? 6.5 : 5);
     this.impacts.push({ x: e.x, y: e.y, crit, kill: e.hp <= 0, life: 0.32 });
     if (this.impacts.length > 14) this.impacts.shift();
-    this.floater(e.x + (this.random() - 0.5) * 24, e.y - e.radius - 14, crit ? `${dmg}!` : `${dmg}`, crit ? "#fbbf24" : "#f5f0e1", crit ? 26 : 17);
+    this.floater(e.x + (this.random() - 0.5) * 24, e.y - e.radius - 14, crit ? `${dmg}!` : `${dmg}`, crit ? "#fbbf24" : "#f5f0e1", crit ? 32 : 21);
     // Sangue e faíscas em cone na direção do golpe (leitura do impacto).
     this.spray(e.x, e.y, angle, crit ? 18 : 10, "#b91c1c", 300, 0.85);
     this.spray(e.x, e.y - 12, angle, crit ? 12 : 6, "#ffe9a8", 430, 0.55);
@@ -1211,9 +1214,10 @@ export class Game {
   private killEnemy(e: Enemy) {
     e.state = "dead";
     e.timer = 0.6;
-    this.hitStop = Math.max(this.hitStop, e.kind === "chefao" ? 0.12 : 0.065);
+    this.hitStop = Math.max(this.hitStop, e.kind === "chefao" ? 0.16 : 0.09);
     this.shake = Math.max(this.shake, e.kind === "chefao" ? 14 : 5);
     this.save.kills += 1;
+    this.energy = clamp(this.energy + 14, 0, 100);
     this.burst(e.x, e.y, e.kind === "chefao" ? 90 : 30, e.kind === "chefao" ? "#a78bfa" : "#7f1d1d", 300);
     this.burst(e.x, e.y, 18, "#9aa3b8", 140);
     this.onEvent({ type: "sound", name: "die" });
@@ -1237,7 +1241,7 @@ export class Game {
     }
     // Drop de equipamento: a progressão agora vem das peças dos mobs.
     const dropChance = e.kind === "chefao" || e.kind === "bruto" || e.kind === "golem" ? 1
-      : e.kind === "cavaleiro" || e.kind === "necromante" ? 0.55 : 0.38;
+      : e.kind === "cavaleiro" || e.kind === "necromante" ? 0.72 : 0.52;
     if (this.random() < dropChance) {
       const item = rollItem(() => this.random(), e.level,
         e.kind === "chefao" ? (this.random() < 0.35 ? "lendario" : "epico") : undefined);
@@ -1333,7 +1337,7 @@ export class Game {
         continue;
       }
       const dPlayer = dist(e.x, e.y, this.px, this.py);
-      const aggroRange = e.kind === "chefao" ? 520 : e.kind === "arqueiro" || e.kind === "cacador" || e.kind === "necromante" ? 450 : e.kind === "espectro" ? 420 : 360;
+      const aggroRange = e.kind === "chefao" ? 620 : e.kind === "arqueiro" || e.kind === "cacador" || e.kind === "necromante" ? 540 : e.kind === "espectro" ? 520 : 470;
       // Zona segura: mob nunca fica dentro da cidade. Se um empurrão ou
       // patrulha o colocar lá dentro, ele é devolvido para a borda e
       // desiste da perseguição.
@@ -1406,7 +1410,13 @@ export class Game {
         e.x += Math.cos(e.angle) * patrolSpeed * dt;
         e.y += Math.sin(e.angle) * patrolSpeed * dt;
         e.walkPhase += dt * 4;
-        if (dPlayer < aggroRange && !this.playerInSafeZone()) e.state = "chase";
+        if (dPlayer < aggroRange && !this.playerInSafeZone()) {
+          e.state = "chase";
+          for (const ally of this.enemies) {
+            if (ally !== e && (ally.state === "idle" || ally.state === "return")
+              && dist(ally.x, ally.y, e.x, e.y) < 340) ally.state = "chase";
+          }
+        }
       } else if (e.state === "return") {
         const dHome = dist(e.x, e.y, e.homeX, e.homeY);
         e.angle = Math.atan2(e.homeY - e.y, e.homeX - e.x);
@@ -1428,7 +1438,7 @@ export class Game {
         if (e.timer <= 0) e.state = "chase";
       } else if (e.state === "chase") {
         // desistir se o jogador fugiu para muito longe do posto
-        if (e.kind !== "chefao" && dPlayer > 780 && dist(e.x, e.y, e.homeX, e.homeY) > 520) {
+        if (e.kind !== "chefao" && dPlayer > 980 && dist(e.x, e.y, e.homeX, e.homeY) > 700) {
           e.state = "return";
           continue;
         }
@@ -1739,7 +1749,7 @@ export class Game {
     for (const d of this.drops) {
       d.life -= dt;
       const dd = dist(d.x, d.y, this.px, this.py);
-      const magnetRange = d.kind === "item" ? 170 : 250;
+      const magnetRange = d.kind === "item" ? 240 : 320;
       if (dd < magnetRange) {
         const a = Math.atan2(this.py - d.y, this.px - d.x);
         d.vx += Math.cos(a) * 1900 * dt;

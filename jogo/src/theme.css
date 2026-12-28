@@ -633,3 +633,26 @@ button:focus-visible { outline: 2px solid #f3d97b; outline-offset: 3px; }
 .inventory-item-main { gap: 5px; }
 
 .btn-combat svg.special-glyph { color:#c4a5ff; }
+.hud-objective-nav { margin-top:3px; font:700 12px var(--font-title); color:#f3d97b; letter-spacing:.06em; }
+
+/* Horizontal: HUD enxuto nas bordas, centro livre para o personagem. */
+@media (orientation:landscape) and (max-height:540px) {
+  .hud-layout { padding-top:5px; }
+  .hud-panel { width:min(252px,40vw); padding:5px 8px 4px; }
+  .hud-level { width:26px; height:30px; flex-basis:26px; }
+  .hud-level strong { font-size:12px; }
+  .hud-meter { height:5px; }
+  .hud-resources { gap:6px; margin-top:3px; padding-top:3px; }
+  .hud-resources .hud-stat { font-size:8px; }
+  .game-root .minimap { width:84px; height:60px; }
+  .hud-region { max-width:84px; font-size:6px; }
+  .hud-objective-compact { width:96px; max-width:96px; padding:4px 6px 5px; }
+  .hud-objective-title { font-size:9px; -webkit-line-clamp:2; }
+  .hud-objective-hint { display:none; }
+  .hud-objective-nav { font-size:10px; }
+  .inventory-trigger { min-height:20px; padding:2px 5px; font-size:7px; }
+  .game-controls { transform:scale(.82); transform-origin:bottom center; }
+}
+
+.pb-safe { padding-bottom: env(safe-area-inset-bottom); }
+.pt-safe { padding-top: env(safe-area-inset-top); }

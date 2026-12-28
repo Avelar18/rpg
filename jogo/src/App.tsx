@@ -273,7 +273,9 @@ export function App() {
         save.stage = "falar-marta";
         persist(save);
         startGame(save);
-        showToast("Objetivo: fale com Marta, a ferreira, na vila. Siga o marcador dourado.");
+        showToast("Você desperta na praça. Mova com o joystick e siga a seta dourada até Marta, a ferreira.");
+        window.setTimeout(() => showToast("A vila é zona segura: aqui nenhum mob te alcança. A luta começa na saída leste."), 6500);
+        window.setTimeout(() => showToast("No combate: ATACAR corta, ESQUIVA desvia, ESPECIAL solta o golpe da arma quando a energia enche."), 13500);
       },
     });
   }, [persist, startGame, showToast]);
@@ -769,6 +771,7 @@ export function App() {
   return (
     <div className="font-body fixed inset-0 overflow-hidden bg-[var(--bg)] text-[var(--text)] select-none">
       
+      
 
       {screen === "menu" && (
         <div className="valdris-menu absolute inset-0 overflow-hidden">
@@ -913,6 +916,12 @@ export function App() {
                   <div className="hud-objective hud-objective-compact">
                     <span className="hud-objective-kicker">MISSÃO</span>
                     <p className="hud-objective-title">{objective.title}</p>
+                    {objective.marker && snap && Math.hypot(objective.marker.x - snap.x, objective.marker.y - snap.y) > 160 && (
+                      <p className="hud-objective-nav">
+                        <span aria-hidden="true" style={{ display: "inline-block", transform: `rotate(${Math.atan2(objective.marker.y - snap.y, objective.marker.x - snap.x)}rad)` }}>➤</span>
+                        {" "}{Math.round(Math.hypot(objective.marker.x - snap.x, objective.marker.y - snap.y) / 40)} m
+                      </p>
+                    )}
                     {objective.hint && <p className="hud-objective-hint">{objective.hint}</p>}
                   </div>
                 )}
@@ -927,6 +936,13 @@ export function App() {
               </div>
             )}
           </div>
+          )}
+
+          {snap && snap.combo >= 5 && rendererUi !== "loading" && (
+            <div className="pointer-events-none absolute right-4 top-[38%] text-right" aria-hidden="true">
+              <p className="font-display text-4xl text-[#f3d97b] drop-shadow-[0_3px_12px_rgba(0,0,0,0.95)]">{snap.combo}×</p>
+              <p className="font-title text-[10px] tracking-[.3em] text-[#e8dcc0] drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]">COMBO</p>
+            </div>
           )}
 
           {/* banner de região */}
@@ -975,7 +991,7 @@ export function App() {
               <div
                 role="application"
                 aria-label="Joystick de movimento"
-                className="pointer-events-auto relative h-36 w-36 shrink-0 touch-none sm:h-40 sm:w-40"
+                className="pointer-events-auto relative h-28 w-28 shrink-0 touch-none sm:h-32 sm:w-32"
                 onPointerDown={joyStart}
                 onPointerMove={joyMove}
                 onPointerUp={joyEnd}
@@ -984,7 +1000,7 @@ export function App() {
                 <div className="joystick-base absolute inset-3 rounded-full" />
                 <div className="joystick-ring absolute inset-0 rounded-full" aria-hidden="true" />
                 <div
-                  className="joystick-knob absolute flex h-16 w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full text-xl"
+                  className="joystick-knob absolute flex h-13 w-13 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full text-xl"
                   style={
                     joyKnob
                       ? { left: joyKnob.x, top: joyKnob.y }
@@ -1000,7 +1016,7 @@ export function App() {
                   <button
                     type="button"
                     aria-label="Usar poção de cura"
-                    className="btn-combat h-14 w-14 text-lg"
+                    className="btn-combat h-12 w-12 text-base"
                     onPointerDown={(e) => {
                       e.preventDefault();
                       gameRef.current?.queuePotion();
@@ -1021,7 +1037,7 @@ export function App() {
                 <button
                   type="button"
                   aria-label="Dash (esquiva rápida)"
-                  className={`btn-combat h-16 w-16 text-2xl ${snap && !snap.dashReady ? "opacity-45" : ""}`}
+                  className={`btn-combat h-14 w-14 text-xl ${snap && !snap.dashReady ? "opacity-45" : ""}`}
                   onPointerDown={(e) => {
                     e.preventDefault();
                     gameRef.current?.queueDash();
@@ -1034,7 +1050,7 @@ export function App() {
                   <button
                     type="button"
                     aria-label={`Ataque especial ${snap?.specialName ?? "Giro do Eclipse"}`}
-                    className={`btn-combat h-16 w-16 text-2xl ${snap?.specialReady ? "special-ready" : "opacity-70"}`}
+                    className={`btn-combat h-14 w-14 text-xl ${snap?.specialReady ? "special-ready" : "opacity-70"}`}
                     onPointerDown={(e) => {
                       e.preventDefault();
                       gameRef.current?.queueSpecial();
@@ -1047,7 +1063,7 @@ export function App() {
                   <button
                     type="button"
                     aria-label={`Atacar — ${snap?.attackName ?? "Cortes do Exílio"}`}
-                    className="btn-combat h-24 w-24 text-4xl"
+                    className="btn-combat h-20 w-20 text-3xl"
                     onPointerDown={(e) => {
                       e.preventDefault();
                       gameRef.current?.queueAttack();

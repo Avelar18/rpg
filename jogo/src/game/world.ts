@@ -18,16 +18,16 @@ export interface Region {
 }
 
 export const REGIONS: Region[] = [
-  { id: "floresta", name: "Floresta Morta", x: 0, y: 0, w: 2000, h: 1400, ground: "#2b3d2c", groundAlt: "#223326" },
-  { id: "catedral", name: "Catedral do Eclipse", x: 2000, y: 0, w: 1600, h: 1400, ground: "#2e3444", groundAlt: "#252b38" },
-  { id: "vila", name: "Vila em Ruínas", x: 0, y: 1400, w: 1700, h: 1200, ground: "#3a3d3a", groundAlt: "#30332f" },
-  { id: "cemiterio", name: "Cemitério dos Sem-Nome", x: 1700, y: 1400, w: 1900, h: 1200, ground: "#2c3a36", groundAlt: "#24312d" },
-  { id: "charco", name: "Charco das Lamentações", x: 3600, y: 0, w: 800, h: 3200, ground: "#2a4038", groundAlt: "#21332d" },
-  { id: "planalto", name: "Planalto dos Exilados", x: 0, y: 2600, w: 3600, h: 600, ground: "#453d33", groundAlt: "#38312a" },
-  { id: "coroa-boreal", name: "Coroa Boreal", x: 4400, y: 0, w: 5440, h: 1800, ground: "#4a5a68", groundAlt: "#3d4c5a" },
-  { id: "ermos-leste", name: "Ermos do Leste", x: 4400, y: 1800, w: 5440, h: 1400, ground: "#4a4034", groundAlt: "#3d352b" },
-  { id: "costa-cinzas", name: "Costa das Cinzas", x: 0, y: 3200, w: 4400, h: 3955, ground: "#3b454e", groundAlt: "#303a42" },
-  { id: "terras-crepusculo", name: "Terras do Crepúsculo", x: 4400, y: 3200, w: 5440, h: 3955, ground: "#40384e", groundAlt: "#342e42" },
+  { id: "floresta", name: "Floresta Morta", x: 0, y: 0, w: 2000, h: 1400, ground: "#27402a", groundAlt: "#1c2f20" },
+  { id: "catedral", name: "Catedral do Eclipse", x: 2000, y: 0, w: 1600, h: 1400, ground: "#2b3350", groundAlt: "#20263c" },
+  { id: "vila", name: "Vila em Ruínas", x: 0, y: 1400, w: 1700, h: 1200, ground: "#3d4034", groundAlt: "#2e3128" },
+  { id: "cemiterio", name: "Cemitério dos Sem-Nome", x: 1700, y: 1400, w: 1900, h: 1200, ground: "#273d33", groundAlt: "#1d2f28" },
+  { id: "charco", name: "Charco das Lamentações", x: 3600, y: 0, w: 800, h: 3200, ground: "#23473a", groundAlt: "#1a362c" },
+  { id: "planalto", name: "Planalto dos Exilados", x: 0, y: 2600, w: 3600, h: 600, ground: "#4d3f2c", groundAlt: "#3a2f21" },
+  { id: "coroa-boreal", name: "Coroa Boreal", x: 4400, y: 0, w: 5440, h: 1800, ground: "#46586e", groundAlt: "#37485c" },
+  { id: "ermos-leste", name: "Ermos do Leste", x: 4400, y: 1800, w: 5440, h: 1400, ground: "#52402c", groundAlt: "#40311f" },
+  { id: "costa-cinzas", name: "Costa das Cinzas", x: 0, y: 3200, w: 4400, h: 3955, ground: "#37434f", groundAlt: "#2b353f" },
+  { id: "terras-crepusculo", name: "Terras do Crepúsculo", x: 4400, y: 3200, w: 5440, h: 3955, ground: "#443858", groundAlt: "#352b47" },
 ];
 
 // Poças grandes em pontos-chave: superfície lisa (rugosidade ~0) que espelha
@@ -782,6 +782,11 @@ export const ENEMY_SPAWNS: EnemySpawn[] = [
   { kind: "espectro", x: 120, y: 1510, power: 0.8 },
   { kind: "cultista", x: 1420, y: 2320, power: 0.9 },
   { kind: "arqueiro", x: 1350, y: 2000, power: 0.9 },
+  // Emboscada na saída leste da vila: a primeira luta acontece a poucos
+  // passos do portão, não depois de uma caminhada vazia.
+  { kind: "cultista", x: 1500, y: 2060, power: 0.8 },
+  { kind: "cultista", x: 1590, y: 2190, power: 0.85 },
+  { kind: "espectro", x: 1540, y: 1930, power: 0.8 },
   // Estrada sul
   { kind: "cultista", x: 1650, y: 1980, power: 1 },
   { kind: "cultista", x: 1750, y: 2140, power: 1 },
