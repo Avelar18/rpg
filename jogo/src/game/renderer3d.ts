@@ -1,4 +1,5 @@
-// Apresentação 3D de "Cinzas de Valdris" (Three.js + modelos GLB aprovados).
+// Apresentação 3D de "Cinzas de Valdris" (Three.js; personagens angulares
+// procedurais de characters.ts, cenário com GLBs do ambiente).
 // A lógica continua 100% no motor (engine.ts): aqui só desenhamos o estado —
 // mundo aberto com dez zonas, animação procedural por rotação dos nós
 // nomeados, iluminação de eclipse com sombras, névoa, cinzas e tochas.
@@ -14,7 +15,9 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import type { Enemy, Game } from "./engine";
-import { OBJECTIVES, RARITY_COLOR } from "./data";
+import { OBJECTIVES, RARITY_COLOR, type WeaponKind } from "./data";
+import { buildCharacter, type CharacterKind, type CharacterRig } from "./characters";
+import { stepCameraYaw } from "./camera";
 import { buildGothicStructures } from "./structures";
 import {
   CHESTS,
@@ -39,13 +42,6 @@ import {
   type EnterableHouse,
 } from "./world";
 
-import kaelUrl from "../../../modelos3d/personagens/kael.glb";
-import martaUrl from "../../../modelos3d/personagens/marta.glb";
-import prisioneiroUrl from "../../../modelos3d/personagens/prisioneiro.glb";
-import esqueletoUrl from "../../../modelos3d/inimigos/esqueleto-guerreiro.glb";
-import cultistaUrl from "../../../modelos3d/inimigos/cultista-do-eclipse.glb";
-import brutoUrl from "../../../modelos3d/inimigos/bruto-corrompido.glb";
-import malacharUrl from "../../../modelos3d/inimigos/malachar-arauto-do-eclipse.glb";
 import casaUrl from "../../../modelos3d/ambientes/casa_ruinas.glb";
 import portaoUrl from "../../../modelos3d/ambientes/portao_catedral.glb";
 import fachadaUrl from "../../../modelos3d/ambientes/fachada_gotica.glb";
@@ -86,9 +82,9 @@ export const TEXTURE_URLS = {
 } as const;
 export type TextureName = keyof typeof TEXTURE_URLS;
 
+// Só o cenário usa GLB; todos os personagens são procedurais (characters.ts).
 const MODEL_URLS = [
-  kaelUrl, martaUrl, prisioneiroUrl, esqueletoUrl, cultistaUrl, brutoUrl,
-  malacharUrl, casaUrl, portaoUrl, fachadaUrl, lapideRedondaUrl, lapideCruzUrl,
+  casaUrl, portaoUrl, fachadaUrl, lapideRedondaUrl, lapideCruzUrl,
   lapideObeliscoUrl, mausoleuUrl, tochaUrl,
   bauUrl, altarUrl, rochasUrl,
 ];
@@ -170,27 +166,10 @@ function slashRibbonMaterial(core: number, edge: number): THREE.ShaderMaterial {
   });
 }
 
-interface Rig {
-  root: THREE.Group;
-  hips?: THREE.Object3D;
-  torso?: THREE.Object3D;
-  head?: THREE.Object3D;
-  cape?: THREE.Object3D;
-  armR?: THREE.Object3D;
-  foreR?: THREE.Object3D;
-  armL?: THREE.Object3D;
-  foreL?: THREE.Object3D;
-  legR?: THREE.Object3D;
-  shinR?: THREE.Object3D;
-  legL?: THREE.Object3D;
-  shinL?: THREE.Object3D;
-  base: Map<THREE.Object3D, THREE.Euler>;
-  mats: THREE.MeshStandardMaterial[];
+interface Rig extends CharacterRig {
   barBg?: THREE.Sprite;
   barFg?: THREE.Sprite;
   levelSprite?: THREE.Sprite;
-  deadT: number;
-  seen: boolean;
 }
 
 interface Placement {
@@ -202,31 +181,21 @@ interface Placement {
   sz: number;
 }
 
-const ENEMY_MODEL: Record<Enemy["kind"], string> = {
-  cultista: "cultista",
-  arqueiro: "esqueleto",
-  bruto: "bruto",
-  chefao: "malachar",
-  necromante: "cultista",
-  cavaleiro: "esqueleto",
-  espectro: "cultista",
-  golem: "bruto",
-  cacador: "esqueleto",
-};
+// Altura da barra/nível e escala do boneco angular (base ~1,86 m).
 const ENEMY_HEIGHT: Record<Enemy["kind"], number> = {
-  cultista: 2.1,
-  arqueiro: 2.1,
-  bruto: 2.9,
-  chefao: 3.9,
-  necromante: 2.35,
-  cavaleiro: 2.45,
-  espectro: 2.0,
-  golem: 3.35,
-  cacador: 2.05,
+  cultista: 2.05,
+  arqueiro: 2.05,
+  bruto: 2.65,
+  chefao: 3.55,
+  necromante: 2.2,
+  cavaleiro: 2.25,
+  espectro: 1.95,
+  golem: 3.0,
+  cacador: 2.0,
 };
 const ENEMY_SCALE: Record<Enemy["kind"], number> = {
-  cultista: 1.07, arqueiro: 1.07, bruto: 1.05, chefao: 1,
-  necromante: 1.08, cavaleiro: 1.16, espectro: 0.94, golem: 1.22, cacador: 0.96,
+  cultista: 1.0, arqueiro: 1.0, bruto: 1.32, chefao: 1.78,
+  necromante: 1.08, cavaleiro: 1.1, espectro: 0.96, golem: 1.5, cacador: 0.97,
 };
 const ENEMY_TINT: Record<Enemy["kind"], number> = {
   cultista: 0x7c3aed, arqueiro: 0xd6c9a8, bruto: 0xdc2626, chefao: 0xa78bfa,
@@ -257,11 +226,7 @@ export class Renderer3D {
   private cage: THREE.Group | null = null;
   private enemyRigs = new Map<number, Rig>();
   private textureImages = new Map<TextureName, HTMLImageElement>();
-  private cityFigures: {
-    root: THREE.Group; cloakMat: THREE.MeshStandardMaterial;
-    armL: THREE.Group; armR: THREE.Group; guardGear: THREE.Group;
-    satchel: THREE.Group; body: THREE.Group;
-  }[] = [];
+  private cityFigures: Rig[] = [];
   private chests = new Map<string, { group: THREE.Group; glow: THREE.Sprite; openT: number }>();
   private gateBars: THREE.Mesh | null = null;
   private gateT = 0;
@@ -322,6 +287,14 @@ export class Renderer3D {
   }[] = [];
   private interiorLight: THREE.PointLight | null = null;
   private camInterior = 0;
+  // Câmera atrás do personagem: yaw (direção de visão no mapa) perseguindo
+  // a direção do Kael com mola amortecida — ele fica sempre de costas e o
+  // mapa à frente dele é o que se vê. Sem salto, sem enjoo.
+  private camYaw = -Math.PI / 2;
+  private camYawVel = 0;
+  private camYawInit = false;
+  private lastPlayerAngle = -Math.PI / 2;
+  private skyDome: THREE.Mesh | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     let software = false;
@@ -697,9 +670,7 @@ export class Renderer3D {
     await this.loadTextureImages();
     const loader = new GLTFLoader();
     const urls: Record<string, string> = {
-      kael: kaelUrl, marta: martaUrl, prisioneiro: prisioneiroUrl,
-      esqueleto: esqueletoUrl, cultista: cultistaUrl, bruto: brutoUrl,
-      malachar: malacharUrl, casa: casaUrl, portao: portaoUrl,
+      casa: casaUrl, portao: portaoUrl,
       fachada: fachadaUrl, lapideRedonda: lapideRedondaUrl,
       lapideCruz: lapideCruzUrl, lapideObelisco: lapideObeliscoUrl,
       mausoleu: mausoleuUrl, tocha: tochaUrl, bau: bauUrl, altar: altarUrl,
@@ -707,7 +678,7 @@ export class Renderer3D {
     };
     const total = Object.keys(urls).length;
     let loaded = 0;
-    onProgress?.(`Carregando modelos 3D… 0/${total}`);
+    onProgress?.(`Carregando o cenário 3D… 0/${total}`);
     const entries = Object.entries(urls);
     // Lotes pequenos: 21 GLBs de uma vez saturam rede/memória no celular e
     // competem com a pintura da tela de carregamento.
@@ -715,7 +686,7 @@ export class Renderer3D {
       await Promise.all(entries.slice(start, start + 4).map(async ([name, url]) => {
         const gltf = await loader.loadAsync(url);
         loaded += 1;
-        onProgress?.(`Carregando modelos 3D… ${loaded}/${total}`);
+        onProgress?.(`Carregando o cenário 3D… ${loaded}/${total}`);
         const scene = gltf.scene as THREE.Group;
         scene.traverse((o) => {
           if (o instanceof THREE.Mesh) {
@@ -810,6 +781,11 @@ export class Renderer3D {
     this.renderer.forceContextLoss();
   }
 
+  /** Direção de visão da câmera no mapa (rad): o joystick é relativo a ela. */
+  getCameraYaw(): number {
+    return this.camYaw;
+  }
+
   getDiagnostics() {
     const info = this.renderer.info;
     return {
@@ -833,6 +809,14 @@ export class Renderer3D {
       memory: {
         geometries: info.memory.geometries,
         textures: info.memory.textures,
+      },
+      camera: {
+        yaw: Number(this.camYaw.toFixed(3)),
+        playerAngle: Number(this.lastPlayerAngle.toFixed(3)),
+        behindDiffDeg: Number((Math.abs(Math.atan2(
+          Math.sin(this.lastPlayerAngle - this.camYaw),
+          Math.cos(this.lastPlayerAngle - this.camYaw),
+        )) * 180 / Math.PI).toFixed(1)),
       },
       shadowMapSize: this.sun.shadow.mapSize.x,
       postProcessing: this.composer ? ["RenderPass", "UnrealBloomPass", "OutputPass"] : ["DirectRender"],
@@ -894,12 +878,13 @@ export class Renderer3D {
     });
     const sky = new THREE.Mesh(new THREE.SphereGeometry(320, 24, 16), skyMat);
     sky.frustumCulled = false;
+    this.skyDome = sky;
     this.scene.add(sky);
 
     // Eclipse: disco negro + coroa dourada/violeta, sempre a noroeste.
     const group = new THREE.Group();
     const disc = new THREE.Mesh(
-      new THREE.CircleGeometry(17, 48),
+      new THREE.CircleGeometry(7, 48),
       new THREE.MeshBasicMaterial({ color: 0x020208, fog: false }),
     );
     const coronaTex = (() => {
@@ -918,7 +903,7 @@ export class Renderer3D {
     const corona = new THREE.Sprite(
       new THREE.SpriteMaterial({ map: coronaTex, transparent: true, depthWrite: false, fog: false }),
     );
-    corona.scale.setScalar(95);
+    corona.scale.setScalar(34);
     group.add(corona, disc);
     this.eclipse = group;
     this.scene.add(group);
@@ -2898,59 +2883,16 @@ export class Renderer3D {
     return bars;
   }
 
-  // ---- atores (rig procedural por nós nomeados) ----------------------------
-  private makeRig(modelName: string, cloneMats: boolean): Rig {
-    const model = this.models.get(modelName) as THREE.Group;
-    const root = model.clone(true) as THREE.Group;
-    const mats: THREE.MeshStandardMaterial[] = [];
-    root.traverse((o) => {
-      if (o instanceof THREE.Mesh) {
-        o.castShadow = true;
-        o.receiveShadow = false;
-        if (cloneMats) {
-          o.material = (o.material as THREE.MeshStandardMaterial).clone();
-        }
-        const m = o.material as THREE.MeshStandardMaterial;
-        if (m instanceof THREE.MeshStandardMaterial && !mats.includes(m)) mats.push(m);
-      }
-    });
-    const find = (...names: string[]) => {
-      for (const n of names) {
-        const o = root.getObjectByName(n);
-        if (o) return o;
-      }
-      return undefined;
-    };
-    const rig: Rig = {
-      root,
-      hips: find("quadril"),
-      torso: find("torso", "tronco"),
-      head: find("cabeca"),
-      cape: find("capa", "tabardo"),
-      armR: find("braco_dir", "ombro_dir"),
-      foreR: find("antebraco_dir", "cotovelo_dir"),
-      armL: find("braco_esq", "ombro_esq"),
-      foreL: find("antebraco_esq", "cotovelo_esq"),
-      legR: find("perna_dir", "coxa_dir"),
-      shinR: find("canela_dir", "joelho_dir"),
-      legL: find("perna_esq", "coxa_esq"),
-      shinL: find("canela_esq", "joelho_esq"),
-      base: new Map(),
-      mats,
-      deadT: 0,
-      seen: false,
-    };
-    for (const node of [rig.hips, rig.torso, rig.head, rig.cape, rig.armR, rig.foreR, rig.armL, rig.foreL, rig.legR, rig.shinR, rig.legL, rig.shinL]) {
-      if (node) rig.base.set(node, node.rotation.clone());
-    }
-    this.scene.add(root);
+  // ---- atores: bonecos angulares procedurais (characters.ts) --------------
+  private makeRig(kind: CharacterKind): Rig {
+    const rig = buildCharacter(kind) as Rig;
+    this.scene.add(rig.root);
     return rig;
   }
 
   private async buildActors() {
-    this.kael = this.makeRig("kael", true);
-    // Kael ~12% maior: no celular ele lia pequeno demais contra o cenário.
-    this.kael.root.scale.setScalar(1.3);
+    this.kael = this.makeRig("kael");
+    this.kael.root.scale.setScalar(1.06);
     // Sombra de contato própria: no perfil leve (celular) não há sombra do
     // sol, e sem ela o Kael flutua sobre o chão e some no fundo.
     this.kaelShadow = new THREE.Mesh(
@@ -2965,7 +2907,8 @@ export class Renderer3D {
     this.kaelShadow.renderOrder = 1;
     this.scene.add(this.kaelShadow);
     await this.yieldToBrowser();
-    this.marta = this.makeRig("marta", false);
+    this.marta = this.makeRig("marta");
+    this.marta.root.scale.setScalar(0.99);
     this.marta.root.position.set(wx(NPCS.marta.x), gy(NPCS.marta.x, NPCS.marta.y), wz(NPCS.marta.y));
     this.marta.root.rotation.y = Math.PI * 0.85;
     // Lampião da Marta aceso.
@@ -2980,7 +2923,7 @@ export class Renderer3D {
     this.scene.add(lanternGlow);
     this.glowSprites.push({ sprite: lanternGlow, phase: 1.3, base: 1.7 });
 
-    this.trader = this.makeRig("marta", false);
+    this.trader = this.makeRig("ivar");
     this.trader.root.position.set(wx(NPCS.mercador.x), gy(NPCS.mercador.x, NPCS.mercador.y), wz(NPCS.mercador.y));
     this.trader.root.rotation.y = -Math.PI * 0.35;
     const traderGlow = new THREE.Sprite(new THREE.SpriteMaterial({
@@ -2992,27 +2935,32 @@ export class Renderer3D {
     this.scene.add(traderGlow);
     this.glowSprites.push({ sprite: traderGlow, phase: 2.1, base: 2.4 });
 
-    this.prisioneiro = this.makeRig("prisioneiro", false);
+    this.prisioneiro = this.makeRig("prisioneiro");
     this.prisioneiro.root.position.set(wx(NPCS.prisioneiro.x), gy(NPCS.prisioneiro.x, NPCS.prisioneiro.y), wz(NPCS.prisioneiro.y));
     this.prisioneiro.root.rotation.y = Math.PI;
-    // Jaula de ferro ao redor do prisioneiro.
+    // Jaula de ferro angular ao redor do prisioneiro.
     const cage = new THREE.Group();
-    const iron = new THREE.MeshStandardMaterial({ color: 0x23262e, roughness: 0.45, metalness: 0.85 });
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2;
-      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 2.5, 6), iron);
+    const iron = new THREE.MeshStandardMaterial({ color: 0x23262e, roughness: 0.45, metalness: 0.85, flatShading: true });
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.07, 2.5, 0.07), iron);
       bar.position.set(Math.cos(a) * 1.05, 1.25, Math.sin(a) * 1.05);
+      bar.rotation.y = -a;
       bar.castShadow = true;
       cage.add(bar);
     }
     for (const y of [0.25, 1.35, 2.45]) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.045, 6, 28), iron);
-      ring.rotation.x = Math.PI / 2;
-      ring.position.y = y;
-      cage.add(ring);
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+        const seg = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.08, 0.08), iron);
+        seg.position.set(Math.cos(a) * 0.98, y, Math.sin(a) * 0.98);
+        seg.rotation.y = -a + Math.PI / 2;
+        cage.add(seg);
+      }
     }
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(1.25, 0.7, 12), iron);
+    const roof = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 1.3, 0.72, 8), iron);
     roof.position.y = 2.85;
+    roof.rotation.y = Math.PI / 8;
     cage.add(roof);
     cage.position.set(wx(NPCS.prisioneiro.x), gy(NPCS.prisioneiro.x, NPCS.prisioneiro.y), wz(NPCS.prisioneiro.y));
     this.cage = cage;
@@ -3073,97 +3021,22 @@ export class Renderer3D {
   }
 
 
-  /** Moradores/guardas suaves e estilizados (pool perto da câmera). */
+  /** Moradores/guardas: bonecos angulares completos em pool perto da câmera. */
   private buildCityFigures() {
-    const skin = new THREE.MeshStandardMaterial({ color: 0xc9a186, roughness: 0.85 });
-    const leather = new THREE.MeshStandardMaterial({ color: 0x4a3524, roughness: 0.92 });
-    const steel = new THREE.MeshStandardMaterial({ color: 0x9aa6b5, roughness: 0.38, metalness: 0.78 });
-    const gold = new THREE.MeshStandardMaterial({ color: 0xc9a44d, roughness: 0.42, metalness: 0.72 });
-    const cloakProfile = [
-      new THREE.Vector2(0.02, 0), new THREE.Vector2(0.42, 0.02),
-      new THREE.Vector2(0.38, 0.42), new THREE.Vector2(0.27, 0.92),
-      new THREE.Vector2(0.24, 1.22), new THREE.Vector2(0.13, 1.42),
-    ];
-    const cloakGeo = new THREE.LatheGeometry(cloakProfile, 18);
-    const headGeo = new THREE.SphereGeometry(0.205, 18, 14);
-    const hoodGeo = new THREE.SphereGeometry(0.24, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.62);
-    const armGeo = new THREE.CapsuleGeometry(0.085, 0.46, 5, 10);
-    armGeo.translate(0, -0.3, 0);
-    const shadowGeo = new THREE.CircleGeometry(0.52, 20);
+    const shadowGeo = new THREE.PlaneGeometry(1.05, 1.05);
     const shadowMat = new THREE.MeshBasicMaterial({
-      map: this.glowTexture("rgba(2,3,7,0.58)", "rgba(2,3,7,0)"),
+      map: this.glowTexture("rgba(2,3,7,0.55)", "rgba(2,3,7,0)"),
       transparent: true, depthWrite: false,
     });
-    for (let i = 0; i < 20; i++) {
-      const root = new THREE.Group();
-      const body = new THREE.Group();
-      const cloakMat = new THREE.MeshStandardMaterial({ color: 0x5d4634, roughness: 0.94 });
-      const cloak = new THREE.Mesh(cloakGeo, cloakMat);
-      const head = new THREE.Mesh(headGeo, skin);
-      head.position.y = 1.58;
-      const hood = new THREE.Mesh(hoodGeo, cloakMat);
-      hood.position.set(0, 1.64, -0.025);
-      hood.rotation.x = -0.18;
-      const belt = new THREE.Mesh(new THREE.TorusGeometry(0.27, 0.045, 8, 20), leather);
-      belt.position.y = 0.94;
-      belt.rotation.x = Math.PI / 2;
-      const clasp = new THREE.Mesh(new THREE.OctahedronGeometry(0.075, 0), gold);
-      clasp.position.set(0, 1.3, 0.24);
-      const armL = new THREE.Group();
-      const armR = new THREE.Group();
-      armL.position.set(-0.3, 1.28, 0);
-      armR.position.set(0.3, 1.28, 0);
-      const armLMesh = new THREE.Mesh(armGeo, cloakMat);
-      const armRMesh = new THREE.Mesh(armGeo, cloakMat);
-      armL.add(armLMesh);
-      armR.add(armRMesh);
-      armL.rotation.z = 0.16;
-      armR.rotation.z = -0.16;
-      const satchel = new THREE.Group();
-      const bag = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 9), leather);
-      bag.scale.set(1, 1.15, 0.62);
-      bag.position.set(-0.34, 0.82, 0.08);
-      satchel.add(bag);
-      const guardGear = new THREE.Group();
-      const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.24, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.58), steel);
-      helmet.position.y = 1.66;
-      const brim = new THREE.Mesh(new THREE.TorusGeometry(0.235, 0.032, 8, 22), gold);
-      brim.position.y = 1.66;
-      brim.rotation.x = Math.PI / 2;
-      const plume = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.42, 10), new THREE.MeshStandardMaterial({ color: 0x7a2432, roughness: 0.9 }));
-      plume.position.set(0, 1.98, -0.05);
-      plume.rotation.x = -0.35;
-      const cuirass = new THREE.Mesh(new THREE.SphereGeometry(0.31, 16, 12), steel);
-      cuirass.scale.set(1, 1.28, 0.78);
-      cuirass.position.set(0, 1.08, 0.03);
-      const spear = new THREE.Group();
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.034, 2.45, 9), leather);
-      shaft.position.y = 1.15;
-      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.42, 10), steel);
-      tip.position.y = 2.58;
-      const pennant = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.55, 4), new THREE.MeshStandardMaterial({ color: 0xc9a44d, roughness: 0.85 }));
-      pennant.position.set(0.14, 2.18, 0);
-      pennant.rotation.z = Math.PI / 2;
-      pennant.scale.z = 0.18;
-      spear.add(shaft, tip, pennant);
-      spear.position.set(0.43, 0, 0.08);
-      const shield = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.3, 0.07, 18), steel);
-      shield.rotation.x = Math.PI / 2;
-      shield.position.set(-0.42, 1.02, 0.2);
-      const boss = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 9), gold);
-      boss.position.set(-0.42, 1.02, 0.27);
-      guardGear.add(helmet, brim, plume, cuirass, spear, shield, boss);
-      guardGear.visible = false;
+    for (let i = 0; i < 12; i++) {
+      const rig = this.makeRig("resident");
       const shadow = new THREE.Mesh(shadowGeo, shadowMat);
       shadow.rotation.x = -Math.PI / 2;
       shadow.position.y = 0.035;
       shadow.renderOrder = 1;
-      body.add(cloak, head, hood, belt, clasp, armL, armR, satchel, guardGear);
-      body.traverse((o) => { if (o instanceof THREE.Mesh) { o.castShadow = true; o.receiveShadow = false; } });
-      root.add(body, shadow);
-      root.visible = false;
-      this.scene.add(root);
-      this.cityFigures.push({ root, cloakMat, armL, armR, guardGear, satchel, body });
+      rig.root.add(shadow);
+      rig.root.visible = false;
+      this.cityFigures.push(rig);
     }
   }
 
@@ -3307,7 +3180,8 @@ export class Renderer3D {
     this.scene.add(aura);
 
     // Fantasmas do dash: silhuetas translúcidas nos pontos do rastro.
-    const ghostGeo = new THREE.CapsuleGeometry(0.34, 1.05, 3, 10);
+    const ghostGeo = new THREE.CylinderGeometry(0.24, 0.46, 1.78, 4);
+    ghostGeo.rotateY(Math.PI / 4);
     for (let i = 0; i < 10; i++) {
       const ghost = new THREE.Mesh(ghostGeo, new THREE.MeshBasicMaterial({
         color: 0x8b5cf6, transparent: true, opacity: 0, depthWrite: false,
@@ -3356,93 +3230,165 @@ export class Renderer3D {
       capeFlare: number;
       lean: number;
       phase: number;
+      style?: WeaponKind | "mob" | "guard";
+      special?: boolean;
     },
   ) {
     for (const [node, rot] of rig.base) node.rotation.copy(rot);
     const t = this.clock;
     const sw = Math.sin(o.walk);
     const cw = Math.cos(o.walk);
-    if (rig.legR) rig.legR.rotation.x += sw * 0.92 * o.moveAmt;
-    if (rig.legL) rig.legL.rotation.x += -sw * 0.92 * o.moveAmt;
-    if (rig.shinR) rig.shinR.rotation.x += Math.max(0, -cw) * 1.0 * o.moveAmt;
-    if (rig.shinL) rig.shinL.rotation.x += Math.max(0, cw) * 1.0 * o.moveAmt;
-    if (rig.hips) {
-      const baseY = (rig.hips.userData.baseY as number | undefined) ?? rig.hips.position.y;
-      rig.hips.userData.baseY = baseY;
-      // Squash & stretch: agacha na antecipação do golpe, estica no impacto,
-      // comprime ao apanhar — nada se move linear.
-      let squash = 1 - o.hurt * 0.14;
-      let crouch = 0;
-      if (o.attackP >= 0) {
-        const p = clamp(o.attackP, 0, 1);
-        crouch = p < 0.28 ? Math.sin((p / 0.28) * Math.PI * 0.5) * 0.09 : -Math.sin(((p - 0.28) / 0.72) * Math.PI) * 0.05;
-        squash = p < 0.28 ? 1 - (p / 0.28) * 0.1 : 1 + Math.sin(((p - 0.28) / 0.72) * Math.PI) * 0.07;
-      }
-      if (o.windup > 0) { crouch += o.windup * 0.07; squash -= o.windup * 0.08; }
-      rig.hips.position.y = baseY + Math.abs(Math.cos(o.walk)) * 0.085 * o.moveAmt + Math.sin(t * 1.9 + o.phase) * 0.012 - crouch;
-      rig.hips.rotation.y += sw * 0.09 * o.moveAmt;
-      rig.hips.rotation.z += cw * 0.045 * o.moveAmt;
-      const baseScaleY = (rig.hips.userData.baseScaleY as number | undefined) ?? rig.hips.scale.y;
-      rig.hips.userData.baseScaleY = baseScaleY;
-      rig.hips.scale.y = baseScaleY * squash;
-      rig.hips.scale.x = rig.hips.scale.z = 1 + (1 - squash) * 0.55;
-    }
-    if (rig.torso) {
-      rig.torso.rotation.x += 0.13 * o.moveAmt + o.lean + Math.sin(t * 1.9 + o.phase) * 0.02 - o.hurt * 0.42;
-      rig.torso.rotation.y += -sw * 0.09 * o.moveAmt;
-    }
-    if (rig.head) rig.head.rotation.x += -o.hurt * 0.3 + Math.sin(t * 0.7 + o.phase) * 0.05;
-    if (rig.cape) {
-      // Follow-through: a capa persegue o corpo com mola e atraso, ondulando
-      // em arco — nunca cola rígida nas costas.
-      const target = 0.16 + o.capeFlare + o.moveAmt * 0.42 + (o.attackP >= 0 ? Math.sin(clamp(o.attackP, 0, 1) * Math.PI) * 0.35 : 0);
-      const cur = (rig.cape.userData.flare as number | undefined) ?? target;
-      const vel = (rig.cape.userData.flareVel as number | undefined) ?? 0;
-      const nextVel = vel + ((target - cur) * 0.32 - vel * 0.22);
-      const next = cur + nextVel;
-      rig.cape.userData.flare = next;
-      rig.cape.userData.flareVel = nextVel;
-      rig.cape.rotation.x += next + Math.sin(t * 3.4 + o.phase) * 0.08 + Math.sin(o.walk * 1.0) * 0.05 * o.moveAmt;
-      rig.cape.rotation.z += Math.sin(t * 2.3 + o.phase) * 0.06 + sw * 0.04 * o.moveAmt;
-    }
-    // Braços: balanço ao andar, depois ataque/preparo por cima.
-    if (rig.armR) rig.armR.rotation.x += -sw * 0.68 * o.moveAmt;
-    if (rig.armL) rig.armL.rotation.x += sw * 0.68 * o.moveAmt;
-    if (rig.foreR) rig.foreR.rotation.x += -0.32 - Math.max(0, sw) * 0.3 * o.moveAmt;
-    if (rig.foreL) rig.foreL.rotation.x += -0.32 - Math.max(0, -sw) * 0.3 * o.moveAmt;
+    const p = o.attackP >= 0 ? clamp(o.attackP, 0, 1) : -1;
+    // Fases do golpe: antecipação (recua e agacha), golpe rápido que cruza
+    // o alvo perto do impacto do motor (~42%) e follow-through com retorno.
+    const anticipation = p < 0 ? 0 : p < 0.26 ? easeOut(p / 0.26) : 1 - easeOut(clamp((p - 0.26) / 0.26, 0, 1));
+    const strike = p < 0 ? 0 : p < 0.26 ? 0 : easeOut(clamp((p - 0.26) / 0.26, 0, 1));
+    const follow = p < 0 ? 0 : Math.sin(clamp((p - 0.52) / 0.48, 0, 1) * Math.PI) * (p > 0.52 ? 1 : 0);
 
+    // Pernas: frente = +Z, então balanço para a frente é rotation.x negativo;
+    // o joelho dobra para trás (positivo) quando a perna recolhe.
+    const brace = p >= 0 ? Math.sin(p * Math.PI) : 0;
+    rig.legR.rotation.x += -sw * 0.78 * o.moveAmt - brace * 0.34;
+    rig.legL.rotation.x += sw * 0.78 * o.moveAmt + brace * 0.3;
+    rig.shinR.rotation.x += Math.max(0, cw) * 0.95 * o.moveAmt + brace * 0.42;
+    rig.shinL.rotation.x += Math.max(0, -cw) * 0.95 * o.moveAmt + brace * 0.16;
+    if (o.windup > 0) {
+      rig.legR.rotation.x -= o.windup * 0.3;
+      rig.legL.rotation.x += o.windup * 0.26;
+      rig.shinR.rotation.x += o.windup * 0.4;
+    }
+
+    const baseY = (rig.hips.userData.baseY as number | undefined) ?? rig.hips.position.y;
+    rig.hips.userData.baseY = baseY;
+    let crouch = anticipation * 0.085 - strike * 0.03 + o.windup * 0.075 + o.hurt * 0.05;
+    let squash = 1 - anticipation * 0.09 + strike * 0.05 - o.hurt * 0.13 - o.windup * 0.07;
+    rig.hips.position.y = baseY
+      + Math.abs(cw) * 0.055 * o.moveAmt
+      + Math.sin(t * 1.9 + o.phase) * 0.01 * (1 - o.moveAmt)
+      - crouch;
+    rig.hips.rotation.y += sw * 0.1 * o.moveAmt + anticipation * 0.22 - strike * 0.3 + o.hurt * 0.18;
+    rig.hips.rotation.z += cw * 0.05 * o.moveAmt + follow * 0.06;
+    const baseScaleY = (rig.hips.userData.baseScaleY as number | undefined) ?? rig.hips.scale.y;
+    rig.hips.userData.baseScaleY = baseScaleY;
+    rig.hips.scale.y = baseScaleY * squash;
+    rig.hips.scale.x = rig.hips.scale.z = 1 + (1 - squash) * 0.5;
+
+    // Torso e cabeça: contra-rotação ao andar, torção no golpe, recuo ao apanhar.
+    rig.torso.rotation.x += 0.1 * o.moveAmt + o.lean
+      + Math.sin(t * 1.9 + o.phase) * 0.018
+      - anticipation * 0.16 + strike * 0.3 + follow * 0.1
+      + o.windup * -0.18 - o.hurt * 0.38;
+    rig.torso.rotation.y += -sw * 0.11 * o.moveAmt
+      + anticipation * 0.5 - strike * 0.85
+      + o.windup * 0.42 - o.hurt * 0.25;
+    rig.torso.rotation.z += anticipation * 0.1 - strike * 0.14 + o.hurt * 0.16;
+    rig.head.rotation.x += -o.lean * 0.55 - strike * 0.12 + anticipation * 0.1 - o.hurt * 0.34
+      + Math.sin(t * 0.7 + o.phase) * 0.04 * (1 - o.moveAmt);
+    rig.head.rotation.y += sw * 0.05 * o.moveAmt - anticipation * 0.2 + strike * 0.3;
+
+    // Capa em segmentos com mola e atraso crescente: follow-through de verdade.
+    if (rig.cape) {
+      const target = 0.14 + o.capeFlare + o.moveAmt * 0.5
+        + anticipation * 0.25 + strike * 0.55 + follow * 0.3 + o.windup * 0.2;
+      rig.capeSegments.forEach((seg, i) => {
+        const segTarget = target * (0.55 + i * 0.3);
+        const cur = (seg.userData.flare as number | undefined) ?? segTarget;
+        const vel = (seg.userData.flareVel as number | undefined) ?? 0;
+        const nextVel = vel + ((segTarget - cur) * (0.34 - i * 0.06) - vel * 0.24);
+        const next = cur + nextVel;
+        seg.userData.flare = next;
+        seg.userData.flareVel = nextVel;
+        seg.rotation.x += next * 0.62 + Math.sin(t * 3.2 + o.phase + i * 0.9) * 0.055;
+        seg.rotation.z += Math.sin(t * 2.2 + o.phase + i) * 0.05 + sw * 0.035 * o.moveAmt;
+      });
+    }
+    rig.wings.forEach((wing, i) => {
+      const side = i === 0 ? -1 : 1;
+      wing.rotation.z += side * (Math.sin(t * 1.7 + o.phase) * 0.09 + strike * 0.3 + o.capeFlare * 0.2);
+      wing.rotation.x += anticipation * 0.2 - strike * 0.25;
+    });
+
+    // Braços ao andar/parado; cotovelo sempre um pouco dobrado para a frente.
+    rig.armR.rotation.x += sw * 0.62 * o.moveAmt + Math.sin(t * 1.9 + o.phase) * 0.035 * (1 - o.moveAmt);
+    rig.armL.rotation.x += -sw * 0.62 * o.moveAmt - Math.sin(t * 1.9 + o.phase) * 0.035 * (1 - o.moveAmt);
+    rig.foreR.rotation.x += -0.38 - Math.max(0, -sw) * 0.34 * o.moveAmt;
+    rig.foreL.rotation.x += -0.38 - Math.max(0, sw) * 0.34 * o.moveAmt;
+    if (o.hurt > 0) {
+      rig.armR.rotation.x += o.hurt * 0.9;
+      rig.armL.rotation.x += o.hurt * 0.7;
+      rig.armR.rotation.z += o.hurt * 0.5;
+      rig.armL.rotation.z -= o.hurt * 0.5;
+    }
+
+    // Preparo do mob: arma erguida atrás da cabeça, corpo enrolado.
     if (o.windup > 0) {
       const w = easeOut(clamp(o.windup, 0, 1));
-      if (rig.armR) rig.armR.rotation.x = lerp(rig.armR.rotation.x, -2.55, w);
-      if (rig.foreR) rig.foreR.rotation.x = lerp(rig.foreR.rotation.x, -0.75, w);
-      if (rig.torso) {
-        rig.torso.rotation.x -= 0.2 * w;
-        rig.torso.rotation.y += 0.35 * w;
-      }
+      rig.armR.rotation.x = lerp(rig.armR.rotation.x, 2.45, w);
+      rig.armR.rotation.z = lerp(rig.armR.rotation.z, 0.35, w);
+      rig.foreR.rotation.x = lerp(rig.foreR.rotation.x, -0.85, w);
+      rig.armL.rotation.x = lerp(rig.armL.rotation.x, -0.7, w);
+      rig.weapon.rotation.x = lerp(rig.weapon.rotation.x, 0.25, w);
     }
-    if (o.attackP >= 0) {
-      const p = clamp(o.attackP, 0, 1);
-      const chop = p < 0.28 ? lerp(-0.5, -2.75, easeOut(p / 0.28)) : lerp(-2.75, -0.35, easeOut((p - 0.28) / 0.72));
-      if (o.attackStep === 1) {
-        // Corte horizontal reverso.
-        if (rig.armR) {
-          rig.armR.rotation.x = -1.35;
-          rig.armR.rotation.z = lerp(1.25, -1.35, easeOut(p));
-        }
-        if (rig.foreR) rig.foreR.rotation.x = -0.15;
-        if (rig.torso) rig.torso.rotation.y += lerp(-0.65, 0.65, easeOut(p));
+
+    if (p >= 0) {
+      const style = o.style ?? "espada";
+      const heavy = style === "machado" || style === "martelo" || style === "maca";
+      const thrust = style === "lanca";
+      const sweep = style === "foice" || o.attackStep === 1 || o.special;
+      if (thrust) {
+        // Estocada: recua o braço junto ao corpo e fura para a frente.
+        rig.armR.rotation.x = lerp(0.75, -1.5, strike) + anticipation * 0.2;
+        rig.armR.rotation.z = 0.12;
+        rig.foreR.rotation.x = lerp(-1.5, -0.05, strike);
+        rig.armL.rotation.x = lerp(-1.1, 0.55, strike);
+        rig.torso.rotation.y += anticipation * 0.25 - strike * 0.35;
+        rig.weapon.rotation.x = lerp(0.5, -0.08, strike);
+      } else if (sweep && !heavy) {
+        // Corte horizontal amplo (reverso no 2º golpe, foice e especial).
+        const dir = o.attackStep === 1 && !o.special ? -1 : 1;
+        rig.armR.rotation.x = -1.32 + anticipation * 0.25;
+        rig.armR.rotation.z = dir * lerp(1.35, -1.45, strike);
+        rig.foreR.rotation.x = lerp(-0.7, -0.12, strike);
+        rig.armL.rotation.x = lerp(0.6, -0.9, strike);
+        rig.armL.rotation.z = dir * lerp(-0.8, 0.7, strike);
+        rig.torso.rotation.y += dir * (anticipation * 0.45 - strike * 0.9);
+        rig.weapon.rotation.z = dir * (anticipation * 0.5 - strike * 0.35 + follow * 0.3);
+      } else if (style === "cajado") {
+        // Cajado: ergue, aponta e o braço livre conjura.
+        rig.armR.rotation.x = lerp(2.2, -1.35, strike);
+        rig.foreR.rotation.x = lerp(-0.5, -0.1, strike);
+        rig.armL.rotation.x = lerp(0.4, -1.7, strike);
+        rig.armL.rotation.z = lerp(-0.2, -0.75, strike);
+        rig.foreL.rotation.x = lerp(-0.4, -0.9, strike);
+        rig.weapon.rotation.x = lerp(0.3, -0.2, strike);
       } else {
-        if (rig.armR) {
-          rig.armR.rotation.x = chop;
-          rig.armR.rotation.z = o.attackStep === 2 ? -0.25 : lerp(-0.55, 0.45, p);
+        // Corte diagonal / pancada por cima (espada, adaga, pesadas e mobs).
+        const raise = heavy ? 2.75 : 2.45;
+        const land = heavy ? -0.55 : -0.95;
+        rig.armR.rotation.x = p < 0.26
+          ? lerp(-0.45, raise, anticipation)
+          : lerp(raise, land, strike) + follow * 0.35;
+        rig.armR.rotation.z = lerp(0.55, heavy ? 0.05 : -0.5, strike) + anticipation * 0.3;
+        rig.foreR.rotation.x = lerp(-1.05, -0.1, strike);
+        rig.armL.rotation.x = lerp(-0.85, 0.65, strike);
+        rig.armL.rotation.z = lerp(-0.35, -0.85, strike);
+        rig.foreL.rotation.x = lerp(-0.25, -0.75, strike);
+        if (heavy) {
+          rig.torso.rotation.x += strike * 0.34 + follow * 0.12;
+          rig.hips.position.y -= strike * 0.05;
         }
-        if (rig.foreR) rig.foreR.rotation.x = lerp(-0.95, -0.08, p);
-        if (rig.torso) {
-          rig.torso.rotation.y += lerp(0.55, -0.45, easeOut(p));
-          if (o.attackStep === 2) rig.torso.rotation.x += 0.5 * easeOut(p);
-        }
+        // A arma atrasa em relação à mão e depois chicoteia (lag + snap).
+        rig.weapon.rotation.x += anticipation * 0.55 - strike * 0.7 + follow * 0.45;
+        rig.weapon.rotation.z += anticipation * 0.3 - strike * 0.4;
       }
-      if (rig.armL) rig.armL.rotation.x += 0.7 * Math.sin(p * Math.PI);
+      if (o.special && style !== "cajado" && style !== "lanca") {
+        rig.armL.rotation.x = -1.25;
+        rig.armL.rotation.z = -1.15;
+      }
+    } else {
+      // Arma balança com atraso ao andar.
+      rig.weapon.rotation.x += Math.sin(o.walk - 0.7) * 0.09 * o.moveAmt;
+      rig.weapon.rotation.z += Math.cos(o.walk - 0.7) * 0.05 * o.moveAmt;
     }
   }
 
@@ -3609,7 +3555,11 @@ export class Renderer3D {
     kael.root.position.set(px, playerGround - Math.max(0, kael.deadT - 0.75) * 0.6, pz);
     if (this.kaelShadow) this.kaelShadow.position.set(px, playerGround + 0.035, pz);
     if (this.playerFill) {
-      this.playerFill.position.set(px - 0.9, playerGround + 1.55, pz + 0.65);
+      this.playerFill.position.set(
+        px - Math.cos(game.angle) * 1.3 + Math.sin(game.angle) * 0.8,
+        playerGround + 1.7,
+        pz - Math.sin(game.angle) * 1.3 - Math.cos(game.angle) * 0.8,
+      );
       this.playerFill.intensity = game.dead ? 0.3 : 1.7 + (view.specialTimer > 0 ? 1.1 : 0) + (view.hurtFlash > 0 ? 0.7 : 0);
       if (view.hurtFlash > 0) this.playerFill.color.setHex(0xff7777);
       else this.playerFill.color.setHex(view.specialTimer > 0 ? 0xb79aff : 0x9b9fe8);
@@ -3629,6 +3579,9 @@ export class Renderer3D {
       }
     }
     kael.root.visible = game.dead || view.iframes <= 0 || Math.floor(t * 16) % 2 === 0;
+    for (const [wk, variant] of Object.entries(kael.weaponVariants)) {
+      if (variant) variant.visible = wk === view.weaponKind;
+    }
     this.pose(kael, {
       walk: view.walkPhase,
       moveAmt,
@@ -3639,6 +3592,8 @@ export class Renderer3D {
       capeFlare: view.dashTimer > 0 ? 0.95 : view.specialTimer > 0 ? 0.7 : 0,
       lean: view.dashTimer > 0 ? 0.55 : 0,
       phase: 0,
+      style: view.weaponKind,
+      special: view.specialTimer > 0,
     });
     this.setFlash(kael, clamp(view.hurtFlash / 0.35, 0, 1) * 0.8, 0xb91c1c);
 
@@ -3707,7 +3662,14 @@ export class Renderer3D {
     // --- NPCs
     if (this.marta) {
       this.pose(this.marta, { walk: 0, moveAmt: 0, attackP: -1, attackStep: 0, windup: 0, hurt: 0, capeFlare: 0, lean: 0.04, phase: 2 });
-      if (this.marta.armL) this.marta.armL.rotation.x = -0.55 + Math.sin(t * 1.4) * 0.06; // segura o lampião
+      this.marta.armR.rotation.x = -0.5 + Math.sin(t * 1.4) * 0.06; // martelo erguido
+      this.marta.foreR.rotation.x = -0.7;
+      this.marta.armL.rotation.x = -0.35;
+    }
+    if (this.trader) {
+      this.pose(this.trader, { walk: 0, moveAmt: 0, attackP: -1, attackStep: 0, windup: 0, hurt: 0, capeFlare: 0, lean: 0.03, phase: 3.1 });
+      this.trader.armR.rotation.x = -0.85 + Math.sin(t * 1.7) * 0.07; // lampião erguido
+      this.trader.foreR.rotation.x = -0.25;
     }
     const prisChoice = game.save.choices.prisioneiro;
     if (this.prisioneiro && this.cage) {
@@ -3719,9 +3681,9 @@ export class Renderer3D {
         this.pose(this.prisioneiro, { walk: 0, moveAmt: 0, attackP: -1, attackStep: 0, windup: 0, hurt: 0, capeFlare: 0, lean: prisChoice === "deixar" ? 0.38 : 0.1, phase: 4 });
         if (!prisChoice) {
           // Agarrado às grades, pedindo socorro.
-          if (this.prisioneiro.armR) this.prisioneiro.armR.rotation.x = -1.85 + Math.sin(t * 2.2) * 0.08;
-          if (this.prisioneiro.armL) this.prisioneiro.armL.rotation.x = -1.85 + Math.cos(t * 2.2) * 0.08;
-          if (this.prisioneiro.head) this.prisioneiro.head.rotation.x = 0.25;
+          this.prisioneiro.armR.rotation.x = -1.85 + Math.sin(t * 2.2) * 0.08;
+          this.prisioneiro.armL.rotation.x = -1.85 + Math.cos(t * 2.2) * 0.08;
+          this.prisioneiro.head.rotation.x = -0.2;
         }
       }
     }
@@ -3751,15 +3713,27 @@ export class Renderer3D {
         if (!state) return;
         figure.root.position.set(wx(state.x), gy(state.x, state.y), wz(state.y));
         figure.root.rotation.y = Math.atan2(Math.cos(state.angle), Math.sin(state.angle));
-        figure.guardGear.visible = state.guard;
-        figure.satchel.visible = !state.guard;
-        figure.cloakMat.color.setHSL(state.hue / 360, state.guard ? 0.3 : 0.34, state.guard ? 0.17 : 0.15);
-        const swing = state.moving ? Math.sin(state.walkPhase) * 0.62 : Math.sin(t * 1.6 + i * 1.7) * 0.05;
-        figure.armL.rotation.x = swing;
-        figure.armR.rotation.x = state.alert ? -1.15 + Math.sin(t * 9 + i) * 0.22 : -swing;
-        figure.body.position.y = state.moving ? Math.abs(Math.cos(state.walkPhase)) * 0.055 : Math.sin(t * 1.8 + i) * 0.012;
-        figure.body.rotation.x = state.moving ? 0.07 : 0;
-        figure.root.scale.setScalar(state.guard ? 1.08 : 1);
+        for (const gear of figure.guardGear) gear.visible = state.guard;
+        for (const gear of figure.residentGear) gear.visible = !state.guard;
+        // Tecido medieval gasto, variando por morador; guarda em azul-ardósia.
+        const cloth = figure.clothMats[0];
+        const cloth2 = figure.clothMats[1];
+        if (cloth) cloth.color.setHSL(state.guard ? 0.62 : state.hue / 360, state.guard ? 0.26 : 0.22, state.guard ? 0.2 : 0.17);
+        if (cloth2) cloth2.color.setHSL(state.guard ? 0.98 : ((state.hue + 140) % 360) / 360, 0.2, 0.14);
+        const alertP = state.alert ? (t * 1.15 + i * 0.37) % 1 : -1;
+        this.pose(figure, {
+          walk: state.walkPhase,
+          moveAmt: state.moving ? 1 : 0,
+          attackP: alertP,
+          attackStep: 0,
+          windup: 0,
+          hurt: 0,
+          capeFlare: state.moving ? 0.12 : 0,
+          lean: state.moving ? 0.05 : 0,
+          phase: i * 1.7,
+          style: "guard",
+        });
+        figure.root.scale.setScalar(state.guard ? 1.07 : 0.97 + (i % 3) * 0.03);
       });
     }
 
@@ -3771,7 +3745,7 @@ export class Renderer3D {
       const rigRadius = this.quality === 0 ? 48 : 72;
       if (!rig && Math.hypot(wx(e.x) - px, wz(e.y) - pz) > rigRadius && e.kind !== "chefao") continue;
       if (!rig) {
-        rig = this.makeRig(ENEMY_MODEL[e.kind], true);
+        rig = this.makeRig(e.kind);
         rig.root.rotation.order = "YXZ";
         const h = ENEMY_HEIGHT[e.kind];
         const bg = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0x0a0a12, transparent: true, opacity: 0.75, depthTest: false }));
@@ -3796,43 +3770,19 @@ export class Renderer3D {
         levelSprite.userData.h = h + 0.24;
         this.scene.add(levelSprite);
         rig.levelSprite = levelSprite;
-        // Identidade legível por tipo: cor dominante, cristal/chifre
-        // grande na silhueta e anel no chão (Diablo: ler o mob de longe).
+        // Anel octogonal no chão na cor do tipo: ler a ameaça de longe.
         const tint = ENEMY_TINT[e.kind];
-        for (const m of rig.mats) {
-          if (e.kind !== "chefao") {
-            m.emissive.setHex(tint);
-            m.emissiveIntensity = e.kind === "espectro" ? 0.3 : 0.1;
-            m.userData.baseEmissive = tint;
-            m.userData.baseEmissiveI = m.emissiveIntensity;
-          }
-          if (e.kind === "espectro") { m.transparent = true; m.opacity = 0.8; }
-        }
-        const accentMat = new THREE.MeshStandardMaterial({
-          color: tint, emissive: tint, emissiveIntensity: 1.0, roughness: 0.32,
-        });
-        const accent = new THREE.Mesh(
-          e.kind === "golem" || e.kind === "bruto"
-            ? new THREE.ConeGeometry(0.24, 0.78, 8)
-            : e.kind === "cavaleiro" || e.kind === "cacador"
-              ? new THREE.ConeGeometry(0.17, 0.62, 8)
-              : new THREE.OctahedronGeometry(0.24, 0),
-          accentMat,
-        );
-        accent.position.set(0, h - 0.05, 0);
-        accent.scale.y = 1.45;
-        accent.name = "acento-do-mob";
-        rig.root.add(accent);
         const ring = new THREE.Mesh(
-          new THREE.RingGeometry(0.52, 0.68, 28),
+          new THREE.RingGeometry(0.52, 0.68, 8),
           new THREE.MeshBasicMaterial({
             color: tint, transparent: true, opacity: 0.5,
             depthWrite: false, side: THREE.DoubleSide,
           }),
         );
         ring.rotation.x = -Math.PI / 2;
+        ring.rotation.z = Math.PI / 8;
         ring.position.y = 0.055;
-        ring.scale.setScalar(e.kind === "bruto" || e.kind === "golem" || e.kind === "chefao" ? 1.7 : 1.15);
+        ring.scale.setScalar(e.kind === "bruto" || e.kind === "golem" || e.kind === "chefao" ? 1.55 : 1.1);
         ring.renderOrder = 2;
         ring.name = "anel-do-mob";
         rig.root.add(ring);
@@ -3886,11 +3836,16 @@ export class Renderer3D {
         windup: e.state === "windup" ? 1 - clamp(e.timer / windupTotal, 0, 1) : 0,
         hurt: e.flash > 0 ? clamp(e.flash / 0.14, 0, 1) : 0,
         capeFlare: e.state === "chase" ? 0.25 : 0,
-        lean: e.kind === "bruto" ? 0.3 : e.state === "chase" ? 0.12 : 0,
+        lean: e.kind === "bruto" || e.kind === "golem" ? 0.16 : e.state === "chase" ? 0.1 : 0,
         phase: e.id * 1.7,
+        style: e.kind === "cavaleiro" || e.kind === "chefao" ? "espada"
+          : e.kind === "arqueiro" || e.kind === "cacador" ? "lanca"
+          : e.kind === "cultista" || e.kind === "espectro" ? "adaga"
+          : e.kind === "necromante" ? "cajado"
+          : "martelo",
       });
       // O cultista/espectro flutua em repouso, reforçando a silhueta sobrenatural.
-      if ((e.kind === "cultista" || e.kind === "espectro" || e.kind === "necromante") && rig.hips) {
+      if (e.kind === "cultista" || e.kind === "espectro" || e.kind === "necromante") {
         rig.hips.position.y += Math.sin(t * 2.4 + e.id * 1.7) * 0.045;
       }
       this.setFlash(rig, e.flash > 0 ? clamp(e.flash / 0.14, 0, 1) : 0, 0xffffff);
@@ -4100,38 +4055,63 @@ export class Renderer3D {
       ashMaterial.size = snowBiome ? 0.12 : 0.09;
       ashMaterial.opacity = snowBiome ? 0.6 : 0.45;
     }
-    if (this.eclipse) {
-      this.eclipse.position.set(px - 150, playerGround + 82, pz - 205);
-      this.eclipse.lookAt(this.camera.position);
-    }
     this.sun.position.set(px - 40, playerGround + 46, pz - 28);
     this.sun.target.position.set(px, playerGround, pz);
 
-    // --- Câmera inclinada atrás/acima, suave, sem blur feio
+    // --- Câmera atrás do personagem ---------------------------------------
+    // O Kael fica sempre de costas: a câmera persegue a direção dele com
+    // mola criticamente amortecida (sem salto e sem enjoo), então ao virar
+    // para qualquer lado a vista gira junto e mostra o mapa à frente dele
+    // — e os mobs em volta. O joystick é relativo a esta câmera (App.tsx).
     const portrait = this.height > this.width;
-    // Dentro de casa a câmera sobe e aproxima um pouco (com o teto
-    // translúcido, o Kael fica sempre visível); fora, volta ao normal.
-    const camH = (portrait ? 10.4 : 7.8) + this.camInterior * 1.6;
-    const camD = (portrait ? 7.1 : 5.3) - this.camInterior * 1.15;
-    const lookAhead = view.dashTimer > 0 ? 1.6 : 0.8;
-    const desired = this.camDesired.set(px + game.moveX * lookAhead, playerGround + 1.18, pz + game.moveY * lookAhead);
-    if (!this.camInit) {
+    this.lastPlayerAngle = game.angle;
+    if (!this.camYawInit) {
+      this.camYaw = game.angle;
+      this.camYawVel = 0;
+      this.camYawInit = true;
+    } else {
+      const inCombat = view.swingTimer > 0 || view.specialTimer > 0;
+      const omega = game.dead ? 1.4 : moveAmt > 0.15 ? 5.2 : inCombat ? 3.0 : 2.4;
+      const next = stepCameraYaw({ yaw: this.camYaw, vel: this.camYawVel }, game.angle, dt, omega);
+      this.camYaw = next.yaw;
+      this.camYawVel = next.vel;
+    }
+    const fwdX = Math.cos(this.camYaw);
+    const fwdZ = Math.sin(this.camYaw);
+    const rightX = -Math.sin(this.camYaw);
+    const rightZ = Math.cos(this.camYaw);
+    if (this.skyDome) this.skyDome.position.set(px, 0, pz);
+    if (this.eclipse) {
+      // Eclipse fixo a noroeste no céu: entra e sai da vista ao girar.
+      this.eclipse.position.set(px - 190, playerGround + 150, pz - 260);
+      this.eclipse.lookAt(this.camera.position);
+    }
+
+    const bossNear = game.bossActive();
+    const camDist = lerp(portrait ? 8.5 : 7.8, 4.9, this.camInterior) + (bossNear ? 0.9 : 0);
+    const camH = lerp(portrait ? 4.45 : 3.7, 3.5, this.camInterior);
+    const desired = this.camDesired.set(px + fwdX * 0.35, playerGround + 1.3, pz + fwdZ * 0.35);
+    if (!this.camInit || this.camTarget.distanceTo(desired) > 12) {
+      // Teleporte (adaga/respawn): assenta atrás dele de uma vez.
       this.camTarget.copy(desired);
+      this.camYaw = game.angle;
+      this.camYawVel = 0;
       this.camInit = true;
     } else {
-      this.camTarget.lerp(desired, Math.min(1, dt * 5.2));
+      this.camTarget.lerp(desired, Math.min(1, dt * 7.5));
     }
+    const shoulder = portrait ? 0.42 : 0.58;
+    const baseCamX = this.camTarget.x - fwdX * camDist + rightX * shoulder;
+    const baseCamZ = this.camTarget.z - fwdZ * camDist + rightZ * shoulder;
+    const baseCamY = playerGround + camH;
     const shakeAmt = view.shake * S * 0.55;
-    // Tremor determinístico e suave: evita jitter aleatório entre máquinas.
     const shakeX = Math.sin(t * 71.3) * shakeAmt * 0.5;
     const shakeY = Math.cos(t * 83.7) * shakeAmt * 0.5;
-    // --- Câmera adaptativa anti-oclusão ---------------------------------
-    // Testa o raio câmera->herói contra os obstáculos altos próximos (casas,
-    // muros, estruturas góticas, árvores, tochas). Se algo tampa o Kael,
-    // escolhe o menor desvio (lateral e/ou subida) que libera a vista e
-    // desliza até ele com transição suave; quando libera, volta sozinha ao
-    // enquadramento normal. Lista de oclusores em cache (renova a cada
-    // 0,25 s ou 90 unidades de movimento) para não pesar no celular.
+
+    // Anti-oclusão relativo à visão: testa o raio câmera->herói contra os
+    // obstáculos altos próximos (casas, muros, árvores, tochas). Se algo
+    // tampa o Kael, desvia de lado/sobe/aproxima com transição suave e
+    // volta sozinho quando libera. Casa entrável resolve pelo fade.
     this.camOccluderTimer -= dt;
     if (this.camOccluderTimer <= 0
       || Math.hypot(game.px - this.camOccluderAt.x, game.py - this.camOccluderAt.y) > 90) {
@@ -4143,7 +4123,6 @@ export class Renderer3D {
         tomb: 1.7, rock: 2.0,
       };
       this.camOccluders = obstaclesNear(game.px, game.py, 560)
-        // Paredes de casa entrável não são oclusores: o fade resolve.
         .filter((o) => (heights[o.kind] ?? 0) > 1.9 && o.label !== "casa-entravel")
         .map((o) => ({
           x: wx(o.x), z: wz(o.y),
@@ -4156,8 +4135,7 @@ export class Renderer3D {
         }
       }
     }
-    const baseCamX = this.camTarget.x + (portrait ? 1.15 : 0.8);
-    const heroHeadY = playerGround + 1.55;
+    const heroHeadY = playerGround + 1.62;
     const blockedFrom = (cx: number, cy: number, cz: number) => {
       let blocked = 0;
       const dx = px - cx, dz = pz - cz;
@@ -4173,36 +4151,42 @@ export class Renderer3D {
       return blocked;
     };
     let avoidX = 0, avoidY = 0, avoidZ = 0;
-    if (blockedFrom(baseCamX, playerGround + camH, this.camTarget.z + camD) > 0) {
+    if (blockedFrom(baseCamX, baseCamY, baseCamZ) > 0) {
+      // [lateral, altura, avanço em direção ao herói]
       const candidates: [number, number, number][] = [
-        [2.6, 0.7, 0], [-2.6, 0.7, 0], [4.6, 1.6, -0.7], [-4.6, 1.6, -0.7],
-        [0, 3.4, -2.0], [3.4, 3.2, -1.8], [-3.4, 3.2, -1.8], [0, 5.2, -3.2],
+        [2.4, 0.7, 0.6], [-2.4, 0.7, 0.6], [4.2, 1.5, 1.2], [-4.2, 1.5, 1.2],
+        [0, 1.4, 2.6], [0, 2.6, 3.8], [2.8, 2.8, 3.0], [-2.8, 2.8, 3.0], [0, 4.4, 4.6],
       ];
       let bestScore = Infinity;
-      for (const [ox, oy, oz] of candidates) {
-        const score = blockedFrom(baseCamX + ox, playerGround + camH + oy, this.camTarget.z + camD + oz) * 10
-          + Math.hypot(ox, oy, oz) * 0.4;
+      for (const [lat, up, adv] of candidates) {
+        const ox = rightX * lat + fwdX * adv;
+        const oz = rightZ * lat + fwdZ * adv;
+        const score = blockedFrom(baseCamX + ox, baseCamY + up, baseCamZ + oz) * 10
+          + Math.hypot(lat, up, adv) * 0.4;
         if (score < bestScore) {
           bestScore = score;
-          avoidX = ox; avoidY = oy; avoidZ = oz;
+          avoidX = ox; avoidY = up; avoidZ = oz;
         }
       }
     }
-    // Transição suave de ida e de volta (sem salto): ~0,45 s para assentar.
-    const avoidK = Math.min(1, dt * 3.4);
+    const avoidK = Math.min(1, dt * 3.6);
     this.camAvoid.x = lerp(this.camAvoid.x, avoidX, avoidK);
     this.camAvoid.y = lerp(this.camAvoid.y, avoidY, avoidK);
     this.camAvoid.z = lerp(this.camAvoid.z, avoidZ, avoidK);
-    this.camera.position.set(
-      baseCamX + this.camAvoid.x + shakeX,
-      playerGround + camH + this.camAvoid.y + shakeY,
-      this.camTarget.z + camD + this.camAvoid.z,
+    const camX = baseCamX + this.camAvoid.x + shakeX;
+    const camZ = baseCamZ + this.camAvoid.z;
+    // Nunca enterrar a câmera numa encosta.
+    const camGround = gy(camX / S + WORLD_W / 2, camZ / S + WORLD_H / 2);
+    const camY = Math.max(baseCamY + this.camAvoid.y + shakeY, camGround + 1.15);
+    this.camera.position.set(camX, camY, camZ);
+    const lookAhead = view.dashTimer > 0 ? 3.6 : portrait ? 2.3 : 2.7;
+    this.camera.lookAt(
+      this.camTarget.x + fwdX * lookAhead + rightX * 0.16,
+      playerGround + 1.34,
+      this.camTarget.z + fwdZ * lookAhead + rightZ * 0.16,
     );
-    this.camera.lookAt(this.camTarget.x, playerGround + 1.22, this.camTarget.z - 1.05);
-    // Campo de visão 40% maior que o enquadramento anterior (49->68,6 na
-    // vertical; 42->58,8 na horizontal), com os impulsos de dash/especial.
-    const baseFov = portrait ? 57 : 50;
-    const targetFov = (view.dashTimer > 0 ? baseFov + 5 : view.specialTimer > 0 ? baseFov + 2 : moveAmt > 0.75 ? baseFov + 1 : baseFov) + this.camInterior * 3;
+    const baseFov = portrait ? 60 : 55;
+    const targetFov = (view.dashTimer > 0 ? baseFov + 5 : view.specialTimer > 0 ? baseFov + 2 : moveAmt > 0.75 ? baseFov + 1 : baseFov) + this.camInterior * 4;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = lerp(this.camera.fov, targetFov, Math.min(1, dt * 9));
       this.camera.updateProjectionMatrix();

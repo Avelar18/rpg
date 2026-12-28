@@ -6,6 +6,8 @@
 import { DUNGEON, ENEMY_SPAWNS, ENTERABLE_HOUSES, NPCS, OBSTACLES, PATHS, REGIONS, SAFE_ZONES, enterableHouseAt, isSafeZone, regionAt, SPAWN, terrainHeight, WORLD_H, WORLD_W } from "./world";
 import { Game } from "./engine";
 import { itemPower, newSave, REGION_HOOKS, rollItem, weaponStyleFor } from "./data";
+import { buildCharacter, type CharacterKind } from "./characters";
+import { angleDiff, resolveAnchoredMove, stepCameraYaw, type InputAnchor } from "./camera";
 
 export interface QaCheck {
   name: string;
@@ -372,6 +374,87 @@ export function runEngineQaSuite(): QaReport {
     game.energy = 40;
     assert(game.snapshot().specialReady, "especial não libera com 40 de energia");
     return `emboscada com ${ambush.length} mobs fora da safe; ${chasing} perseguindo em bando; especial a 40`;
+  });
+
+
+  check("Personagens angulares: Kael, NPCs, moradores/guardas, 9 mobs e chefão", () => {
+    const kinds: CharacterKind[] = [
+      "kael", "marta", "ivar", "prisioneiro", "resident",
+      "cultista", "arqueiro", "bruto", "necromante", "cavaleiro",
+      "espectro", "golem", "cacador", "chefao",
+    ];
+    let totalMeshes = 0;
+    for (const kind of kinds) {
+      const rig = buildCharacter(kind);
+      assert(!!rig.hips && !!rig.torso && !!rig.head, `${kind} sem tronco/cabeça`);
+      assert(!!rig.armR && !!rig.foreR && !!rig.armL && !!rig.foreL, `${kind} sem braços articulados`);
+      assert(!!rig.legR && !!rig.shinR && !!rig.legL && !!rig.shinL, `${kind} sem pernas articuladas`);
+      let meshes = 0;
+      const countVisible = (o: typeof rig.root) => {
+        if (!o.visible) return;
+        const mesh = o as unknown as { isMesh?: boolean; geometry?: { type: string } };
+        if (mesh.isMesh && mesh.geometry) {
+          meshes++;
+          assert(mesh.geometry.type !== "SphereGeometry", `${kind} tem esfera (redondo)`);
+          assert(mesh.geometry.type !== "CapsuleGeometry", `${kind} tem cápsula (redondo)`);
+          assert(mesh.geometry.type !== "TorusGeometry", `${kind} tem toro (redondo)`);
+        }
+        for (const child of o.children) countVisible(child as typeof rig.root);
+      };
+      countVisible(rig.root);
+      assert(meshes >= 10 && meshes <= 52, `${kind} com ${meshes} meshes (detalhe/performance)`);
+      totalMeshes += meshes;
+      if (kind === "kael") {
+        assert(Object.keys(rig.weaponVariants).length === 8, "Kael sem as 8 armas no modelo");
+        assert(rig.capeSegments.length === 3, "capa do Kael sem segmentos");
+      }
+      if (kind === "resident") {
+        assert(rig.guardGear.length >= 4, "guarda sem equipamento alternável");
+        assert(rig.residentGear.length >= 2, "morador sem bolsa/chapéu");
+      }
+      if (kind === "chefao") assert(rig.wings.length === 2, "chefão sem asas");
+    }
+    return `${kinds.length} bonecos angulares articulados, média ${Math.round(totalMeshes / kinds.length)} meshes, zero esfera/cápsula`;
+  });
+
+  check("Câmera atrás: virada de 360° e joystick ancorado sem inverter", () => {
+    // Kael gira 360° em 4 s; a câmera persegue e assenta atrás dele.
+    let state = { yaw: -Math.PI / 2, vel: 0 };
+    let maxLag = 0;
+    for (let i = 0; i <= 240; i++) {
+      const target = -Math.PI / 2 + (i / 240) * Math.PI * 2;
+      state = stepCameraYaw(state, target, 1 / 60, 5.2);
+      maxLag = Math.max(maxLag, Math.abs(angleDiff(target, state.yaw)));
+    }
+    for (let i = 0; i < 180; i++) state = stepCameraYaw(state, Math.PI * 1.5, 1 / 60, 5.2);
+    const settled = Math.abs(angleDiff(Math.PI * 1.5, state.yaw));
+    assert(settled < 0.01, `câmera não assentou atrás: ${(settled * 180 / Math.PI).toFixed(1)}°`);
+    assert(maxLag < 1.35, `câmera atrasou demais na virada: ${(maxLag * 180 / Math.PI).toFixed(0)}°`);
+    // Virada brusca de 180° (apontar para a câmera): assenta em < 1,6 s.
+    state = { yaw: -Math.PI / 2, vel: 0 };
+    let frames = 0;
+    while (Math.abs(angleDiff(Math.PI / 2, state.yaw)) > 0.05 && frames < 240) {
+      state = stepCameraYaw(state, Math.PI / 2, 1 / 60, 5.2);
+      frames++;
+    }
+    assert(frames < 84, `virada de 180° demorou ${(frames / 60).toFixed(2)}s`);
+    // Segurar "para baixo" com a câmera girando junto: o mundo não inverte.
+    let anchor: InputAnchor | null = null;
+    let yaw = -Math.PI / 2; // olhando para o norte
+    let firstMove = { x: 0, y: 0 };
+    for (let i = 0; i <= 120; i++) {
+      const resolved = resolveAnchoredMove(anchor, 0, 1, yaw);
+      anchor = resolved.anchor;
+      if (i === 0) firstMove = { x: resolved.moveX, y: resolved.moveY };
+      assert(Math.abs(resolved.moveX - firstMove.x) < 0.001 && Math.abs(resolved.moveY - firstMove.y) < 0.001,
+        "segurar para baixo inverteu o movimento enquanto a câmera girava");
+      yaw = -Math.PI / 2 + (i / 120) * Math.PI; // câmera gira até olhar para o sul
+    }
+    assert(firstMove.y > 0.99, "para baixo deveria andar para o sul (em direção à câmera)");
+    // Mudar de lado recalcula relativo à câmera atual (olhando sul, direita = oeste).
+    const turned = resolveAnchoredMove(anchor, 1, 0, Math.PI / 2);
+    assert(turned.moveX < -0.99, `direita olhando para o sul deveria ser oeste (${turned.moveX.toFixed(2)})`);
+    return `360° com atraso máx ${(maxLag * 180 / Math.PI).toFixed(0)}°, 180° em ${(frames / 60).toFixed(2)}s, joystick ancorado estável`;
   });
 
   const failures = checks.filter((item) => !item.passed).length;

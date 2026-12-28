@@ -4,6 +4,7 @@ import { api } from "./save";
 import type { SaveState } from "./save";
 import { Game, type GameEvent, type InteractTarget } from "./game/engine";
 import { Renderer3D, preloadModelFiles, stopModelPreload } from "./game/renderer3d";
+import { resolveAnchoredMove, type InputAnchor } from "./game/camera";
 import {
   OBJECTIVES,
   INTRO_PAGES,
@@ -134,6 +135,11 @@ export function App() {
   const minimapRef = useRef<HTMLCanvasElement | null>(null);
   const keysRef = useRef<Set<string>>(new Set());
   const joyRef = useRef<{ id: number; ox: number; oy: number; dx: number; dy: number } | null>(null);
+  // Joystick relativo à câmera atrás do Kael, com âncora: a direção do
+  // mundo é fixada quando o jogador aponta; enquanto ele segura o mesmo
+  // lado, a câmera gira para trás dele sem inverter o movimento.
+  const inputAnchorRef = useRef<InputAnchor | null>(null);
+  const [camYawUi, setCamYawUi] = useState(-Math.PI / 2);
   const [joyKnob, setJoyKnob] = useState<{ x: number; y: number } | null>(null);
   const toastTimerRef = useRef<number>(0);
   const regionTimerRef = useRef<number>(0);
@@ -333,13 +339,14 @@ export function App() {
       if (keys.has("d") || keys.has("arrowright")) kx += 1;
       if (keys.has("w") || keys.has("arrowup")) ky -= 1;
       if (keys.has("s") || keys.has("arrowdown")) ky += 1;
-      if (kx !== 0 || ky !== 0) {
-        game.setMove(kx, ky);
-      } else if (joyRef.current) {
-        game.setMove(joyRef.current.dx, joyRef.current.dy);
-      } else {
-        game.setMove(0, 0);
-      }
+      const rawX = kx !== 0 || ky !== 0 ? kx : joyRef.current?.dx ?? 0;
+      const rawY = kx !== 0 || ky !== 0 ? ky : joyRef.current?.dy ?? 0;
+      const yaw = rendererStateRef.current === "ready" && rendererRef.current
+        ? rendererRef.current.getCameraYaw()
+        : -Math.PI / 2;
+      const resolved = resolveAnchoredMove(inputAnchorRef.current, rawX, rawY, yaw);
+      inputAnchorRef.current = resolved.anchor;
+      game.setMove(resolved.moveX, resolved.moveY);
       // Renderizador 3D (Three.js + GLBs). Se o WebGL falhar, volta ao 2D.
       if (rendererStateRef.current === "idle") {
         rendererStateRef.current = "loading";
@@ -518,6 +525,7 @@ export function App() {
       if (!game) return;
       const s = game.snapshot();
       setSnap(s);
+      if (rendererRef.current) setCamYawUi(rendererRef.current.getCameraYaw());
       setInteract(game.interactTarget());
       drawMinimap(minimapRef.current, s);
     }, 200);
@@ -771,7 +779,6 @@ export function App() {
   return (
     <div className="font-body fixed inset-0 overflow-hidden bg-[var(--bg)] text-[var(--text)] select-none">
       
-      
 
       {screen === "menu" && (
         <div className="valdris-menu absolute inset-0 overflow-hidden">
@@ -918,7 +925,7 @@ export function App() {
                     <p className="hud-objective-title">{objective.title}</p>
                     {objective.marker && snap && Math.hypot(objective.marker.x - snap.x, objective.marker.y - snap.y) > 160 && (
                       <p className="hud-objective-nav">
-                        <span aria-hidden="true" style={{ display: "inline-block", transform: `rotate(${Math.atan2(objective.marker.y - snap.y, objective.marker.x - snap.x)}rad)` }}>➤</span>
+                        <span aria-hidden="true" style={{ display: "inline-block", transform: `rotate(${Math.atan2(objective.marker.y - snap.y, objective.marker.x - snap.x) - camYawUi - Math.PI / 2}rad)` }}>➤</span>
                         {" "}{Math.round(Math.hypot(objective.marker.x - snap.x, objective.marker.y - snap.y) / 40)} m
                       </p>
                     )}
@@ -1237,11 +1244,11 @@ export function App() {
                 catedral exige a Chave de Osso. O marcador dourado e o minimapa mostram o objetivo.
               </p>
               <p>
-                <strong className="text-[#f3d97b]">Celular:</strong> joystick à esquerda move; botões à direita atacam,
+                <strong className="text-[#f3d97b]">Celular:</strong> joystick à esquerda move e a câmera fica atrás do Kael, girando suave junto quando ele vira (empurre para baixo e ele vira para você, com a câmera acompanhando até ele ficar de costas de novo); botões à direita atacam,
                 dão dash (esquiva com invencibilidade), soltam o especial quando a barra violeta enche e usam poção.
               </p>
               <p>
-                <strong className="text-[#f3d97b]">PC:</strong> WASD ou setas movem · <b>J</b> ataca · <b>Espaço/Shift</b>{" "}
+                <strong className="text-[#f3d97b]">PC:</strong> WASD ou setas movem em relação à câmera atrás do Kael · <b>J</b> ataca · <b>Espaço/Shift</b>{" "}
                 dash · <b>K</b> especial · <b>Q</b> poção · <b>E</b> interagir · <b>Esc</b> pausa.
               </p>
               <p>
@@ -1714,6 +1721,15 @@ function drawMinimap(canvas: HTMLCanvasElement | null, s: Snapshot) {
   ctx.strokeStyle = "#e6c66e";
   ctx.lineWidth = 1.25;
   ctx.stroke();
+  // Direção do Kael (a câmera fica atrás dele): cunha dourada no minimapa.
+  const heading = (s as Snapshot & { angle?: number }).angle ?? -Math.PI / 2;
+  ctx.beginPath();
+  ctx.moveTo(px + Math.cos(heading) * 10, py + Math.sin(heading) * 10);
+  ctx.lineTo(px + Math.cos(heading + 2.5) * 5.5, py + Math.sin(heading + 2.5) * 5.5);
+  ctx.lineTo(px + Math.cos(heading - 2.5) * 5.5, py + Math.sin(heading - 2.5) * 5.5);
+  ctx.closePath();
+  ctx.fillStyle = "#f3d97b";
+  ctx.fill();
 
   // Bússola discreta e moldura interna.
   ctx.fillStyle = "rgba(245,235,211,.82)";

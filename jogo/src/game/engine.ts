@@ -750,6 +750,7 @@ export class Game {
       stage: this.save.stage,
       x: this.px,
       y: this.py,
+      angle: this.angle,
       region: this.regionName,
       bossHp: b && b.state !== "dormant" ? Math.max(0, b.hp / b.maxHp) : null,
       specialReady: this.energy >= 40,
