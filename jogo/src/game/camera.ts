@@ -128,7 +128,8 @@ export function stepOrbitCamera(
   dt: number,
 ): OrbitState {
   const safeDt = Number.isFinite(dt) ? clamp(dt, 0, 0.05) : 0;
-  const safePlayerAngle = Number.isFinite(playerAngle) ? playerAngle : state.yaw;
+  const safeYaw = Number.isFinite(state.yaw) ? state.yaw : 0;
+  const safePlayerAngle = Number.isFinite(playerAngle) ? playerAngle : safeYaw;
   const idle = (Number.isFinite(state.idle) ? Math.max(0, state.idle) : 0) + safeDt;
   const priorMoveTime = Number.isFinite(state.moveTime) ? Math.max(0, state.moveTime) : 0;
   const moveTime = moving ? priorMoveTime + safeDt : Math.max(0, priorMoveTime - safeDt * 2);
@@ -146,7 +147,7 @@ export function stepOrbitCamera(
       recentering: Math.abs(angleDiff(safePlayerAngle, next.yaw)) > 0.02,
     };
   }
-  let yaw = state.yaw;
+  let yaw = safeYaw;
   if (idle > 6 && moveTime > 3) {
     const diff = angleDiff(safePlayerAngle, yaw);
     const maxStep = 0.09 * safeDt; // ~5°/s: tendência, não prisão
@@ -214,7 +215,7 @@ export function resolveAnchoredMove(
     || Math.abs(angleDiff(safeYaw, next.cameraYaw)) > 0.12
   ) {
     const dir = cameraRelativeDirection(safeYaw, x, y);
-    next = { rawAngle, cameraYaw, worldX: dir.x, worldY: dir.y };
+    next = { rawAngle, cameraYaw: safeYaw, worldX: dir.x, worldY: dir.y };
   }
   return { anchor: next, moveX: next.worldX * mag, moveY: next.worldY * mag };
 }
