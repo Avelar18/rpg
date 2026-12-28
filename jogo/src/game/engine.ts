@@ -2,7 +2,7 @@
 // A apresentação é 3D (renderer3d.ts); o desenho canvas 2D abaixo é o
 // fallback se o WebGL não estiver disponível.
 import type { Item, SaveState } from "../save";
-import { computeStats, xpForNext, OBJECTIVES, rollItem, itemSellValue, RARITY_COLOR, RARITY_LABEL, type Stats } from "./data";
+import { computeStats, xpForNext, OBJECTIVES, rollItem, itemSellValue, RARITY_COLOR, RARITY_LABEL, weaponStyleFor, type Stats } from "./data";
 import {
   WORLD_W,
   WORLD_H,
@@ -18,6 +18,9 @@ import {
   NPCS,
   CITY_LIFE,
   DUNGEON,
+  ENTERABLE_HOUSES,
+  enterableHouseAt,
+  terrainHeight,
   SAFE_ZONES,
   safeZoneAt,
   KEY_POS,
@@ -51,7 +54,12 @@ export type SoundName =
   | "gate"
   | "boss"
   | "bolt"
-  | "slam";
+  | "slam"
+  | "heavy"
+  | "dagger"
+  | "staff"
+  | "spear"
+  | "scythe";
 
 export interface InteractTarget {
   kind: "marta" | "prisioneiro" | "mercador" | "bau" | "chave" | "portao";
@@ -113,7 +121,7 @@ export interface Projectile {
   damage: number;
   hostile: boolean;
   life: number;
-  kind: "bolt" | "eclipse";
+  kind: "bolt" | "eclipse" | "arcano";
 }
 
 export interface Particle {
@@ -216,6 +224,7 @@ export class Game {
   private velocityX = 0;
   private velocityY = 0;
   private swingTimer = 0;
+  private swingDuration = 0.26;
   private swingStep = -1;
   private swingCd = 0;
   private swingHitDone = false;
@@ -228,6 +237,8 @@ export class Game {
   private hurtFlash = 0;
   private walkPhase = 0;
   private specialTimer = 0;
+  private specialDuration = 0.45;
+  private insideHouseId: string | null = null;
   combo = 0;
   private comboTimer = 0;
   dead = false;
@@ -533,7 +544,12 @@ export class Game {
     this.refreshStats(0);
     this.burst(this.px, this.py, 18, RARITY_COLOR[item.rarity], 130);
     this.onEvent({ type: "sound", name: "key" });
-    this.onEvent({ type: "toast", text: `${item.name} equipado.` });
+    this.onEvent({
+      type: "toast",
+      text: item.slot === "weapon"
+        ? `${item.name} equipado — ${weaponStyleFor(item).attackName} · Especial: ${weaponStyleFor(item).specialName}.`
+        : `${item.name} equipado.`,
+    });
     this.onEvent({ type: "save" });
     return true;
   }
@@ -692,9 +708,14 @@ export class Game {
   viewState() {
     return {
       swingTimer: Math.max(0, this.swingTimer),
+      swingDuration: this.swingDuration,
       swingStep: this.swingStep,
+      weaponKind: this.stats.weapon.kind,
+      weaponColor: this.stats.weapon.color,
+      weaponReach: this.stats.weapon.reach,
       dashTimer: Math.max(0, this.dashTimer),
       specialTimer: Math.max(0, this.specialTimer),
+      specialDuration: this.specialDuration,
       hurtFlash: Math.max(0, this.hurtFlash),
       walkPhase: this.walkPhase,
       iframes: Math.max(0, this.iframes),
@@ -733,6 +754,13 @@ export class Game {
       hasKey: this.save.hasKey,
       kills: this.save.kills,
       safeZone: safeZoneAt(this.px, this.py)?.name ?? null,
+      weaponKind: this.stats.weapon.kind,
+      weaponLabel: this.stats.weapon.label,
+      attackName: this.stats.weapon.attackName,
+      specialName: this.stats.weapon.specialName,
+      weaponColor: this.stats.weapon.color,
+      houseName: enterableHouseAt(this.px, this.py)?.name ?? null,
+      terrainH: terrainHeight(this.px, this.py),
     };
   }
 
@@ -811,6 +839,14 @@ export class Game {
       this.regionName = r;
       this.onEvent({ type: "region", name: r });
     }
+    // Entrar numa casa: aviso discreto com o nome (teto fica translúcido).
+    const house = enterableHouseAt(this.px, this.py);
+    if (house && house.id !== this.insideHouseId) {
+      this.insideHouseId = house.id;
+      this.onEvent({ type: "toast", text: `${house.name} — o teto clareia para você se ver lá dentro.` });
+    } else if (!house) {
+      this.insideHouseId = null;
+    }
     // save periódico da posição
     this.saveTimer += dt;
     if (this.saveTimer > 6) {
@@ -856,21 +892,93 @@ export class Game {
       }
     }
 
-    // ataque especial: giro de lâmina em área
+    // Ataque especial: muda com o tipo de arma equipada.
     if (this.queuedSpecial) {
       this.queuedSpecial = false;
       if (this.energy >= 50 && this.specialTimer <= 0) {
+        const w = s.weapon;
         this.energy -= 50;
-        this.specialTimer = 0.45;
+        this.specialDuration = w.kind === "adaga" ? 0.32 : w.kind === "machado" || w.kind === "martelo" ? 0.62 : 0.48;
+        this.specialTimer = this.specialDuration;
         this.swingTimer = 0;
-        this.shake = Math.max(this.shake, 7);
-        this.impacts.push({ x: this.px, y: this.py, crit: true, kill: false, life: 0.4 });
-        this.onEvent({ type: "sound", name: "special" });
-        this.ring(this.px, this.py, "#a78bfa");
-        for (const e of this.enemies) {
-          if (e.state === "dead" || e.state === "dormant") continue;
-          if (dist(this.px, this.py, e.x, e.y) < 175 + e.radius) {
-            this.damageEnemy(e, s.specialDamage, Math.atan2(e.y - this.py, e.x - this.px), 320);
+        this.shake = Math.max(this.shake, w.kind === "machado" || w.kind === "martelo" ? 13 : 7);
+        this.impacts.push({ x: this.px, y: this.py, crit: true, kill: false, life: 0.45 });
+        this.onEvent({ type: "sound", name: w.kind === "cajado" ? "staff" : w.kind === "adaga" ? "dagger" : w.kind === "lanca" ? "spear" : w.kind === "foice" ? "scythe" : w.kind === "machado" || w.kind === "martelo" || w.kind === "maca" ? "heavy" : "special" });
+        this.floater(this.px, this.py - 92, w.specialName, w.color, 21);
+        const alive = this.enemies.filter((e) => e.state !== "dead" && e.state !== "dormant");
+        if (w.kind === "adaga") {
+          // Dança das Sombras: surge atrás do alvo mais próximo e apunhala.
+          let target: Enemy | null = null; let bestD = 460;
+          for (const e of alive) { const d = dist(this.px, this.py, e.x, e.y); if (d < bestD) { bestD = d; target = e; } }
+          if (target) {
+            const a = Math.atan2(target.y - this.py, target.x - this.px);
+            this.burst(this.px, this.py, 22, "#7dd3fc", 220);
+            this.px = target.x - Math.cos(a) * (target.radius + 34);
+            this.py = target.y - Math.sin(a) * (target.radius + 34);
+            this.angle = a;
+            this.iframes = Math.max(this.iframes, 0.45);
+            this.collide(this, 20);
+            this.damageEnemy(target, s.specialDamage * 1.35, a, 260);
+            for (const e of alive) {
+              if (e !== target && dist(this.px, this.py, e.x, e.y) < 130 + e.radius) {
+                this.damageEnemy(e, s.specialDamage * 0.55, Math.atan2(e.y - this.py, e.x - this.px), 180);
+              }
+            }
+          } else {
+            this.ring(this.px, this.py, w.color);
+          }
+        } else if (w.kind === "lanca") {
+          // Chuva de Lanças: perfura em linha reta à frente.
+          for (let i = 0; i < 5; i++) {
+            const spread = (i - 2) * 0.07;
+            this.projectiles.push({
+              x: this.px + Math.cos(this.angle + spread) * 30,
+              y: this.py + Math.sin(this.angle + spread) * 30,
+              vx: Math.cos(this.angle + spread) * 720,
+              vy: Math.sin(this.angle + spread) * 720,
+              damage: s.specialDamage * 0.62, hostile: false, life: 0.72, kind: "arcano",
+            });
+          }
+          this.spray(this.px, this.py, this.angle, 26, w.color, 520, 0.22);
+        } else if (w.kind === "cajado") {
+          // Nova do Eclipse: anel de projéteis arcanos + explosão central.
+          for (let i = 0; i < 10; i++) {
+            const a = (i / 10) * Math.PI * 2 + this.angle;
+            this.projectiles.push({
+              x: this.px + Math.cos(a) * 26, y: this.py + Math.sin(a) * 26,
+              vx: Math.cos(a) * 470, vy: Math.sin(a) * 470,
+              damage: s.specialDamage * 0.5, hostile: false, life: 0.95, kind: "arcano",
+            });
+          }
+          this.ring(this.px, this.py, w.color);
+          for (const e of alive) {
+            if (dist(this.px, this.py, e.x, e.y) < w.specialRadius + e.radius) {
+              this.damageEnemy(e, s.specialDamage * 0.7, Math.atan2(e.y - this.py, e.x - this.px), 300);
+            }
+          }
+        } else {
+          // Área ao redor: giro (espada), terremoto (machado/martelo),
+          // julgamento atordoante (maça) e colheita que cura (foice).
+          this.ring(this.px, this.py, w.color);
+          let hits = 0;
+          for (const e of alive) {
+            const d = dist(this.px, this.py, e.x, e.y);
+            if (d >= w.specialRadius + e.radius) continue;
+            hits += 1;
+            if (w.kind === "maca" || w.kind === "martelo") {
+              e.attackCd += 1.25;
+              if (e.state === "windup") { e.state = "recover"; e.timer = Math.max(e.timer, 0.8); }
+            }
+            this.damageEnemy(e, s.specialDamage, Math.atan2(e.y - this.py, e.x - this.px), w.kind === "machado" || w.kind === "martelo" ? 520 : 340);
+          }
+          if (w.kind === "foice" && hits > 0) {
+            const heal = Math.round(s.maxHp * 0.08 + hits * 4);
+            this.hp = Math.min(s.maxHp, this.hp + heal);
+            this.floater(this.px, this.py - 64, `+${heal} colheita`, "#c084fc", 17);
+          }
+          if (w.kind === "machado" || w.kind === "martelo") {
+            this.burst(this.px, this.py, 42, "#d6c9a8", 360);
+            this.impacts.push({ x: this.px, y: this.py, crit: true, kill: false, life: 0.55 });
           }
         }
       } else if (this.energy < 50) {
@@ -894,57 +1002,84 @@ export class Game {
       }
     }
 
-    // combo de espada (3 golpes)
+    // Combo de 3 golpes — ritmo, alcance, arco e efeito mudam com a arma.
     if (this.attackBuffer > 0 && this.swingCd <= 0 && this.dashTimer <= 0) {
+        const w = s.weapon;
         // mira assistida: vira para o inimigo mais próximo no alcance
         let best: Enemy | null = null;
-        let bestD = 190;
+        let bestD = w.projectile ? 520 : Math.max(190, w.reach + 70);
         for (const e of this.enemies) {
           if (e.state === "dead" || e.state === "dormant") continue;
           const d = dist(this.px, this.py, e.x, e.y);
-          if (d < bestD) {
-            bestD = d;
-            best = e;
-          }
+          if (d < bestD) { bestD = d; best = e; }
         }
         if (best) this.angle = Math.atan2(best.y - this.py, best.x - this.px);
         this.swingStep = (this.swingStep + 1) % 3;
         this.attackBuffer = 0;
-        this.swingTimer = 0.26;
-        this.swingCd = this.swingStep === 2 ? 0.46 : 0.32;
+        this.swingDuration = w.swingTime * (this.swingStep === 2 ? 1.18 : 1);
+        this.swingTimer = this.swingDuration;
+        this.swingCd = w.cooldown * (this.swingStep === 2 ? 1.35 : 1);
         this.swingHitDone = false;
-        this.onEvent({ type: "sound", name: "swing" });
-        // Rastro da lâmina: partículas douradas varrendo o arco do golpe,
-        // alternando o sentido a cada estágio do combo.
+        this.onEvent({ type: "sound", name: w.kind === "cajado" ? "staff" : w.kind === "adaga" ? "dagger" : w.kind === "lanca" ? "spear" : w.kind === "foice" ? "scythe" : w.kind === "machado" || w.kind === "martelo" || w.kind === "maca" ? "heavy" : "swing" });
+        // Rastro do golpe na cor da arma, varrendo o arco dela.
         const sweepDir = this.swingStep === 1 ? -1 : 1;
-        for (let i = 0; i < 12 && this.particles.length < 420; i++) {
-          const a = this.angle + sweepDir * (-0.85 + (i / 11) * 1.7);
-          const r = 74 + this.random() * 34;
+        const particles = w.kind === "adaga" ? 7 : w.kind === "machado" || w.kind === "martelo" ? 16 : 12;
+        for (let i = 0; i < particles && this.particles.length < 420; i++) {
+          const a = this.angle + sweepDir * (-w.arc / 2 + (i / Math.max(1, particles - 1)) * w.arc);
+          const r = (w.projectile ? 46 : w.reach * (0.62 + this.random() * 0.3));
           this.particles.push({
             x: this.px + Math.cos(a) * r, y: this.py + Math.sin(a) * r - 14,
             vx: Math.cos(a + sweepDir * Math.PI / 2) * 260, vy: Math.sin(a + sweepDir * Math.PI / 2) * 260,
-            life: 0.2, maxLife: 0.2, size: 3.4, color: this.swingStep === 2 ? "#f3d97b" : "#fff3cf", gravity: 0,
+            life: 0.2, maxLife: 0.2, size: w.kind === "martelo" ? 4.4 : 3.4,
+            color: this.swingStep === 2 ? w.color : "#fff3cf", gravity: 0,
           });
         }
+        if (w.projectile) {
+          // Cajado: seta arcana (o 3º golpe dispara três em leque).
+          const shots = this.swingStep === 2 ? [-0.13, 0, 0.13] : [0];
+          for (const spread of shots) {
+            this.projectiles.push({
+              x: this.px + Math.cos(this.angle + spread) * 30,
+              y: this.py + Math.sin(this.angle + spread) * 30,
+              vx: Math.cos(this.angle + spread) * 560,
+              vy: Math.sin(this.angle + spread) * 560,
+              damage: s.damage * (this.swingStep === 2 ? 0.78 : 1),
+              hostile: false, life: 1.05, kind: "arcano",
+            });
+          }
+          this.swingHitDone = true;
+        }
         // pequeno avanço no golpe (impulso, sem teleporte/atravessar parede)
-        const lunge = this.swingStep === 2 ? 300 : 215;
+        const lunge = w.lunge * (this.swingStep === 2 ? 1.3 : 1);
         this.velocityX += Math.cos(this.angle) * lunge;
         this.velocityY += Math.sin(this.angle) * lunge;
     }
     if (this.swingTimer > 0) {
       this.swingTimer -= dt;
-      if (!this.swingHitDone && this.swingTimer < 0.16) {
+      if (!this.swingHitDone && this.swingTimer < this.swingDuration * 0.58) {
         this.swingHitDone = true;
-        const reach = this.swingStep === 2 ? 118 : 102;
-        const arc = this.swingStep === 2 ? 2.2 : 1.7;
+        const w = s.weapon;
+        const reach = w.reach * (this.swingStep === 2 ? 1.14 : 1);
+        const arc = w.arc * (this.swingStep === 2 ? 1.18 : 1);
         const mult = [1, 1.12, 1.65][this.swingStep] ?? 1;
+        let hits = 0;
         for (const e of this.enemies) {
           if (e.state === "dead" || e.state === "dormant") continue;
           const d = dist(this.px, this.py, e.x, e.y);
           if (d > reach + e.radius) continue;
           const a = Math.atan2(e.y - this.py, e.x - this.px);
           if (Math.abs(angleDiff(a, this.angle)) > arc / 2 && d > 46) continue;
-          this.damageEnemy(e, s.damage * mult, a, this.swingStep === 2 ? 300 : 170);
+          hits += 1;
+          if (w.kind === "maca") e.attackCd += 0.35;
+          this.damageEnemy(e, s.damage * mult, a, w.knock * (this.swingStep === 2 ? 1.55 : 1));
+        }
+        if (hits > 0 && w.kind === "foice") {
+          this.energy = clamp(this.energy + hits * 2.5, 0, 100);
+          if (this.swingStep === 2) this.hp = Math.min(s.maxHp, this.hp + hits * 2);
+        }
+        if (hits > 0 && (w.kind === "machado" || w.kind === "martelo") && this.swingStep === 2) {
+          this.shake = Math.max(this.shake, 8);
+          this.ring(this.px + Math.cos(this.angle) * 70, this.py + Math.sin(this.angle) * 70, w.color);
         }
       }
     } else if (this.swingCd < -0.55) {
@@ -966,7 +1101,7 @@ export class Game {
         life: 0.32, maxLife: 0.32, size: 13, color: "rgba(167,139,250,0.5)", gravity: 0,
       });
     } else {
-      const slow = this.swingTimer > 0 ? 0.86 : 1;
+      const slow = this.swingTimer > 0 ? s.weapon.moveSlow : 1;
       const targetX = this.moveX * s.speed * slow;
       const targetY = this.moveY * s.speed * slow;
       const accelerating = Math.hypot(this.moveX, this.moveY) > 0.08;
@@ -1585,6 +1720,17 @@ export class Game {
         p.life = 0;
         this.hurtPlayer(p.damage);
       }
+      if (!p.hostile) {
+        for (const e of this.enemies) {
+          if (e.state === "dead" || e.state === "dormant") continue;
+          if (dist(p.x, p.y, e.x, e.y) < e.radius + 18) {
+            p.life = 0;
+            this.burst(p.x, p.y, 12, "#a78bfa", 220);
+            this.damageEnemy(e, p.damage, Math.atan2(p.vy, p.vx), 150);
+            break;
+          }
+        }
+      }
     }
     compactByLife(this.projectiles);
   }
@@ -2077,6 +2223,38 @@ export class Game {
           ctx.fillRect(Math.max(tx * tile, x), Math.max(ty * tile, y), Math.min(tile, x2 - tx * tile), Math.min(tile, y2 - ty * tile));
         }
       }
+    }
+    // Relevo no modo leve: células grandes clareiam no alto e escurecem
+    // nas depressões (mesma terrainHeight do 3D, sem granulado).
+    {
+      const cell = 150;
+      for (let gx = Math.floor(view.x / cell) * cell; gx < view.x + view.w; gx += cell) {
+        for (let gy = Math.floor(view.y / cell) * cell; gy < view.y + view.h; gy += cell) {
+          const hgt = terrainHeight(gx + cell / 2, gy + cell / 2);
+          if (Math.abs(hgt) < 0.12) continue;
+          ctx.fillStyle = hgt > 0
+            ? `rgba(226,232,246,${Math.min(0.16, hgt * 0.055)})`
+            : `rgba(4,8,14,${Math.min(0.2, -hgt * 0.14)})`;
+          ctx.fillRect(gx, gy, cell, cell);
+        }
+      }
+    }
+    // Piso das casas entráveis (interior visível no modo leve).
+    for (const house of ENTERABLE_HOUSES) {
+      if (house.x + house.w < view.x || house.x - house.w > view.x + view.w) continue;
+      if (house.y + house.h < view.y || house.y - house.h > view.y + view.h) continue;
+      ctx.fillStyle = "#4a3520";
+      ctx.fillRect(house.x - house.w / 2, house.y - house.h / 2, house.w, house.h);
+      ctx.strokeStyle = "rgba(0,0,0,0.45)";
+      ctx.lineWidth = 2;
+      for (let i = 1; i < 6; i++) {
+        const yy = house.y - house.h / 2 + (house.h / 6) * i;
+        ctx.beginPath(); ctx.moveTo(house.x - house.w / 2, yy); ctx.lineTo(house.x + house.w / 2, yy); ctx.stroke();
+      }
+      ctx.fillStyle = "rgba(93,18,32,0.85)";
+      ctx.fillRect(house.x - 42, house.y - 30, 84, 60);
+      ctx.strokeStyle = "rgba(243,217,123,0.55)";
+      ctx.strokeRect(house.x - 42, house.y - 30, 84, 60);
     }
     // 1) Ruído procedural em várias escalas: grão fino de pedra/terra, manchas
     // de cinza clara, terra escura e musgo — o chão nunca é uma cor chapada.
@@ -2655,7 +2833,23 @@ export class Game {
   private drawObstacle(ctx: CanvasRenderingContext2D, o: Obstacle) {
     ctx.save();
     ctx.translate(o.x, o.y);
-    if (o.kind === "structure") {
+    if (o.kind === "furniture") {
+      const w = o.w ?? 40; const h = o.h ?? 40;
+      ctx.fillStyle = "rgba(0,0,0,0.45)";
+      ctx.fillRect(-w / 2 + 4, -h / 2 + 7, w, h);
+      ctx.fillStyle = "#5d4126";
+      ctx.fillRect(-w / 2, -h / 2, w, h);
+      ctx.strokeStyle = "rgba(243,217,123,0.35)";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-w / 2, -h / 2, w, h);
+    } else if (o.kind === "structure" && o.label === "casa-entravel") {
+      const w = o.w ?? 40; const h = o.h ?? 18;
+      ctx.fillStyle = "#6b5a44";
+      ctx.fillRect(-w / 2, -h / 2, w, h);
+      ctx.strokeStyle = "rgba(20,14,8,0.8)";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-w / 2, -h / 2, w, h);
+    } else if (o.kind === "structure") {
       // Marco gótico no modo leve: bloco de pedra com arco ogival e flecha.
       const w = o.w ?? o.r * 2;
       const h = o.h ?? o.r * 2;
@@ -3532,14 +3726,15 @@ export class Game {
       ctx.save();
       ctx.translate(2, -18);
       const arcA = this.specialTimer > 0 ? swordAngle : swordAngle * 0.9;
-      const grad = ctx.createRadialGradient(0, 0, 30, 0, 0, 104);
+      const slashR = this.specialTimer > 0 ? Math.min(190, this.stats.weapon.specialRadius * 0.8) : this.stats.weapon.reach;
+      const grad = ctx.createRadialGradient(0, 0, 30, 0, 0, slashR);
       grad.addColorStop(0, "rgba(232,224,204,0)");
-      grad.addColorStop(0.75, this.specialTimer > 0 ? "rgba(167,139,250,0.5)" : "rgba(232,224,204,0.42)");
+      grad.addColorStop(0.75, this.stats.weapon.color + "88");
       grad.addColorStop(1, "rgba(232,224,204,0)");
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.arc(0, 0, this.specialTimer > 0 ? 150 : 104, arcA - 0.85, arcA + 0.25);
+      ctx.arc(0, 0, slashR, arcA - this.stats.weapon.arc / 2, arcA + this.stats.weapon.arc / 2);
       ctx.closePath();
       ctx.fill();
       ctx.restore();

@@ -3,9 +3,9 @@
 // `npm run test`; o Space não carrega a suíte inteira (ela não entra no
 // bundle do jogo), então aqui ficam os checks de regiões desse commit,
 // executáveis avulsos pelo engine.qa.runner.ts.
-import { DUNGEON, ENEMY_SPAWNS, NPCS, OBSTACLES, PATHS, REGIONS, SAFE_ZONES, isSafeZone, regionAt, SPAWN, WORLD_H, WORLD_W } from "./world";
+import { DUNGEON, ENEMY_SPAWNS, ENTERABLE_HOUSES, NPCS, OBSTACLES, PATHS, REGIONS, SAFE_ZONES, enterableHouseAt, isSafeZone, regionAt, SPAWN, terrainHeight, WORLD_H, WORLD_W } from "./world";
 import { Game } from "./engine";
-import { itemPower, newSave, REGION_HOOKS, rollItem } from "./data";
+import { itemPower, newSave, REGION_HOOKS, rollItem, weaponStyleFor } from "./data";
 
 export interface QaCheck {
   name: string;
@@ -246,6 +246,117 @@ export function runEngineQaSuite(): QaReport {
     }
     assert(game.enemies.some((e) => Math.abs(e.homeX - DUNGEON.x) < DUNGEON.w / 2 && Math.abs(e.homeY - DUNGEON.y) < DUNGEON.h / 2), "dungeon sem guardiões");
     return `${trees.length} árvores no lugar certo; casas espaçadas; dungeon aberta`;
+  });
+
+  check("Relevo: colinas/depressões fora, cidade/estrada/dungeon planos", () => {
+    let min = Infinity, max = -Infinity;
+    for (let y = 120; y < WORLD_H - 120; y += 160) {
+      for (let x = 120; x < WORLD_W - 120; x += 160) {
+        const h = terrainHeight(x, y);
+        assert(Number.isFinite(h), `altura não finita em ${x},${y}`);
+        min = Math.min(min, h); max = Math.max(max, h);
+      }
+    }
+    assert(max > 1.4, `sem elevação de verdade (máx ${max.toFixed(2)} m)`);
+    assert(min < -0.35, `sem depressão de verdade (mín ${min.toFixed(2)} m)`);
+    for (const zone of SAFE_ZONES) {
+      assert(Math.abs(terrainHeight(zone.x, zone.y)) < 0.05, `cidade ${zone.name} não está plana`);
+    }
+    for (const path of PATHS) for (const point of path) {
+      assert(Math.abs(terrainHeight(point.x, point.y)) < 0.08, `estrada ondulada em ${point.x},${point.y}`);
+    }
+    assert(Math.abs(terrainHeight(DUNGEON.x, DUNGEON.y)) < 0.05, "dungeon não está plana");
+    assert(Math.abs(terrainHeight(SPAWN.x, SPAWN.y)) < 0.08, "spawn não está plano");
+    // Suavidade: encosta anda sem degrau (amostra uma travessia longa).
+    let prev = terrainHeight(300, 2920);
+    for (let x = 340; x <= 3300; x += 40) {
+      const h = terrainHeight(x, 2920);
+      assert(Math.abs(h - prev) < 0.55, `degrau no relevo em x=${x}`);
+      prev = h;
+    }
+    return `relevo ${min.toFixed(2)} m .. ${max.toFixed(2)} m; áreas jogáveis planas`;
+  });
+
+  check("Casa entrável: entra pela porta, parede bloqueia, sai", () => {
+    assert(ENTERABLE_HOUSES.length >= 6, "poucas casas entráveis");
+    const house = ENTERABLE_HOUSES[0]!;
+    const save = newSave();
+    const game = new Game(save, () => undefined);
+    game.enemies = [];
+    // Começa ao sul da porta e anda para o norte até o interior.
+    game.px = house.x;
+    game.py = house.y + house.doorSide * (house.h / 2 + 130);
+    game.setMove(0, -house.doorSide);
+    let entered = false;
+    for (let i = 0; i < 420 && !entered; i++) {
+      game.update(1 / 60);
+      if (enterableHouseAt(game.px, game.py)?.id === house.id) entered = true;
+    }
+    assert(entered, `não entrou na ${house.name} (parou em ${Math.round(game.px)},${Math.round(game.py)})`);
+    // Parede lateral bloqueia: empurrar para oeste não atravessa.
+    game.setMove(-1, 0);
+    for (let i = 0; i < 300; i++) game.update(1 / 60);
+    assert(game.px > house.x - house.w / 2, "atravessou a parede lateral");
+    // Volta ao centro e sai pela porta.
+    game.px = house.x; game.py = house.y;
+    game.setMove(0, house.doorSide);
+    let exited = false;
+    for (let i = 0; i < 420 && !exited; i++) {
+      game.update(1 / 60);
+      if (!enterableHouseAt(game.px, game.py, 24)) exited = true;
+    }
+    assert(exited, "não conseguiu sair da casa");
+    return `${house.name}: porta, parede e saída OK (${ENTERABLE_HOUSES.length} casas)`;
+  });
+
+  check("Trocar de arma muda ataque, especial e ritmo", () => {
+    const save = newSave();
+    const game = new Game(save, () => undefined);
+    const base = game.stats.weapon;
+    assert(base.kind === "espada", "arma inicial não é espada");
+    const makeWeapon = (baseId: string, name: string) => ({
+      id: `qa-${baseId}`, baseId, slot: "weapon" as const, name,
+      rarity: "raro" as const, level: 5, damage: 20, defense: 0, hp: 0, crit: 5,
+    });
+    const kinds = new Set<string>();
+    for (const [baseId, name] of [
+      ["adaga-ossos", "Adaga QA"], ["machado-guerra", "Machado QA"],
+      ["lanca-exilado", "Lança QA"], ["cajado-eclipse", "Cajado QA"],
+      ["foice-cinzas", "Foice QA"], ["martelo-sino", "Martelo QA"],
+    ] as const) {
+      save.inventory.push(makeWeapon(baseId, name));
+      assert(game.equipItem(`qa-${baseId}`), `não equipou ${name}`);
+      kinds.add(game.stats.weapon.kind);
+      assert(game.stats.weapon.attackName !== base.attackName, `${name} não mudou o ataque`);
+      assert(game.stats.weapon.specialName !== base.specialName, `${name} não mudou o especial`);
+      assert(weaponStyleFor(save.equipment.weapon).kind === game.stats.weapon.kind, "estilo divergiu do equipado");
+    }
+    assert(kinds.size === 6, `tipos de arma distintos: ${kinds.size}`);
+    // Cajado ataca de longe com projétil amigo.
+    save.inventory.push(makeWeapon("cajado-aurora", "Cajado QA 2"));
+    assert(game.equipItem("qa-cajado-aurora"), "não equipou cajado");
+    game.angle = 0;
+    game.queueAttack();
+    for (let i = 0; i < 30; i++) game.update(1 / 60);
+    assert(game.viewState().projectiles.some((pr) => !pr.hostile), "cajado não disparou projétil amigo");
+    // Especial da adaga surge atrás do alvo.
+    save.inventory.push(makeWeapon("adaga-ossos", "Adaga QA 2"));
+    // id repetido não pode: troca o id antes de equipar
+    save.inventory[save.inventory.length - 1]!.id = "qa-adaga-2";
+    assert(game.equipItem("qa-adaga-2"), "não equipou adaga");
+    const target = game.enemies[0];
+    assert(!!target, "sem alvo para o especial da adaga");
+    if (target) {
+      game.enemies = [target];
+      target.x = game.px + 260; target.y = game.py; target.state = "chase";
+      const hpBefore = target.hp;
+      game.energy = 100;
+      game.queueSpecial();
+      game.update(1 / 60);
+      assert(Math.hypot(game.px - target.x, game.py - target.y) < 140, "adaga não surgiu atrás do alvo");
+      assert(target.hp < hpBefore, "especial da adaga não feriu o alvo");
+    }
+    return "6 tipos de arma com ataque/especial próprios; cajado projétil; adaga teleporte";
   });
 
   const failures = checks.filter((item) => !item.passed).length;

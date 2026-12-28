@@ -4,7 +4,6 @@ import { api } from "./save";
 import type { SaveState } from "./save";
 import { Game, type GameEvent, type InteractTarget } from "./game/engine";
 import { Renderer3D, preloadModelFiles, stopModelPreload } from "./game/renderer3d";
-import { runEngineQaSuite, type QaReport } from "./game/engine.qa";
 import {
   OBJECTIVES,
   INTRO_PAGES,
@@ -24,6 +23,8 @@ import {
   itemPower,
   itemStatLine,
   itemSellValue,
+  weaponKindFor,
+  weaponStyleFor,
   type Item,
   type ItemSlot,
   type StoryPage,
@@ -40,7 +41,6 @@ declare global {
     __THREE_GAME_DIAGNOSTICS__?: {
       renderer: () => ReturnType<Renderer3D["getDiagnostics"]>;
       state: () => Snapshot | null;
-      qa: () => QaReport;
     };
   }
 }
@@ -360,7 +360,6 @@ export function App() {
           window.__THREE_GAME_DIAGNOSTICS__ = {
             renderer: () => renderer.getDiagnostics(),
             state: () => gameRef.current?.snapshot() ?? null,
-            qa: runEngineQaSuite,
           };
           let settled = false;
           let rendererDisposed = false;
@@ -963,7 +962,7 @@ export function App() {
                 onClick={doInteract}
                 className="btn-gothic btn-gothic-primary fade-up pointer-events-auto flex min-h-14 touch-manipulation items-center gap-2 rounded-full px-6 py-3.5 text-base font-bold"
               >
-                <Glyph name="interact" /> <span>{interact.label}</span>
+                <Glyph name="talk" /> <span>{interact.label}</span>
               </button>
             </div>
           )}
@@ -982,9 +981,10 @@ export function App() {
                 onPointerUp={joyEnd}
                 onPointerCancel={joyEnd}
               >
-                <div className="absolute inset-4 rounded-full border border-white/20 bg-black/35" />
+                <div className="joystick-base absolute inset-3 rounded-full" />
+                <div className="joystick-ring absolute inset-0 rounded-full" aria-hidden="true" />
                 <div
-                  className="absolute flex h-16 w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-[#c9a227]/60 bg-[#1a1f2b]/85 text-xl"
+                  className="joystick-knob absolute flex h-16 w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full text-xl"
                   style={
                     joyKnob
                       ? { left: joyKnob.x, top: joyKnob.y }
@@ -1007,7 +1007,7 @@ export function App() {
                     }}
                   >
                     <Glyph name="potion" />
-                    <span className="text-[11px] leading-none">{snap?.potions ?? 0}</span>
+                    <span className="combat-label">POÇÃO · {snap?.potions ?? 0}</span>
                   </button>
                   <button
                     type="button"
@@ -1028,32 +1028,34 @@ export function App() {
                   }}
                 >
                   <Glyph name="dash" />
-                  <span className="text-[10px] tracking-wider">DASH</span>
+                  <span className="combat-label">ESQUIVA</span>
                 </button>
                 <div className="flex flex-col items-center gap-2.5">
                   <button
                     type="button"
-                    aria-label="Ataque especial Lâmina do Eclipse"
+                    aria-label={`Ataque especial ${snap?.specialName ?? "Giro do Eclipse"}`}
                     className={`btn-combat h-16 w-16 text-2xl ${snap?.specialReady ? "special-ready" : "opacity-70"}`}
                     onPointerDown={(e) => {
                       e.preventDefault();
                       gameRef.current?.queueSpecial();
                     }}
                   >
-                    <Glyph name="eclipse" />
-                    <span className="text-[10px] tracking-wider">ESPECIAL</span>
+                    <Glyph name="eclipse" className="special-glyph" />
+                    <span className="combat-label">ESPECIAL</span>
+                    <span className="combat-sub">{snap?.specialName ?? "Giro do Eclipse"}</span>
                   </button>
                   <button
                     type="button"
-                    aria-label="Atacar com a espada"
+                    aria-label={`Atacar — ${snap?.attackName ?? "Cortes do Exílio"}`}
                     className="btn-combat h-24 w-24 text-4xl"
                     onPointerDown={(e) => {
                       e.preventDefault();
                       gameRef.current?.queueAttack();
                     }}
                   >
-                    <Glyph name="sword" />
-                    <span className="text-[11px] tracking-wider">ATACAR</span>
+                    <Glyph name={snap?.weaponKind ?? "espada"} />
+                    <span className="combat-label combat-label-main">ATACAR</span>
+                    <span className="combat-sub">{snap?.attackName ?? "Cortes do Exílio"}</span>
                   </button>
                 </div>
               </div>
@@ -1256,36 +1258,52 @@ export function App() {
 }
 
 function Glyph({ name, className = "" }: { name: string; className?: string }) {
+  // Ícones SVG próprios, coesos (traço dourado de Valdris), zero emoji:
+  // cada botão e cada tipo de arma tem desenho reconhecível de longe.
   const paths: Record<string, string> = {
-    heart: "M20.8 8.8c0 5.2-8.8 11-8.8 11s-8.8-5.8-8.8-11a4.8 4.8 0 0 1 8.8-2.5 4.8 4.8 0 0 1 8.8 2.5Z",
-    shield: "M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Zm-3-11 2 2 4-4",
-    target: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Zm0-5a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0-5h.01",
-    flame: "M12 22c4.5 0 7-3.2 7-7 0-3-1.8-5.2-4-7-.2 2-1 3-2 4-1-4-3-6-5-8 0 4-3 6-3 11 0 4 2.8 7 7 7Z",
-    fog: "M3 8h18M6 12h12M4 16h16M8 20h8",
-    coin: "M12 3.5c-4.7 0-8 3.7-8 8.5s3.3 8.5 8 8.5 8-3.7 8-8.5-3.3-8.5-8-8.5ZM9 9.2c.4-1 1.3-1.6 3-1.6 1.5 0 2.6.6 3 1.7M12 7.6v8.8m-3 0c.5 1 1.5 1.6 3 1.6 1.7 0 2.8-.7 3.1-1.8",
-    potion: "M9 3h6m-5 0v5l-4.2 7.1A4.5 4.5 0 0 0 9.7 22h4.6a4.5 4.5 0 0 0 3.9-6.9L14 8V3M8 14h8",
-    key: "M14.5 7.5a5 5 0 1 1-9.9 1 5 5 0 0 1 9.9-1ZM14 10l7 7m-3-3 2-2m-5-1 2-2",
-    interact: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v5m0 3.5h.01",
-    bag: "M6 8h12l1 13H5L6 8Zm3 0V6a3 3 0 0 1 6 0v2m-6 5h6",
-    wood: "M4 17c6 1 12-1 16-6l-3-3C13 13 8 15 4 14v3Zm0 0v3h13m-9-6 3 3m-6 0 3 3",
-    stone: "M5 19 3 12l5-6h8l5 6-2 7H5Zm3-7h8m-5-6 2 6-2 7",
-    essence: "M12 3l4 6-4 12L8 9l4-6Zm-4 6h8m-4 0v12",
-    pause: "M9 5v14M15 5v14",
-    move: "M12 3v18m-4-4 4 4 4-4M8 7l4-4 4 4M3 12h18m-4-4 4 4-4 4",
-    dash: "M13 2 4 14h7l-1 8 10-13h-7l1-7Z",
-    eclipse: "M20 12a8 8 0 1 1-8-8 6.5 6.5 0 0 0 8 8Z",
-    sword: "m14 4 6-2-2 6-9 9-4-4 9-9ZM5 14l5 5m-7 2 4-4",
-    sunrise: "M3 18h18M5 14a7 7 0 0 1 14 0M12 2v4m-7 1 2 2m12-2-2 2M2 12h3m14 0h3",
-    rotate: "M20 7v5h-5M4 17v-5h5M5.6 9A7 7 0 0 1 18 6l2 6M4 12l2 6a7 7 0 0 0 12.4-3",
-    helmet: "M4 15a8 8 0 0 1 16 0v3H4v-3Zm8-11v7m-8 7h16m-13 0v3m10-3v3",
-    armor: "M8 3 4 6l2 5v10h12V11l2-5-4-3a4 4 0 0 1-8 0Zm4 5v13M6 14h12",
+    heart: "M12 20.5S3.5 15.4 3.5 9.6A4.6 4.6 0 0 1 12 6.7a4.6 4.6 0 0 1 8.5 2.9c0 5.8-8.5 10.9-8.5 10.9Zm-4-9.5h2.6l1.2-2.4 1.8 4 1.2-1.6h2.2",
+    shield: "M12 21.5 5 18.8V11c0-3.4 2.9-6.3 7-7.5 4.1 1.2 7 4.1 7 7.5v7.8l-7 2.7Zm0-14.2v10.6M7.6 9.6c1.4 1 2.9 1.5 4.4 1.5s3-.5 4.4-1.5",
+    target: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-4.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9Zm0-4.5h.01M12 1.8v3M12 19.2v3M1.8 12h3M19.2 12h3",
+    flame: "M12 21.5c4.2 0 6.8-2.9 6.8-6.6 0-2.8-1.6-5-3.7-6.8-.2 1.9-1 2.9-1.9 3.9C12.2 8.4 10.4 6 8.2 3.8c.1 3.9-2.9 5.9-2.9 11.1 0 3.7 2.6 6.6 6.7 6.6Zm0-3.2c-1.6 0-2.7-1.2-2.7-2.8 0-1.4 1-2.3 2.7-4 1.7 1.7 2.7 2.6 2.7 4 0 1.6-1.1 2.8-2.7 2.8Z",
+    fog: "M3.5 8.5h13.5a3 3 0 1 0-3-3M5.5 12.5h15a2.6 2.6 0 1 1-2.6 2.6M3.5 16.5h11M7 20h8",
+    coin: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13.2a4.2 4.2 0 1 0 0 8.4 4.2 4.2 0 0 0 0-8.4Zm0 1.6v5.2M9.8 10.2c.5-.7 1.2-1 2.2-1 1.1 0 1.9.5 2.2 1.2M9.8 13.8c.5.7 1.2 1 2.2 1 1.1 0 1.9-.5 2.2-1.2",
+    potion: "M9.5 2.8h5M10.2 2.8v4.4L5.9 14a4.8 4.8 0 0 0 4.2 7.2h3.8A4.8 4.8 0 0 0 18.1 14l-4.3-6.8V2.8M7.2 14.2h9.6M10 17.4h.01M13.8 18.6h.01M12.2 15.9h.01",
+    key: "M14.8 7.2a4.7 4.7 0 1 1-9.3 1.2 4.7 4.7 0 0 1 9.3-1.2Zm-.8 2.8 6.8 6.8m-2.6-2.6 2.1-2.1m-4.9-.6 2-2",
+    talk: "M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H12l-4.6 4v-4H6.5A2.5 2.5 0 0 1 4 13.5v-8Zm4.2 4.2h7.6M8.2 12.6h4.8",
+    interact: "M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H12l-4.6 4v-4H6.5A2.5 2.5 0 0 1 4 13.5v-8Zm4.2 4.2h7.6M8.2 12.6h4.8",
+    bag: "M5.2 8.2h13.6l1 12.3H4.2l1-12.3Zm3.3 0V6.4a3.5 3.5 0 0 1 7 0v1.8M8.5 12.4h7M9.6 12.4v3.2M14.4 12.4v3.2M10.6 18h2.8",
+    wood: "M3.5 16.5c5.8 1.2 11.6-.8 16-6.2l-3.2-3.2c-4 4.8-8.6 6.9-12.8 6v3.4Zm0 0v3.6h13.2m-9-6.2 3.2 3.2m-6.4 0 3.2 3.2",
+    stone: "M5 19.5 3.2 12.4 8 5.8h8l4.8 6.6L19 19.5H5Zm3.2-7.2h7.6M11 5.8l1.8 6.5L11 19.5",
+    essence: "M12 2.8 16.2 9 12 21.2 7.8 9 12 2.8ZM7.8 9h8.4M12 9v12.2M9.6 5.9 12 9l2.4-3.1",
+    pause: "M8.2 4.5v15M15.8 4.5v15M6.4 4.5h3.6M14 4.5h3.6M6.4 19.5h3.6M14 19.5h3.6",
+    move: "M12 2.8 14.3 8l5.2-2.3-2.3 5.2 5.2 2.3-5.2 2.3 2.3 5.2-5.2-2.3-2.3 5.2-2.3-5.2-5.2 2.3 2.3-5.2-5.2-2.3 5.2-2.3-2.3-5.2L9.7 8 12 2.8Zm0 6.7a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z",
+    dash: "M3 7.5h7.5M2.2 12h8.6M3.8 16.5h6.4M14.2 4.8 20 12l-5.8 7.2M11.4 7.6 15.6 12l-4.2 4.4",
+    eclipse: "M19.8 13.2A8.3 8.3 0 1 1 10.8 4.2a6.7 6.7 0 0 0 9 9Zm-8.2-6.4.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8Z",
+    sword: "m15.5 3.2 5.3-1.5-1.5 5.3-9.7 9.7-3.8-3.8 9.7-9.7Zm-9.2 9.2 5 5M3.4 20.6l3.9-3.9M4.8 16.2l3 3",
+    espada: "m15.5 3.2 5.3-1.5-1.5 5.3-9.7 9.7-3.8-3.8 9.7-9.7Zm-9.2 9.2 5 5M3.4 20.6l3.9-3.9M4.8 16.2l3 3",
+    adaga: "m16.8 2.8 4.4-.6-.6 4.4-8.2 8.2-3.8-3.8 8.2-8.2Zm-7.7 8.7 3.4 3.4M4.2 19.8l4.2-4.2M6 15.8l2.4 2.4m8.9-12.4 1.5 1.5",
+    machado: "M13.5 3.2c3.8.4 6.7 3 7.6 7-2.8 1.7-6.1 1.6-9-.2l-1.6 1.6-2.8-2.8 1.6-1.6c-1.8-2.9-1.9-6.2-.2-9 1.4 2.9 3 4.5 4.4 5Zm-4.8 5.6L3.4 21.2M6.6 15l2.4 2.4",
+    maca: "M15.2 3.4a5.2 5.2 0 0 1 5.4 5.4c0 2-1.1 3.7-2.8 4.6l-3.4-3.4c.9-1.7 1.2-3.9.8-6.6Zm-1.4 6.2-9 9M3.6 20.4l2.8-2.8M7.8 14l2.2 2.2m5.4-9.8 1.6 1.6m1.8-3.2.4 2.2",
+    lanca: "m17.8 2.4 3.8-.8-.8 3.8-4.6 4.6-3.8-3.8 5.4-3.8ZM12.8 11.2 3.4 20.6M7.6 13.6l2.8 2.8M15.4 6.2l2.4 2.4",
+    foice: "M20.5 3.5c-6.8.6-11.8 5-13.4 11.6l2.6 2.6C11 12.4 15.2 8.6 20.5 7.4V3.5ZM8.8 14.2 3.6 20.8M11.4 16.8l1.8 1.8",
+    martelo: "M9.8 3.4h8.6v6.2H9.8zM9.8 6.5H6.4v3.1h3.4m4.3 0-8 8M4 20.6l2.8-2.8M8.6 13.6l2.2 2.2",
+    cajado: "M15.8 8.6 5.4 20.8M15.8 8.6a3.6 3.6 0 1 1 3.4-4.8 3.6 3.6 0 0 1-3.4 4.8Zm.4-3.4h.01M12.4 3.2l.6 1.7 1.7.6-1.7.6-.6 1.7-.6-1.7-1.7-.6 1.7-.6.6-1.7Z",
+    sunrise: "M3 18.5h18M5.5 14.5a6.5 6.5 0 0 1 13 0M12 2.5v3.8M4.8 5.8l2.4 2.4M19.2 5.8l-2.4 2.4M2.5 11.5h3M18.5 11.5h3M7 21h10",
+    rotate: "M20.2 7.2v5.2h-5.2M3.8 16.8v-5.2h5.2M5.9 9.2A7.2 7.2 0 0 1 18.3 6.4l1.9 6M3.8 11.6l1.9 6a7.2 7.2 0 0 0 12.4-2.8",
+    helmet: "M4.2 15.2a7.8 7.8 0 0 1 15.6 0v3H4.2v-3Zm7.8-11v7.4M4.2 18.2h15.6M7 18.2v2.8M17 18.2v2.8M8.2 12.8h7.6",
+    armor: "M8.2 3.2 4 6.2l2.1 4.8v10h11.8V11L20 6.2l-4.2-3a4.2 4.2 0 0 1-7.6 0ZM12 8.2v12.8M6.4 14h11.2M9.2 17.4h5.6",
   };
-  return <svg className={className} width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name] ?? paths.sword} /></svg>;
+  return (
+    <svg className={className} width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={paths[name] ?? paths.espada} />
+    </svg>
+  );
 }
 
 
 function EquipmentSlotCard({ slot, item }: { slot: ItemSlot; item: Item | null }) {
-  const icon = slot === "weapon" ? "sword" : slot === "helmet" ? "helmet" : "armor";
+  const icon = slot === "weapon" ? weaponKindFor(item) : slot === "helmet" ? "helmet" : "armor";
+  const style = slot === "weapon" && item ? weaponStyleFor(item) : null;
   return (
     <div className="equipment-slot" style={{ borderColor: item ? RARITY_COLOR[item.rarity] : undefined }}>
       <span className="equipment-slot-label">{SLOT_LABEL[slot].toUpperCase()}</span>
@@ -1293,6 +1311,7 @@ function EquipmentSlotCard({ slot, item }: { slot: ItemSlot; item: Item | null }
       <strong style={{ color: item ? RARITY_COLOR[item.rarity] : undefined }}>{item?.name ?? "Vazio"}</strong>
       <small>{item ? `Nv. ${item.level} · ${RARITY_LABEL[item.rarity]}` : "Nenhuma peça"}</small>
       <small className="equipment-slot-stats">{item ? itemStatLine(item) : ""}</small>
+      {style && <small className="equipment-slot-style" style={{ color: style.color }}>{style.attackName} · {style.specialName}</small>}
     </div>
   );
 }
@@ -1317,12 +1336,60 @@ function KaelFigure({ equipment }: { equipment: SaveState["equipment"] }) {
       <path d="M90 20 V58 M64 58 H116" stroke={helmetColor} strokeWidth="2.5" />
       <circle cx="81" cy="52" r="2.6" fill="#171204" />
       <circle cx="99" cy="52" r="2.6" fill="#171204" />
-      <g transform="rotate(38 142 142)">
-        <path d="M142 58 L150 42 L158 58 L154 142 H146 Z" fill="#dbe4f2" stroke={weaponColor} strokeWidth="2.5" />
-        <rect x="132" y="140" width="36" height="7" rx="3" fill={weaponColor} />
-        <rect x="146" y="147" width="8" height="30" rx="3" fill="#4a3520" />
-        <circle cx="150" cy="182" r="6" fill={weaponColor} />
-      </g>
+      {(() => {
+        const kind = weaponKindFor(equipment.weapon);
+        if (kind === "machado") return (
+          <g transform="rotate(24 142 142)">
+            <rect x="146" y="66" width="8" height="112" rx="3" fill="#4a3520" />
+            <path d="M150 58 Q188 66 190 104 Q168 122 150 112 Z" fill="#dbe4f2" stroke={weaponColor} strokeWidth="2.5" />
+            <circle cx="150" cy="184" r="6" fill={weaponColor} />
+          </g>
+        );
+        if (kind === "martelo" || kind === "maca") return (
+          <g transform="rotate(24 142 142)">
+            <rect x="146" y="84" width="8" height="94" rx="3" fill="#4a3520" />
+            {kind === "martelo"
+              ? <rect x="122" y="48" width="56" height="38" rx="5" fill="#9aa3b8" stroke={weaponColor} strokeWidth="2.5" />
+              : <circle cx="150" cy="66" r="24" fill="#9aa3b8" stroke={weaponColor} strokeWidth="2.5" />}
+            <circle cx="150" cy="184" r="6" fill={weaponColor} />
+          </g>
+        );
+        if (kind === "lanca") return (
+          <g transform="rotate(18 142 142)">
+            <rect x="147" y="62" width="6" height="122" rx="3" fill="#4a3520" />
+            <path d="M150 18 L160 62 L140 62 Z" fill="#dbe4f2" stroke={weaponColor} strokeWidth="2.5" />
+            <path d="M150 74 L172 88 L150 98 Z" fill={weaponColor} opacity="0.85" />
+          </g>
+        );
+        if (kind === "cajado") return (
+          <g transform="rotate(16 142 142)">
+            <rect x="147" y="70" width="6" height="114" rx="3" fill="#4a3520" />
+            <circle cx="150" cy="52" r="17" fill="#2a1a4d" stroke={weaponColor} strokeWidth="3" />
+            <circle cx="150" cy="52" r="6" fill={weaponColor} />
+          </g>
+        );
+        if (kind === "foice") return (
+          <g transform="rotate(20 142 142)">
+            <rect x="147" y="66" width="6" height="118" rx="3" fill="#4a3520" />
+            <path d="M150 62 Q196 54 202 96 Q176 76 150 82 Z" fill="#dbe4f2" stroke={weaponColor} strokeWidth="2.5" />
+          </g>
+        );
+        if (kind === "adaga") return (
+          <g transform="rotate(42 142 142)">
+            <path d="M142 96 L150 78 L158 96 L154 142 H146 Z" fill="#dbe4f2" stroke={weaponColor} strokeWidth="2.5" />
+            <rect x="134" y="140" width="32" height="7" rx="3" fill={weaponColor} />
+            <rect x="146" y="147" width="8" height="26" rx="3" fill="#4a3520" />
+          </g>
+        );
+        return (
+          <g transform="rotate(38 142 142)">
+            <path d="M142 58 L150 42 L158 58 L154 142 H146 Z" fill="#dbe4f2" stroke={weaponColor} strokeWidth="2.5" />
+            <rect x="132" y="140" width="36" height="7" rx="3" fill={weaponColor} />
+            <rect x="146" y="147" width="8" height="30" rx="3" fill="#4a3520" />
+            <circle cx="150" cy="182" r="6" fill={weaponColor} />
+          </g>
+        );
+      })()}
     </svg>
   );
 }
@@ -1371,6 +1438,8 @@ function InventoryPanel({
               <div className="inventory-stat"><span>Dano da arma</span><b>{Math.round(game.stats.damage)}</b></div>
               <div className="inventory-stat"><span>Defesa</span><b>{Math.round(game.stats.armor * 100)}%</b></div>
               <div className="inventory-stat"><span>Crítico</span><b>{Math.round(game.stats.critChance * 100)}%</b></div>
+              <div className="inventory-stat"><span>Arma · {game.stats.weapon.label}</span><b style={{ color: game.stats.weapon.color }}>{game.stats.weapon.attackName}</b></div>
+              <div className="inventory-stat"><span>Especial</span><b style={{ color: game.stats.weapon.color }}>{game.stats.weapon.specialName}</b></div>
               <div className="inventory-stat"><span>Ouro · Poções</span><b>{snap.gold} · {snap.potions}</b></div>
               <div className="inventory-stat"><span>Madeira · Pedra · Essência</span><b>{game.save.materials.madeira} · {game.save.materials.pedra} · {game.save.materials.essencia}</b></div>
             </div>
@@ -1403,19 +1472,26 @@ function InventoryPanel({
                     : item.defense - (equipped?.defense ?? 0);
                   const mainLabel = item.slot === "weapon" ? "dano" : "defesa";
                   return (
-                    <article key={item.id} className="inventory-item" style={{ borderColor: RARITY_COLOR[item.rarity] }}>
+                    <article key={item.id} className="inventory-item" style={{ borderColor: RARITY_COLOR[item.rarity], boxShadow: `inset 0 0 0 1px rgba(0,0,0,.65), 0 0 18px ${RARITY_COLOR[item.rarity]}33` }}>
                       <button type="button" className="inventory-item-main touch-manipulation"
                         aria-label={`Equipar ${item.name}`}
                         onClick={() => { if (game.equipItem(item.id)) onChanged(); }}>
                         <span className="inventory-item-top">
-                          <Glyph name={item.slot === "weapon" ? "sword" : item.slot === "helmet" ? "helmet" : "armor"} />
-                          <span style={{ color: RARITY_COLOR[item.rarity] }}>{RARITY_LABEL[item.rarity]} · Nv. {item.level}</span>
+                          <span className="inventory-item-icon" style={{ borderColor: RARITY_COLOR[item.rarity], color: item.slot === "weapon" ? weaponStyleFor(item).color : RARITY_COLOR[item.rarity] }}>
+                            <Glyph name={item.slot === "weapon" ? weaponKindFor(item) : item.slot === "helmet" ? "helmet" : "armor"} />
+                          </span>
+                          <span style={{ color: RARITY_COLOR[item.rarity] }}>{RARITY_LABEL[item.rarity]} · Nv. {item.level}<br /><small className="inventory-power">Poder {Math.round(itemPower(item))}</small></span>
                           <span className={diff > 0 ? "compare-up" : diff < 0 ? "compare-down" : "compare-same"}>
                             {diff > 0 ? `▲ +${diff}` : diff < 0 ? `▼ ${diff}` : "= igual"}
                           </span>
                         </span>
                         <strong>{item.name}</strong>
-                        <small>{SLOT_LABEL[item.slot]} · {itemStatLine(item)}</small>
+                        <small>{item.slot === "weapon" ? `${weaponStyleFor(item).label} · ` : `${SLOT_LABEL[item.slot]} · `}{itemStatLine(item)}</small>
+                        {item.slot === "weapon" && (
+                          <small className="inventory-weapon-style" style={{ color: weaponStyleFor(item).color }}>
+                            {weaponStyleFor(item).attackName} · Especial: {weaponStyleFor(item).specialName}
+                          </small>
+                        )}
                         <small className={mainDiff > 0 ? "compare-up" : mainDiff < 0 ? "compare-down" : "compare-same"}>
                           {mainDiff > 0 ? `▲ +${mainDiff} de ${mainLabel} vs equipado`
                             : mainDiff < 0 ? `▼ ${mainDiff} de ${mainLabel} vs equipado`

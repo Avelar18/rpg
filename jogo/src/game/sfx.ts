@@ -116,6 +116,27 @@ export function playSound(name: SoundName) {
     case "bolt":
       noise(0.12, 0.07, 3000);
       break;
+    case "heavy":
+      noise(0.22, 0.14, 520);
+      tone(96, 0.28, "triangle", 0.16, 48);
+      break;
+    case "dagger":
+      noise(0.08, 0.09, 4200);
+      tone(1560, 0.08, "sine", 0.05, 980);
+      break;
+    case "staff":
+      tone(740, 0.24, "sine", 0.1, 1320);
+      tone(1108, 0.3, "triangle", 0.06, 1760, 0.05);
+      noise(0.18, 0.05, 2600);
+      break;
+    case "spear":
+      noise(0.13, 0.1, 3100);
+      tone(520, 0.12, "triangle", 0.06, 260);
+      break;
+    case "scythe":
+      noise(0.26, 0.12, 1500);
+      tone(330, 0.3, "sawtooth", 0.05, 165);
+      break;
     case "slam":
       tone(60, 0.4, "sine", 0.28, 32);
       noise(0.3, 0.16, 240);

@@ -20,6 +20,7 @@ import {
   mulberry32,
   obstaclesNear,
   regionAt,
+  terrainHeight,
   type RegionId,
 } from "./world";
 
@@ -1436,7 +1437,7 @@ export async function buildGothicStructures(
     group.parts.forEach((part, i) => {
       euler.set(part.rx, part.ry, part.rz, "YXZ");
       quat.setFromEuler(euler);
-      pos.set(wx(part.x), part.h, wz(part.y));
+      pos.set(wx(part.x), terrainHeight(part.x, part.y) + part.h - 0.05, wz(part.y));
       scale.set(part.sx, part.sy, part.sz);
       matrix.compose(pos, quat, scale);
       inst.setMatrixAt(i, matrix);

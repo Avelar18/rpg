@@ -200,8 +200,125 @@ export const PATHS: { x: number; y: number }[][] = [
   [{ x: 6500, y: 5200 }, { x: 6180, y: 5080 }, { x: 5900, y: 4990 }],
 ];
 
+
+// Casas ENTRÁVEIS: estruturas 3D com interior (piso, móveis, lareira).
+// A colisão é feita por segmentos de parede com vão de porta; o teto e a
+// parede da frente ficam translúcidos quando o Kael entra (renderer3d).
+export interface EnterableHouse {
+  id: string;
+  name: string;
+  x: number; y: number; w: number; h: number;
+  seed: number;
+  doorSide: 1 | -1; // 1 = porta ao sul, -1 = porta ao norte
+  theme: "vila" | "porto" | "boreal" | "crepusculo" | "charco" | "fronteira";
+}
+export const ENTERABLE_HOUSES: EnterableHouse[] = [
+  { id: "casa-vigilia", name: "Casa da Vigília", x: 1175, y: 2395, w: 200, h: 150, seed: 36, doorSide: 1, theme: "vila" },
+  { id: "casa-porto", name: "Casa do Porto das Cinzas", x: 2630, y: 5250, w: 190, h: 150, seed: 8104, doorSide: 1, theme: "porto" },
+  { id: "casa-boreal", name: "Casa da Coroa Boreal", x: 7430, y: 1090, w: 190, h: 150, seed: 8204, doorSide: 1, theme: "boreal" },
+  { id: "casa-crepusculo", name: "Casa do Crepúsculo", x: 8050, y: 5990, w: 195, h: 150, seed: 8304, doorSide: 1, theme: "crepusculo" },
+  { id: "cabana-charco", name: "Cabana do Charco", x: 3860, y: 2260, w: 190, h: 145, seed: 500, doorSide: 1, theme: "charco" },
+  { id: "casa-fronteira-norte", name: "Casa da Fronteira Norte", x: 5200, y: 650, w: 210, h: 165, seed: 1200, doorSide: 1, theme: "fronteira" },
+  { id: "casa-costa", name: "Casa da Costa das Cinzas", x: 900, y: 4300, w: 230, h: 180, seed: 1203, doorSide: -1, theme: "porto" },
+  { id: "casa-observatorio", name: "Casa do Observatório", x: 7600, y: 3900, w: 250, h: 190, seed: 1206, doorSide: 1, theme: "crepusculo" },
+];
+export function enterableHouseAt(x: number, y: number, pad = 0): EnterableHouse | null {
+  for (const house of ENTERABLE_HOUSES) {
+    if (Math.abs(x - house.x) <= house.w / 2 + pad && Math.abs(y - house.y) <= house.h / 2 + pad) return house;
+  }
+  return null;
+}
+
+// ---- Relevo real do cenário ----------------------------------------------
+// Altura analítica em metros: colinas suaves, encostas e depressões por
+// bioma, achatada onde o jogo precisa ser plano e legível (cidades/safe
+// zones, estradas, dungeon, catedral, casas e pontos de interesse).
+// Personagem, mobs, NPCs, props e câmera amostram a mesma função, então
+// ninguém flutua nem atravessa o chão.
+const smooth01 = (t: number) => {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
+};
+const PATH_SEGMENTS: { ax: number; ay: number; bx: number; by: number }[] = [];
+for (const path of PATHS) {
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1] as { x: number; y: number };
+    const b = path[i] as { x: number; y: number };
+    PATH_SEGMENTS.push({ ax: a.x, ay: a.y, bx: b.x, by: b.y });
+  }
+}
+function segmentDistance(x: number, y: number, s: { ax: number; ay: number; bx: number; by: number }): number {
+  const dx = s.bx - s.ax, dy = s.by - s.ay;
+  const t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (y - s.ay) * dy) / Math.max(1, dx * dx + dy * dy)));
+  return Math.hypot(x - (s.ax + dx * t), y - (s.ay + dy * t));
+}
+// Colinas/depressões nomeadas (centro, raio, altura em metros).
+const RELIEF_BUMPS: [number, number, number, number][] = [
+  [620, 520, 760, 1.7], [1650, 1050, 620, 1.15], // floresta: morro noroeste
+  [2250, 2250, 560, 0.85], [3350, 1550, 520, 1.0], // cemitério ondulado
+  [3950, 900, 620, -0.75], [4000, 2650, 560, -0.6], // charco afundado
+  [1500, 2920, 1050, 2.15], [2950, 2780, 760, 1.55], // planalto elevado
+  [5450, 620, 900, 1.65], [8550, 620, 980, 1.95], [7050, 1500, 760, 1.1], // coroa boreal
+  [5650, 2550, 900, 1.25], [8850, 2750, 860, 1.5], // ermos
+  [1050, 4050, 900, 1.05], [1250, 5850, 980, -0.7], [3450, 4550, 820, 1.2], // costa
+  [5550, 3950, 900, 1.35], [8450, 4650, 980, 1.7], [6250, 6450, 920, 1.15], [9150, 6550, 760, 1.4], // crepúsculo
+];
+const FLAT_POINTS: [number, number, number][] = [
+  [650, 2280, 260], [840, 1880, 240], [980, 2210, 240], [1520, 545, 300],
+  [2850, 1280, 340], [3050, 1720, 340], [2850, 430, 420],
+];
+export function terrainHeight(x: number, y: number): number {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return 0;
+  const cx = Math.max(0, Math.min(WORLD_W, x));
+  const cy = Math.max(0, Math.min(WORLD_H, y));
+  // Ondulação ampla multi-escala (sem granulado: só formas grandes).
+  let h =
+    Math.sin(cx * 0.00112 + Math.sin(cy * 0.00071) * 1.7) * Math.cos(cy * 0.00128 - Math.sin(cx * 0.00063) * 1.4) * 0.62 +
+    Math.sin((cx + cy) * 0.00205 + 1.3) * 0.3 +
+    Math.sin(cx * 0.0037 - cy * 0.0029) * 0.16;
+  for (const [bx, by, radius, amp] of RELIEF_BUMPS) {
+    const d = Math.hypot(cx - bx, cy - by) / radius;
+    if (d < 1.6) h += amp * Math.exp(-d * d * 1.65);
+  }
+  // Bordas do mundo sobem como encosta (fecha o horizonte sem muro).
+  const edge = Math.min(cx, cy, WORLD_W - cx, WORLD_H - cy);
+  h += (1 - smooth01(edge / 520)) * 1.55;
+  // Achata onde precisa ser jogável/plano.
+  let flat = 1;
+  for (const zone of SAFE_ZONES) {
+    const d = Math.hypot(cx - zone.x, cy - zone.y);
+    flat = Math.min(flat, smooth01((d - (zone.r + 30)) / 340));
+  }
+  // Estradas: piso plano com transição suave para a encosta.
+  let pathDist = Infinity;
+  for (const seg of PATH_SEGMENTS) {
+    if (cx < Math.min(seg.ax, seg.bx) - 340 || cx > Math.max(seg.ax, seg.bx) + 340) continue;
+    if (cy < Math.min(seg.ay, seg.by) - 340 || cy > Math.max(seg.ay, seg.by) + 340) continue;
+    const d = segmentDistance(cx, cy, seg);
+    if (d < pathDist) pathDist = d;
+    if (pathDist < 70) break;
+  }
+  flat = Math.min(flat, smooth01((pathDist - 78) / 230));
+  // Dungeon e catedral: piso de pedra plano.
+  const dungeonDx = Math.max(0, Math.abs(cx - DUNGEON.x) - DUNGEON.w / 2);
+  const dungeonDy = Math.max(0, Math.abs(cy - DUNGEON.y) - DUNGEON.h / 2);
+  flat = Math.min(flat, smooth01(Math.hypot(dungeonDx, dungeonDy) / 260));
+  const cathedralDx = Math.max(0, Math.abs(cx - 2750) - 800);
+  const cathedralDy = Math.max(0, Math.abs(cy - 700) - 700);
+  flat = Math.min(flat, 0.12 + 0.88 * smooth01(Math.hypot(cathedralDx, cathedralDy) / 320));
+  for (const [fx, fy, radius] of FLAT_POINTS) {
+    flat = Math.min(flat, smooth01((Math.hypot(cx - fx, cy - fy) - radius * 0.55) / (radius * 0.75)));
+  }
+  for (const house of ENTERABLE_HOUSES) {
+    const dx = Math.max(0, Math.abs(cx - house.x) - house.w / 2);
+    const dy = Math.max(0, Math.abs(cy - house.y) - house.h / 2);
+    flat = Math.min(flat, smooth01(Math.hypot(dx, dy) / 210));
+  }
+  return h * flat;
+}
+
 export interface Obstacle {
-  kind: "house" | "tomb" | "tree" | "pillar" | "wall" | "rock" | "mausoleum" | "forge" | "cage" | "altar" | "statue" | "structure";
+  kind: "house" | "tomb" | "tree" | "pillar" | "wall" | "rock" | "mausoleum" | "forge" | "cage" | "altar" | "statue" | "structure" | "furniture";
   x: number;
   y: number;
   r: number; // raio de colisão
@@ -227,6 +344,42 @@ function buildObstacles(): Obstacle[] {
   const rnd = mulberry32(20261227);
   const obs: Obstacle[] = [];
   const add = (o: Obstacle) => obs.push(o);
+  // Casa comum = sólido fechado. Casa entrável = paredes com vão de porta
+  // + móveis com colisão, interior livre para andar (ver ENTERABLE_HOUSES).
+  const addHouse = (x: number, y: number, w: number, h: number, seed: number) => {
+    const enterable = ENTERABLE_HOUSES.find((house) => house.x === x && house.y === y);
+    if (!enterable) {
+      add({ kind: "house", x, y, r: Math.max(w, h) / 2, w, h, seed });
+      return;
+    }
+    const t = 18; // espessura da parede (unidades do mapa)
+    const doorGap = 78;
+    const frontY = y + enterable.doorSide * (h / 2 - t / 2);
+    const backY = y - enterable.doorSide * (h / 2 - t / 2);
+    const segW = (w - doorGap) / 2;
+    const wall = (wx: number, wy: number, ww: number, hh: number, s: number) =>
+      add({ kind: "structure", x: wx, y: wy, r: Math.max(ww, hh) / 2, w: ww, h: hh, seed: s, label: "casa-entravel" });
+    wall(x, backY, w, t, seed + 1);
+    wall(x - (w / 2 - t / 2), y, t, h - t * 2, seed + 2);
+    wall(x + (w / 2 - t / 2), y, t, h - t * 2, seed + 3);
+    wall(x - (doorGap / 2 + segW / 2), frontY, segW, t, seed + 4);
+    wall(x + (doorGap / 2 + segW / 2), frontY, segW, t, seed + 5);
+    // Móveis (coordenadas locais: +y em direção à porta). O corredor da
+    // porta até o centro fica livre; mesa/cama/lareira colidem de verdade.
+    const furn = (lx: number, ly: number, fw: number, fh: number, s: number) =>
+      add({
+        kind: "furniture",
+        x: x + (enterable.doorSide === 1 ? lx : -lx),
+        y: y + enterable.doorSide * ly,
+        r: Math.max(fw, fh) / 2, w: fw, h: fh, seed: s, label: "casa-entravel",
+      });
+    furn(-w * 0.27, h * 0.1, 64, 42, seed + 11); // mesa
+    furn(w * 0.28, -h * 0.22, 56, 88, seed + 12); // cama
+    furn(-w * 0.18, -h / 2 + 30, 72, 34, seed + 13); // lareira
+    furn(-w / 2 + 28, -h * 0.16, 30, 78, seed + 14); // estante
+    furn(w * 0.35, h * 0.3, 42, 42, seed + 15); // barris
+    furn(-w * 0.37, h * 0.32, 38, 38, seed + 16); // caixa
+  };
 
   // ---- Vila em Ruínas: casas quebradas ao redor da praça
   // Distritos espaçados: residencial a oeste/sul, mercado a leste,
@@ -240,9 +393,7 @@ function buildObstacles(): Obstacle[] {
     [1175, 2395, 200, 150],
     [775, 2490, 185, 140],
   ];
-  houses.forEach(([x, y, w, h], i) =>
-    add({ kind: "house", x, y, r: Math.max(w, h) / 2, w, h, seed: i * 7 + 1 }),
-  );
+  houses.forEach(([x, y, w, h], i) => addHouse(x, y, w, h, i * 7 + 1));
   // Forja da Marta + estátua da praça
   add({ kind: "forge", x: 900, y: 1830, r: 46, seed: 3 });
   add({ kind: "statue", x: 650, y: 2050, r: 34, seed: 5 });
@@ -281,7 +432,7 @@ function buildObstacles(): Obstacle[] {
 
   // ---- Novas fronteiras: charco e planalto (exploração sem corredores vazios).
   const hamlet = [[3860, 2260, 190, 145], [4160, 2520, 210, 155], [3820, 820, 170, 140]] as const;
-  hamlet.forEach(([x, y, w, h], i) => add({ kind: "house", x, y, w, h, r: Math.max(w, h) / 2, seed: 500 + i }));
+  hamlet.forEach(([x, y, w, h], i) => addHouse(x, y, w, h, 500 + i));
   for (let i = 0; i < 95; i++) {
     const x = 3650 + rnd() * 680;
     const y = 100 + rnd() * 3000;
@@ -337,7 +488,7 @@ function buildObstacles(): Obstacle[] {
   ] as const;
   settlements.forEach((town) => {
     town.houses.forEach(([dx, dy, w, h], i) => {
-      add({ kind: "house", x: town.x + dx, y: town.y + dy, w, h, r: Math.max(w, h) / 2, seed: town.seed + i });
+      addHouse(town.x + dx, town.y + dy, w, h, town.seed + i);
     });
     add({ kind: "statue", x: town.x, y: town.y, r: 38, seed: town.seed + 20 });
     add({ kind: "pillar", x: town.x - 95, y: town.y - 35, r: 18, seed: town.seed + 21 });
@@ -354,7 +505,7 @@ function buildObstacles(): Obstacle[] {
     }
     return best;
   };
-  frontierHouses.forEach(([x, y, w, h], i) => add({ kind: "house", x, y, w, h, r: Math.max(w, h) / 2, seed: 1200 + i }));
+  frontierHouses.forEach(([x, y, w, h], i) => addHouse(x, y, w, h, 1200 + i));
   // Marcos arquitetônicos para quebrar a repetição de floresta e ruínas.
   const shrines = [
     { x: 8400, y: 1320, seed: 7100 },

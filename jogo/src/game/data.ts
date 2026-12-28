@@ -126,6 +126,9 @@ export const ITEM_BASES: ItemBase[] = [
   { baseId: "martelo-sino", slot: "weapon", name: "Martelo de Sino", damage: 9, defense: 1, hp: 10, crit: 0, weight: 5 },
   { baseId: "lamina-eclipse", slot: "weapon", name: "Lâmina do Eclipse", damage: 11, defense: 0, hp: 0, crit: 5, weight: 3 },
   { baseId: "espada-aurora", slot: "weapon", name: "Espada da Aurora", damage: 12, defense: 1, hp: 12, crit: 3, weight: 2 },
+  { baseId: "cajado-ossos", slot: "weapon", name: "Cajado de Ossos", damage: 6, defense: 0, hp: 4, crit: 4, weight: 6 },
+  { baseId: "cajado-eclipse", slot: "weapon", name: "Cajado do Eclipse", damage: 10, defense: 0, hp: 8, crit: 6, weight: 3 },
+  { baseId: "cajado-aurora", slot: "weapon", name: "Cajado da Aurora", damage: 12, defense: 1, hp: 14, crit: 5, weight: 2 },
   { baseId: "capuz-couro", slot: "helmet", name: "Capuz de Couro", damage: 0, defense: 1, hp: 6, crit: 1, weight: 10 },
   { baseId: "elmo-ferro", slot: "helmet", name: "Elmo de Ferro", damage: 0, defense: 2, hp: 10, crit: 0, weight: 9 },
   { baseId: "mascara-cultista", slot: "helmet", name: "Máscara do Cultista", damage: 1, defense: 1, hp: 4, crit: 3, weight: 7 },
@@ -204,6 +207,56 @@ export function itemSellValue(item: Item): number {
   return Math.round(rarityValue + itemPower(item) * 1.2 + item.level * 3);
 }
 
+
+// ---- Tipos de arma: cada um muda ataque, especial e ritmo -------------
+// Referência de leitura (PoE/Diablo): silhueta, cor e nome do golpe dizem
+// o que a arma faz antes do primeiro clique. Tudo original, sem assets.
+export type WeaponKind = "espada" | "adaga" | "machado" | "maca" | "lanca" | "foice" | "martelo" | "cajado";
+export interface WeaponStyle {
+  kind: WeaponKind;
+  label: string;
+  attackName: string;
+  specialName: string;
+  description: string;
+  color: string;
+  reach: number; // alcance do golpe (unidades do mapa)
+  arc: number; // abertura do arco (rad)
+  swingTime: number; // duração da animação do golpe (s)
+  cooldown: number; // tempo entre golpes (s)
+  damageMult: number;
+  knock: number;
+  lunge: number;
+  critBonus: number; // fração extra de crítico
+  moveSlow: number; // velocidade enquanto ataca (fração)
+  projectile: boolean;
+  specialRadius: number;
+  specialMult: number;
+}
+export const WEAPON_STYLES: Record<WeaponKind, WeaponStyle> = {
+  espada: { kind: "espada", label: "Espada", attackName: "Cortes do Exílio", specialName: "Giro do Eclipse", description: "Arco equilibrado de três cortes. O especial gira e acerta tudo ao redor.", color: "#f3d97b", reach: 108, arc: 1.9, swingTime: 0.26, cooldown: 0.34, damageMult: 1, knock: 185, lunge: 225, critBonus: 0, moveSlow: 0.86, projectile: false, specialRadius: 185, specialMult: 1 },
+  adaga: { kind: "adaga", label: "Adaga", attackName: "Farpas Rápidas", specialName: "Dança das Sombras", description: "Golpes curtíssimos e velozes com muito crítico. O especial some e surge atrás do alvo.", color: "#7dd3fc", reach: 82, arc: 1.25, swingTime: 0.16, cooldown: 0.2, damageMult: 0.82, knock: 90, lunge: 285, critBonus: 0.14, moveSlow: 0.96, projectile: false, specialRadius: 120, specialMult: 1.55 },
+  machado: { kind: "machado", label: "Machado", attackName: "Talhos Pesados", specialName: "Terremoto de Cinzas", description: "Arco enorme e lento que empurra a multidão. O especial racha o chão em área.", color: "#fb923c", reach: 122, arc: 2.5, swingTime: 0.38, cooldown: 0.52, damageMult: 1.28, knock: 330, lunge: 150, critBonus: 0, moveSlow: 0.68, projectile: false, specialRadius: 238, specialMult: 1.35 },
+  maca: { kind: "maca", label: "Maça", attackName: "Pancadas do Sino", specialName: "Julgamento", description: "Impacto que joga o mob longe e atrasa o próximo ataque dele. Especial atordoa em área.", color: "#d6c9a8", reach: 102, arc: 1.7, swingTime: 0.32, cooldown: 0.44, damageMult: 1.14, knock: 430, lunge: 165, critBonus: 0.02, moveSlow: 0.76, projectile: false, specialRadius: 205, specialMult: 1.15 },
+  lanca: { kind: "lanca", label: "Lança", attackName: "Estocadas Longas", specialName: "Chuva de Lanças", description: "Alcance longo e arco estreito: fura a fileira. O especial perfura em linha reta.", color: "#a7f3d0", reach: 158, arc: 0.95, swingTime: 0.27, cooldown: 0.36, damageMult: 1.08, knock: 210, lunge: 320, critBonus: 0.05, moveSlow: 0.84, projectile: false, specialRadius: 430, specialMult: 1.3 },
+  foice: { kind: "foice", label: "Foice", attackName: "Colheita Ampla", specialName: "Colheita do Eclipse", description: "Arco larguíssimo que colhe energia e vida. O especial ceifa ao redor e cura Kael.", color: "#c084fc", reach: 132, arc: 2.9, swingTime: 0.34, cooldown: 0.46, damageMult: 1.12, knock: 190, lunge: 175, critBonus: 0.07, moveSlow: 0.78, projectile: false, specialRadius: 228, specialMult: 1.2 },
+  martelo: { kind: "martelo", label: "Martelo", attackName: "Badaladas", specialName: "Sino do Juízo", description: "O golpe mais lento e pesado: treme a tela. O especial é uma onda que atordoa.", color: "#fbbf24", reach: 114, arc: 2.1, swingTime: 0.44, cooldown: 0.6, damageMult: 1.42, knock: 480, lunge: 130, critBonus: 0, moveSlow: 0.62, projectile: false, specialRadius: 222, specialMult: 1.45 },
+  cajado: { kind: "cajado", label: "Cajado", attackName: "Setas do Eclipse", specialName: "Nova do Eclipse", description: "Dispara projéteis arcanos de longe. O especial explode em nova de projéteis.", color: "#a78bfa", reach: 460, arc: 0.5, swingTime: 0.3, cooldown: 0.42, damageMult: 1.05, knock: 120, lunge: 40, critBonus: 0.06, moveSlow: 0.82, projectile: true, specialRadius: 210, specialMult: 1.25 },
+};
+export function weaponKindFor(item: Item | null | undefined): WeaponKind {
+  const base = item?.baseId ?? "";
+  if (base.startsWith("adaga")) return "adaga";
+  if (base.startsWith("machado")) return "machado";
+  if (base.startsWith("maca")) return "maca";
+  if (base.startsWith("lanca")) return "lanca";
+  if (base.startsWith("foice")) return "foice";
+  if (base.startsWith("martelo")) return "martelo";
+  if (base.startsWith("cajado")) return "cajado";
+  return "espada";
+}
+export function weaponStyleFor(item: Item | null | undefined): WeaponStyle {
+  return WEAPON_STYLES[weaponKindFor(item)];
+}
+
 export interface Stats {
   maxHp: number;
   damage: number;
@@ -215,6 +268,7 @@ export interface Stats {
   potionHeal: number;
   armor: number; // fração de dano reduzida (0..0.6)
   comboWindow: number;
+  weapon: WeaponStyle;
 }
 
 export function computeStats(save: SaveState): Stats {
@@ -226,7 +280,8 @@ export function computeStats(save: SaveState): Stats {
   const gearDefense = (eq.weapon?.defense ?? 0) + (eq.helmet?.defense ?? 0) + (eq.armor?.defense ?? 0);
   const gearCrit = (eq.weapon?.crit ?? 0) + (eq.helmet?.crit ?? 0) + (eq.armor?.crit ?? 0);
   let maxHp = 130 + (save.level - 1) * 12 + get("vida") * 30 + gearHp;
-  let damage = (17 + gearDamage) * Math.pow(1.18, get("dano")) + (save.level - 1) * 1.6;
+  const weapon = weaponStyleFor(eq.weapon);
+  let damage = ((17 + gearDamage) * Math.pow(1.18, get("dano")) + (save.level - 1) * 1.6) * weapon.damageMult;
   let armor = Math.min(0.62, get("armadura") * 0.12 + gearDefense / 100);
   if (save.choices.altar === "sangue") {
     damage *= 1.18;
@@ -240,12 +295,13 @@ export function computeStats(save: SaveState): Stats {
     damage,
     speed: 248 * Math.pow(1.1, get("velocidade")),
     dashCooldown: 1.15 * Math.pow(0.72, get("dash")),
-    specialDamage: 46 * Math.pow(1.35, get("especial")) * (damage / 17),
-    critChance: 0.05 + gearCrit / 100 + get("critico") * 0.13 + (save.choices.prisioneiro === "deixar" ? 0.1 : 0),
+    specialDamage: 46 * Math.pow(1.35, get("especial")) * (damage / 17) * weapon.specialMult,
+    critChance: 0.05 + gearCrit / 100 + weapon.critBonus + get("critico") * 0.13 + (save.choices.prisioneiro === "deixar" ? 0.1 : 0),
     energyRegen: 9 + get("energia") * 6,
     potionHeal: 55 + get("pocao") * 30,
     armor,
     comboWindow: 2.6 + get("combo") * 1.2,
+    weapon,
   };
 }
 
