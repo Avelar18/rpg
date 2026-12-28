@@ -656,3 +656,16 @@ button:focus-visible { outline: 2px solid #f3d97b; outline-offset: 3px; }
 
 .pb-safe { padding-bottom: env(safe-area-inset-bottom); }
 .pt-safe { padding-top: env(safe-area-inset-top); }
+
+/* Correção de cor de filme (técnica 12) em todos os perfis, inclusive o
+   celular sem composer: vinheta + véu quente do fim de tarde em cima e
+   sombra fria embaixo. Só sobre o mundo — HUD e controles ficam acima. */
+.game-root::after {
+  content: "";
+  position: absolute; inset: 0; z-index: 5; pointer-events: none;
+  background:
+    radial-gradient(ellipse 118% 92% at 50% 44%, transparent 58%, rgba(4,3,10,.42) 100%),
+    linear-gradient(180deg, rgba(255,140,60,.07), transparent 34%, transparent 72%, rgba(24,18,54,.16));
+  mix-blend-mode: normal;
+}
+.game-root .hud-layout, .game-root .game-controls { position: relative; z-index: 10; }

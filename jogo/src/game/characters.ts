@@ -232,17 +232,18 @@ function makeMats(palette: Palette, ghost: boolean): Record<MatRole, THREE.MeshS
   const std = (color: number, roughness: number, metalness = 0, emissive = 0, emissiveIntensity = 0) =>
     new THREE.MeshStandardMaterial({
       color, roughness, metalness, emissive, emissiveIntensity,
+      envMapIntensity: metalness > 0.5 ? 1.45 : 0.65,
       flatShading: true,
       transparent: ghost, opacity: ghost ? 0.78 : 1,
       depthWrite: !ghost,
     });
   return {
-    primary: std(palette.primary, 0.72, 0.18),
+    primary: std(palette.primary, 0.62, 0.28),
     secondary: std(palette.secondary, 0.92),
     dark: std(palette.dark, 0.95),
     skin: std(palette.skin, 0.82),
-    metal: std(palette.metal, 0.34, 0.85),
-    accent: std(palette.accent, 0.4, 0.1, palette.accent, 1.5),
+    metal: std(palette.metal, 0.2, 0.9),
+    accent: std(palette.accent, 0.26, 0.35, palette.accent, 1.5),
     cape: std(palette.cape, 0.96),
   };
 }
@@ -764,8 +765,8 @@ export function buildCharacter(kind: CharacterKind): CharacterRig {
   const guardGear: THREE.Object3D[] = [];
   const residentGear: THREE.Object3D[] = [];
   if (kind === "resident") {
-    const steel = new THREE.MeshStandardMaterial({ color: 0x9aa6b5, roughness: 0.36, metalness: 0.82, flatShading: true });
-    const gold = new THREE.MeshStandardMaterial({ color: 0xc9a44d, roughness: 0.42, metalness: 0.72, flatShading: true });
+    const steel = new THREE.MeshStandardMaterial({ color: 0x9aa6b5, roughness: 0.18, metalness: 0.9, flatShading: true, envMapIntensity: 1.5 });
+    const gold = new THREE.MeshStandardMaterial({ color: 0xc9a44d, roughness: 0.26, metalness: 0.85, flatShading: true, envMapIntensity: 1.4 });
     const plumeMat = new THREE.MeshStandardMaterial({ color: 0x7a2432, roughness: 0.9, flatShading: true });
     const guardMats = { ...mats, metal: steel, accent: gold };
     // Couraça + ombreiras sobre o torso.

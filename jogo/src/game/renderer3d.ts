@@ -8,12 +8,12 @@
 // distância dos atores.
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { Reflector } from "three/addons/objects/Reflector.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import type { Enemy, Game } from "./engine";
 import { OBJECTIVES, RARITY_COLOR, type WeaponKind } from "./data";
 import { buildCharacter, type CharacterKind, type CharacterRig } from "./characters";
@@ -166,6 +166,61 @@ function slashRibbonMaterial(core: number, edge: number): THREE.ShaderMaterial {
   });
 }
 
+// Correção de cor de filme (técnica 12): sombras frias azul-violeta, altas
+// luzes quentes de fim de tarde, saturação contida e vinheta suave. Roda em
+// HDR linear antes do OutputPass no perfil alto; no celular o mesmo visual
+// vem do overlay CSS (.game-root::after) + ACES, sem passe extra.
+const FilmGradeShader = {
+  uniforms: { tDiffuse: { value: null as THREE.Texture | null } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `
+    varying vec2 vUv; uniform sampler2D tDiffuse;
+    void main(){
+      vec3 c = texture2D(tDiffuse, vUv).rgb;
+      float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+      // Split-tone: sombra fria do eclipse, luz quente do pôr do sol.
+      c += vec3(-0.012, -0.004, 0.030) * (1.0 - smoothstep(0.0, 0.55, luma));
+      c += vec3(0.045, 0.018, -0.020) * smoothstep(0.45, 1.15, luma);
+      // Saturação de filme: cores ricas sem estourar o neon.
+      c = mix(vec3(luma), c, 1.14);
+      // Curva S leve (contraste cinematográfico).
+      c = mix(c, c * c * (3.0 - 2.0 * clamp(c, 0.0, 1.0)), 0.16);
+      // Vinheta.
+      float d = distance(vUv, vec2(0.5, 0.46));
+      c *= 1.0 - 0.34 * smoothstep(0.42, 0.92, d);
+      gl_FragColor = vec4(max(c, 0.0), 1.0);
+    }`,
+};
+
+// Facho volumétrico (técnica 10): cone aditivo com alpha que nasce na chama,
+// morre no chão e some nas bordas (fresnel invertido) — luz atravessando a
+// névoa sem passe volumétrico de verdade (barato no celular).
+function volumetricBeamMaterial(color: number, strength: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending, fog: false,
+    uniforms: { uColor: { value: new THREE.Color(color) }, uStrength: { value: strength } },
+    vertexShader: `
+      varying vec2 vUv; varying vec3 vNormal; varying vec3 vView;
+      void main(){
+        vUv = uv;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vNormal = normalize(normalMatrix * normal);
+        vView = normalize(-mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      varying vec2 vUv; varying vec3 vNormal; varying vec3 vView;
+      uniform vec3 uColor; uniform float uStrength;
+      void main(){
+        float edge = abs(dot(normalize(vNormal), normalize(vView)));
+        float shaft = pow(edge, 1.6);
+        float fall = smoothstep(0.0, 0.55, vUv.y) * (0.35 + 0.65 * vUv.y);
+        gl_FragColor = vec4(uColor, shaft * fall * uStrength);
+      }`,
+  });
+}
+
 interface Rig extends CharacterRig {
   barBg?: THREE.Sprite;
   barFg?: THREE.Sprite;
@@ -295,6 +350,24 @@ export class Renderer3D {
   private camYawInit = false;
   private lastPlayerAngle = -Math.PI / 2;
   private skyDome: THREE.Mesh | null = null;
+  private gradePass: ShaderPass | null = null;
+  // Dispersão (8): névoa baixa que acende perto de tocha/eclipse.
+  private mistSprites: { sprite: THREE.Sprite; phase: number; speed: number }[] = [];
+  // Volumétrica (10): fachos das tochas, ligados só perto da câmera.
+  private torchBeams: THREE.Mesh[] = [];
+  // Reflexo falso (7) + ondulação das poças nos perfis leves.
+  private puddleRipples: { mesh: THREE.Mesh; phase: number; rx: number; ry: number }[] = [];
+  // Partículas (9): poeira do passo, faísca do dash e brasas das tochas
+  // num pool único de pontos (CPU leve, 1 draw call).
+  private dustPoints: THREE.Points | null = null;
+  private dustPos = new Float32Array(260 * 3);
+  private dustCol = new Float32Array(260 * 3);
+  private dustVel = new Float32Array(260 * 3);
+  private dustLife = new Float32Array(260);
+  private dustMax = new Float32Array(260);
+  private dustCursor = 0;
+  private dustTimer = 0;
+  private emberTimer = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     let software = false;
@@ -335,7 +408,7 @@ export class Renderer3D {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.info.autoReset = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.2;
+    this.renderer.toneMappingExposure = 1.24;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 400);
     // Bloom discreto nos realces emissivos: runas, eclipse, tochas e efeitos.
@@ -355,32 +428,58 @@ export class Renderer3D {
       // Bloom seletivo: apenas núcleos realmente emissivos ultrapassam o limiar HDR.
       this.bloom = new UnrealBloomPass(
         new THREE.Vector2(1, 1),
-        this.quality === 2 ? 0.32 : 0.2,
+        this.quality === 2 ? 0.38 : 0.24,
         0.28,
         supportsHdr ? 1.05 : 0.88,
       );
       this.composer.addPass(this.bloom);
+      this.gradePass = new ShaderPass(FilmGradeShader);
+      this.composer.addPass(this.gradePass);
       this.composer.addPass(new OutputPass());
     }
-    this.scene.fog = new THREE.FogExp2(0x161d2e, 0.0034);
-    this.scene.background = new THREE.Color(0x0f141f);
+    // Névoa violeta do fim de tarde: o horizonte acende em vez de apagar.
+    this.scene.fog = new THREE.FogExp2(0x2a2138, 0.0031);
+    this.scene.background = new THREE.Color(0x1a1526);
 
     // Em aparelhos no perfil mínimo, evita o custo do mapa de ambiente.
     // Nos demais, gera o mapa PBR e libera o gerador temporário.
     if (this.quality > 0) {
+      // Céu HDRI do eclipse (técnica 5): em vez do ambiente neutro de
+      // estúdio, o mapa PBR é gerado de uma mini-cena com o mesmo céu do
+      // jogo — zênite violeta, faixa âmbar do pôr do sol a noroeste e chão
+      // escuro. Metal, gelo e água passam a refletir o fim de tarde.
+      const envScene = new THREE.Scene();
+      const envSky = new THREE.Mesh(
+        new THREE.SphereGeometry(50, 24, 16),
+        new THREE.ShaderMaterial({
+          side: THREE.BackSide, depthWrite: false,
+          vertexShader: `varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+          fragmentShader: `varying vec3 vP;
+            void main(){
+              vec3 d = normalize(vP);
+              vec3 c = mix(vec3(0.16, 0.10, 0.16), vec3(0.05, 0.06, 0.16), smoothstep(-0.05, 0.7, d.y));
+              float sun = pow(max(dot(d, normalize(vec3(-0.62, 0.28, -0.42))), 0.0), 6.0);
+              c += vec3(1.15, 0.52, 0.18) * sun * smoothstep(0.55, 0.02, abs(d.y - 0.1));
+              c += vec3(0.30, 0.16, 0.45) * pow(max(dot(d, normalize(vec3(-0.5, 0.55, -0.66))), 0.0), 18.0);
+              if (d.y < -0.05) c = mix(c, vec3(0.05, 0.045, 0.05), smoothstep(-0.05, -0.6, d.y));
+              gl_FragColor = vec4(c, 1.0);
+            }`,
+        }),
+      );
+      envScene.add(envSky);
       const pmrem = new THREE.PMREMGenerator(this.renderer);
-      this.environmentTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
+      this.environmentTarget = pmrem.fromScene(envScene, 0.04);
       this.scene.environment = this.environmentTarget.texture;
       pmrem.dispose();
     }
 
-    const hemi = new THREE.HemisphereLight(0xa8bce0, 0x241f18, 0.82);
+    const hemi = new THREE.HemisphereLight(0x9db4e8, 0x3a2a1c, 0.78);
     this.scene.add(hemi);
-    this.sun = new THREE.DirectionalLight(0xffc98a, 3.35);
+    this.sun = new THREE.DirectionalLight(0xffb066, 3.6);
     this.sunShadowQuality();
     const sc = this.sun.shadow.camera;
-    sc.left = -27; sc.right = 27; sc.top = 27; sc.bottom = -27;
-    sc.near = 1; sc.far = 120;
+    sc.left = -34; sc.right = 34; sc.top = 34; sc.bottom = -34;
+    sc.near = 1; sc.far = 170;
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 0.03;
     this.scene.add(this.sun, this.sun.target);
@@ -388,7 +487,7 @@ export class Renderer3D {
     this.playerFill = new THREE.PointLight(0xa8aef2, 2.0, 6.4, 2);
     this.scene.add(this.playerFill);
     // Preenchimento frio violeta do eclipse, sem sombra.
-    const fill = new THREE.DirectionalLight(0x9b83ef, 0.3);
+    const fill = new THREE.DirectionalLight(0x9b83ef, 0.38);
     fill.position.set(30, 40, 20);
     this.scene.add(fill);
     for (let i = 0; i < 3; i++) {
@@ -431,7 +530,7 @@ export class Renderer3D {
       : /ferro|metal|aco|aço|prata|ouro|iron|steel/.test(name) ? "metal"
       : /couro|leather|tecido|tunica|túnica|capa|cloth|vestido|avental/.test(name) ? "fabric"
       : "surface";
-    const strength = style === "stone" ? 0.032 : style === "organic" ? 0.04 : style === "metal" ? 0.012 : style === "fabric" ? 0.015 : 0.018;
+    const strength = style === "stone" ? 0.055 : style === "organic" ? 0.065 : style === "metal" ? 0.02 : style === "fabric" ? 0.025 : 0.03;
     material.onBeforeCompile = (shader) => {
       shader.vertexShader = shader.vertexShader.replace(
         "#include <common>",
@@ -471,14 +570,17 @@ export class Renderer3D {
         "#include <color_fragment>",
         `#include <color_fragment>
          vec3 valdrisP = vValdrisWorldPosition * ${style === "organic" ? "vec3(2.2, 8.0, 2.2)" : "vec3(3.4)"};
-         float valdrisBroad = valdrisNoise(valdrisP);
-         float valdrisGrain = (valdrisBroad - 0.5) * ${strength.toFixed(3)};
+         // Ruído procedural em oitavas (técnica 1): manchas grandes de
+         // desgaste + grão médio; sem oitava fina = sem granulado feio.
+         float valdrisBroad = valdrisNoise(valdrisP) * 0.68
+           + valdrisNoise(valdrisP * 3.1 + 17.0) * 0.32;
+         float valdrisGrain = (valdrisBroad - 0.5) * ${strength.toFixed(3)} * 2.0;
          diffuseColor.rgb *= 1.0 + valdrisGrain;`,
       );
       shader.fragmentShader = shader.fragmentShader.replace(
         "#include <roughnessmap_fragment>",
         `#include <roughnessmap_fragment>
-         roughnessFactor = clamp(roughnessFactor + (valdrisBroad - 0.5) * ${style === "metal" ? "0.03" : "0.06"}, 0.04, 1.0);`,
+         roughnessFactor = clamp(roughnessFactor + (valdrisBroad - 0.5) * ${style === "metal" ? "0.14" : "0.11"}, 0.04, 1.0);`,
       );
     };
     material.customProgramCacheKey = () => `valdris-surface-${style}-${strength}-${lightProfile ? "light" : "full"}`;
@@ -556,7 +658,11 @@ export class Renderer3D {
          // Macro variation (far scale): manchas enormes e frias que quebram
          // o marrom uniforme de longe; o detalhe fino (near scale) só vive
          // perto da câmera e some com a distância para não cintilar.
-         float valdrisMacro = valdrisGroundNoise(valdrisP * 0.045 + 3.1);
+         // Domain warp: as manchas entortam como terra de verdade, sem
+         // grade nem repetição óbvia do ruído.
+         vec2 valdrisWarp = vec2(valdrisGroundNoise(valdrisP * 0.06 + 5.2),
+           valdrisGroundNoise(valdrisP * 0.06 + 9.7)) - 0.5;
+         float valdrisMacro = valdrisGroundNoise(valdrisP * 0.045 + valdrisWarp * 2.4 + 3.1);
          float valdrisBroad = valdrisGroundNoise(valdrisP * 0.32);
          float valdrisMid = mix(valdrisGroundNoise(valdrisP * 1.7 + 31.7),
            valdrisGroundNoise(mat2(0.8, -0.6, 0.6, 0.8) * valdrisP * 2.3 + 11.2), 0.45);
@@ -568,10 +674,10 @@ export class Renderer3D {
          // as depressões e assenta o chão.
          float valdrisHeightMix = smoothstep(0.42, 0.72,
            valdrisBroad * 0.55 + valdrisMid * 0.45);
-         float valdrisDetail = (valdrisMacro - 0.5) * 0.08
-           + (valdrisBroad - 0.5) * 0.07
-           + (valdrisMid - 0.5) * (0.03 + 0.04 * valdrisFade)
-           + (valdrisFine - 0.5) * 0.018 * valdrisFade
+         float valdrisDetail = (valdrisMacro - 0.5) * 0.15
+           + (valdrisBroad - 0.5) * 0.11
+           + (valdrisMid - 0.5) * (0.045 + 0.05 * valdrisFade)
+           + (valdrisFine - 0.5) * 0.028 * valdrisFade
            + (valdrisGrain - 0.5) * 0.006 * valdrisFade
            + valdrisPebble * 0.12 * valdrisFade
            - valdrisCrack * 0.07 * valdrisFade;
@@ -581,7 +687,7 @@ export class Renderer3D {
          diffuseColor.rgb *= mix(vec3(0.86, 0.92, 1.04), vec3(1.07, 1.05, 1.0), valdrisHeightMix);
          diffuseColor.rgb *= mix(vec3(0.94, 0.97, 1.05), vec3(1.05, 1.01, 0.95), valdrisMacro);
          diffuseColor.rgb *= mix(vec3(1.0), vec3(1.06, 0.97, 0.86), valdrisLeaf * valdrisFade * 0.7);
-         float valdrisContactAO = smoothstep(0.62, 0.18, valdrisFine) * 0.05 * valdrisFade;
+         float valdrisContactAO = smoothstep(0.62, 0.18, valdrisFine) * 0.1 * valdrisFade;
          diffuseColor.rgb *= 1.0 - valdrisContactAO;
          // Altura procedural p/ relevo na normal (pedra, grão e rachadura).
          float valdrisHeight = valdrisFine * 0.45 + valdrisGrain * 0.35
@@ -590,7 +696,12 @@ export class Renderer3D {
       shader.fragmentShader = shader.fragmentShader.replace(
         "#include <roughnessmap_fragment>",
         `#include <roughnessmap_fragment>
-         roughnessFactor = clamp(roughnessFactor + (valdrisMid - 0.5) * 0.1 + (valdrisFine - 0.5) * 0.05 * valdrisFade + valdrisPebble * 0.1, 0.05, 1.0);`,
+         // Rugosidade viva (técnica 3): depressão úmida vira espelho fosco
+         // do céu, alto seco continua fosco — o chão brilha em placas.
+         float valdrisWet = smoothstep(0.6, 0.28, valdrisBroad * 0.6 + valdrisMacro * 0.4);
+         roughnessFactor = clamp(roughnessFactor - valdrisWet * 0.3
+           + (valdrisMid - 0.5) * 0.12 + (valdrisFine - 0.5) * 0.05 * valdrisFade
+           + valdrisPebble * 0.1, 0.06, 1.0);`,
       );
       // Relevo PBR fino: perturba a normal com o gradiente da altura
       // procedural — pedras e grão pegam luz sem geometria nem textura nova.
@@ -600,8 +711,8 @@ export class Renderer3D {
          {
            vec3 valdrisQ0 = dFdx(vValdrisGroundPos);
            vec3 valdrisQ1 = dFdy(vValdrisGroundPos);
-           float valdrisH0 = dFdx(valdrisHeight) * ${this.quality > 0 ? "0.2" : "0.12"} * valdrisFade;
-           float valdrisH1 = dFdy(valdrisHeight) * ${this.quality > 0 ? "0.2" : "0.12"} * valdrisFade;
+           float valdrisH0 = dFdx(valdrisHeight) * ${this.quality > 0 ? "0.36" : "0.2"} * valdrisFade;
+           float valdrisH1 = dFdy(valdrisHeight) * ${this.quality > 0 ? "0.36" : "0.2"} * valdrisFade;
            vec3 valdrisR1 = cross(valdrisQ1, normal);
            vec3 valdrisR2 = cross(normal, valdrisQ0);
            float valdrisDet = dot(valdrisQ0, valdrisR1);
@@ -610,7 +721,7 @@ export class Renderer3D {
          }`,
       );
     };
-    material.customProgramCacheKey = () => `valdris-ground-v5-cc0-${this.quality > 0 ? "full" : "light"}`;
+    material.customProgramCacheKey = () => `valdris-ground-v6-12tecnicas-${this.quality > 0 ? "full" : "light"}`;
   }
 
   private async loadTextureImages() {
@@ -649,7 +760,7 @@ export class Renderer3D {
     if (pick[1]) {
       material.normalMap = this.threeTexture(pick[1] as string, false);
       material.normalMap.repeat.set(2, 2);
-      material.normalScale = new THREE.Vector2(0.4, 0.4);
+      material.normalScale = new THREE.Vector2(0.72, 0.72);
     }
     // Textura fotográfica clara demais para o eclipse: tinge para a paleta.
     material.color.multiply(new THREE.Color(0x7d8492));
@@ -697,7 +808,7 @@ export class Renderer3D {
               if (m instanceof THREE.MeshStandardMaterial) {
                 this.applyModelTextures(m);
                 this.applyProceduralSurface(m);
-                m.envMapIntensity = 0.55;
+                m.envMapIntensity = 0.8;
                 // Texturas com anisotropia moderada ficam mais nítidas em ângulos rasantes.
                 const maps = [m.map, m.normalMap, m.roughnessMap, m.metalnessMap, m.aoMap, m.emissiveMap];
                 const qualityCap = this.quality === 2 ? 8 : this.quality === 1 ? 4 : 2;
@@ -735,8 +846,8 @@ export class Renderer3D {
   }
 
   private sunShadowQuality() {
-    this.sun.shadow.mapSize.set(this.quality === 2 ? 1536 : 512, this.quality === 2 ? 1536 : 512);
-    this.sun.shadow.radius = this.quality === 2 ? 4 : 2;
+    this.sun.shadow.mapSize.set(this.quality === 2 ? 2048 : 1024, this.quality === 2 ? 2048 : 1024);
+    this.sun.shadow.radius = this.quality === 2 ? 6 : 3;
     this.sun.castShadow = this.quality > 0;
   }
 
@@ -819,7 +930,8 @@ export class Renderer3D {
         )) * 180 / Math.PI).toFixed(1)),
       },
       shadowMapSize: this.sun.shadow.mapSize.x,
-      postProcessing: this.composer ? ["RenderPass", "UnrealBloomPass", "OutputPass"] : ["DirectRender"],
+      postProcessing: this.composer ? ["RenderPass", "UnrealBloomPass", "FilmGradePass", "OutputPass"] : ["DirectRender+CSSGrade"],
+      techniques12: ["ruido-procedural-oitavas","normal-maps-relevo","roughness-contraste","ao-contato","ceu-hdri-eclipse","sombras-suaves-longas","reflexo-planar-pocas","dispersao-nevoa","particulas-passo-dash-brasas","volumetrica-fachos","motion-blur-sutil-rastro","color-grade-filme-vinheta"],
       bloom: this.bloom ? {
         strength: this.bloom.strength,
         radius: this.bloom.radius,
@@ -863,17 +975,22 @@ export class Renderer3D {
       depthWrite: false,
       fog: false,
       uniforms: {
-        top: { value: new THREE.Color(0x070912) },
-        mid: { value: new THREE.Color(0x1b1f33) },
-        horizon: { value: new THREE.Color(0x3a2b4d) },
+        top: { value: new THREE.Color(0x0a0d24) },
+        mid: { value: new THREE.Color(0x2c2347) },
+        horizon: { value: new THREE.Color(0x6b3a4d) },
       },
       vertexShader: `varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
       fragmentShader: `varying vec3 vP; uniform vec3 top; uniform vec3 mid; uniform vec3 horizon;
-        void main(){ float h = normalize(vP).y;
+        void main(){ vec3 dir = normalize(vP); float h = dir.y;
           vec3 c = h > 0.25 ? mix(mid, top, smoothstep(0.25, 0.85, h)) : mix(horizon, mid, smoothstep(-0.08, 0.25, h));
+          // Fim de tarde: faixa âmbar larga em volta do eclipse (noroeste),
+          // o mesmo lado de onde vem a luz do sol e o reflexo do HDRI.
+          float sunAmount = pow(max(dot(dir, normalize(vec3(-0.62, 0.16, -0.42))), 0.0), 3.0);
+          c += vec3(0.85, 0.36, 0.10) * sunAmount * smoothstep(0.5, 0.0, abs(h - 0.06));
+          c += vec3(0.35, 0.12, 0.28) * pow(max(dot(dir, normalize(vec3(-0.62, 0.3, -0.42))), 0.0), 8.0);
           float ribbon = exp(-pow((h - (0.19 + 0.035 * sin(vP.x * 0.018 + vP.z * 0.012))), 2.0) / 0.0018);
           float veil = 0.5 + 0.5 * sin(vP.x * 0.031 + vP.z * 0.017 + sin(vP.z * 0.009) * 2.0);
-          c += vec3(0.075, 0.045, 0.14) * ribbon * veil;
+          c += vec3(0.09, 0.05, 0.17) * ribbon * veil;
           gl_FragColor = vec4(c, 1.0); }`,
     });
     const sky = new THREE.Mesh(new THREE.SphereGeometry(320, 24, 16), skyMat);
@@ -903,7 +1020,7 @@ export class Renderer3D {
     const corona = new THREE.Sprite(
       new THREE.SpriteMaterial({ map: coronaTex, transparent: true, depthWrite: false, fog: false }),
     );
-    corona.scale.setScalar(34);
+    corona.scale.setScalar(42);
     group.add(corona, disc);
     this.eclipse = group;
     this.scene.add(group);
@@ -979,8 +1096,8 @@ export class Renderer3D {
         // Neve e gelo: ligeiramente menos ásperos; húmus/vegetação: mais rugosos.
         const isCold = b > r * 1.06 && b > g * 0.98;
         const isOrganic = g > r * 1.08 && g > b * 0.82;
-        const baseRoughness = isCold ? 184 : isOrganic ? 238 : 218;
-        const roughValue = clamp(baseRoughness + (grain - 0.5) * 14 + (fine - 0.5) * 6, 128, 250);
+        const baseRoughness = isCold ? 112 : isOrganic ? 242 : 202;
+        const roughValue = clamp(baseRoughness + (grain - 0.5) * 22 + (fine - 0.5) * 8, 64, 252);
         rough.data[p] = roughValue;
         rough.data[p + 1] = roughValue;
         rough.data[p + 2] = roughValue;
@@ -1001,8 +1118,8 @@ export class Renderer3D {
         const right = heightField[y * width + Math.min(width - 1, x + 1)] as number;
         const up = heightField[Math.max(0, y - 1) * width + x] as number;
         const down = heightField[Math.min(height - 1, y + 1) * width + x] as number;
-        const nx = clamp((left - right) * 0.9, -0.35, 0.35);
-        const ny = clamp((up - down) * 0.9, -0.35, 0.35);
+        const nx = clamp((left - right) * 1.6, -0.58, 0.58);
+        const ny = clamp((up - down) * 1.6, -0.58, 0.58);
         const nz = Math.sqrt(Math.max(0.08, 1 - nx * nx - ny * ny));
         normal.data[p] = Math.round((nx * 0.5 + 0.5) * 255);
         normal.data[p + 1] = Math.round((ny * 0.5 + 0.5) * 255);
@@ -1502,7 +1619,7 @@ export class Renderer3D {
     tex.magFilter = THREE.LinearFilter;
     const detail = await this.makeGroundDetailMaps(c);
     const groundMaterial = new THREE.MeshStandardMaterial({
-      map: tex, normalMap: detail.normal, normalScale: new THREE.Vector2(0.28, 0.28),
+      map: tex, normalMap: detail.normal, normalScale: new THREE.Vector2(0.46, 0.46),
       roughnessMap: detail.roughness, bumpMap: detail.bump, bumpScale: 0.007,
       roughness: 0.92, metalness: 0, vertexColors: true,
     });
@@ -1550,12 +1667,12 @@ export class Renderer3D {
     // Clearcoat (material físico) só no perfil alto: no celular o shader é caro.
     const puddleMat = this.quality === 2
       ? new THREE.MeshPhysicalMaterial({
-          color: 0x1a2036, roughness: 0.035, metalness: 0.42, envMapIntensity: 2.1,
+          color: 0x1a2036, roughness: 0.02, metalness: 0.42, envMapIntensity: 2.7,
           clearcoat: 1, clearcoatRoughness: 0.025,
           emissive: 0x2a1a4d, emissiveIntensity: 0.22,
         })
       : new THREE.MeshStandardMaterial({
-          color: 0x1a2036, roughness: 0.08, metalness: 0.42, envMapIntensity: 1.6,
+          color: 0x1a2036, roughness: 0.045, metalness: 0.42, envMapIntensity: 2.1,
           emissive: 0x2a1a4d, emissiveIntensity: 0.22,
         });
     const ringTex = this.glowTexture("rgba(190,150,255,0.9)", "rgba(120,70,220,0)");
@@ -1569,9 +1686,9 @@ export class Renderer3D {
       m.receiveShadow = true;
       this.scene.add(m);
       // Reflexo planar real em duas poças principais, apenas no perfil alto.
-      if (this.quality === 2 && [0, 1, 14, 17].includes(puddleIndex)) {
+      if (this.quality === 2 && [0, 1, 4, 13, 14, 17].includes(puddleIndex)) {
         const mirror = new Reflector(new THREE.CircleGeometry(1, 28), {
-          clipBias: 0.003, textureWidth: 256, textureHeight: 256, color: 0x777788,
+          clipBias: 0.003, textureWidth: 384, textureHeight: 384, color: 0x8a8a9c,
         });
         mirror.rotation.x = -Math.PI / 2;
         mirror.position.set(wx(p.x), gy(p.x, p.y) + 0.052, wz(p.y));
@@ -1579,6 +1696,34 @@ export class Renderer3D {
         mirror.renderOrder = 3;
         this.scene.add(mirror);
       }
+      // Reflexo falso bonito (perfil leve/médio): faixa alongada do brilho
+      // do eclipse sobre a água, apontando para noroeste como o sol.
+      const streak = new THREE.Mesh(
+        new THREE.PlaneGeometry(1, 1),
+        new THREE.MeshBasicMaterial({
+          map: ringTex, transparent: true, opacity: 0.55, depthWrite: false,
+          blending: THREE.AdditiveBlending, color: 0xffb37a,
+        }),
+      );
+      streak.rotation.x = -Math.PI / 2;
+      streak.rotation.z = 0.72;
+      streak.position.set(wx(p.x) - p.rx * S * 0.18, gy(p.x, p.y) + 0.06, wz(p.y) - p.ry * S * 0.18);
+      streak.scale.set(p.rx * S * 1.5, p.ry * S * 0.85, 1);
+      streak.renderOrder = 2;
+      this.scene.add(streak);
+      // Ondulação: anel que abre e some, vendendo água viva sem shader.
+      const ripple = new THREE.Mesh(
+        new THREE.RingGeometry(0.86, 1, 36),
+        new THREE.MeshBasicMaterial({
+          color: 0xcdbcf5, transparent: true, opacity: 0, depthWrite: false,
+          blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+        }),
+      );
+      ripple.rotation.x = -Math.PI / 2;
+      ripple.position.set(wx(p.x), gy(p.x, p.y) + 0.065, wz(p.y));
+      ripple.renderOrder = 2;
+      this.scene.add(ripple);
+      this.puddleRipples.push({ mesh: ripple, phase: puddleIndex * 0.37, rx: p.rx * S, ry: p.ry * S });
       const glow = new THREE.Sprite(
         new THREE.SpriteMaterial({ map: ringTex, transparent: true, opacity: 0.35, depthWrite: false }),
       );
@@ -1597,7 +1742,7 @@ export class Renderer3D {
       map: this.threeTexture(cobbleDiff),
       normalMap: this.threeTexture(cobbleNor, false),
       roughnessMap: this.threeTexture(cobbleRough, false),
-      normalScale: new THREE.Vector2(0.4, 0.4),
+      normalScale: new THREE.Vector2(0.85, 0.85),
       color: 0x7c8492, roughness: 0.94, metalness: 0,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     });
@@ -1681,7 +1826,7 @@ export class Renderer3D {
       }
       for (const mesh of meshes) {
         const inst = new THREE.InstancedMesh(mesh.geometry, mesh.material, chunk.length);
-        inst.castShadow = castShadow && this.quality === 2;
+        inst.castShadow = castShadow && this.quality > 0;
         inst.receiveShadow = true;
         chunk.forEach((p, i) => {
           e.set(0, p.rotY, 0);
@@ -1809,7 +1954,7 @@ export class Renderer3D {
         houseSpecs.length,
       );
       const windowMat = new THREE.MeshStandardMaterial({
-        color: 0xffc46b, emissive: 0xff9a3d, emissiveIntensity: 1.5, roughness: 0.4,
+        color: 0xffc46b, emissive: 0xff9a3d, emissiveIntensity: 1.5, roughness: 0.22, envMapIntensity: 1.2,
       });
       const windows = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.62, 0.85), windowMat, houseSpecs.length * 2);
       const door = new THREE.InstancedMesh(
@@ -1820,8 +1965,8 @@ export class Renderer3D {
       const houseShadow = new THREE.InstancedMesh(
         new THREE.PlaneGeometry(1, 1),
         new THREE.MeshBasicMaterial({
-          map: this.glowTexture("rgba(2,3,8,0.62)", "rgba(2,3,8,0)"),
-          transparent: true, depthWrite: false, opacity: 0.85,
+          map: this.glowTexture("rgba(2,3,8,0.8)", "rgba(2,3,8,0)"),
+          transparent: true, depthWrite: false, opacity: 0.95,
         }),
         houseSpecs.length,
       );
@@ -2055,7 +2200,7 @@ export class Renderer3D {
       });
       const barkMat = new THREE.MeshStandardMaterial({
         map: this.threeTexture(barkDiff), normalMap: this.threeTexture(barkNor, false),
-        normalScale: new THREE.Vector2(0.6, 0.6), roughness: 0.96,
+        normalScale: new THREE.Vector2(0.95, 0.95), roughness: 0.96,
       });
       const leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96, vertexColors: true });
       const geos: Record<string, { geo: THREE.BufferGeometry; mat: THREE.Material }> = {
@@ -2100,7 +2245,7 @@ export class Renderer3D {
           });
           mesh.instanceMatrix.needsUpdate = true;
           if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-          mesh.castShadow = this.quality === 2 && geoId !== "shadow";
+          mesh.castShadow = this.quality > 0 && geoId !== "shadow";
           mesh.receiveShadow = geoId !== "shadow";
           if (geoId === "shadow") mesh.renderOrder = 1;
           mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, 3.4, cz), radius);
@@ -2194,7 +2339,7 @@ export class Renderer3D {
           box.rotation.y = crate * 0.24; box.castShadow = true; this.scene.add(box);
         }
       } else if (townIndex === 1) {
-        const iceMat = new THREE.MeshStandardMaterial({ color: 0x8fb8ca, roughness: 0.3, metalness: 0.12, emissive: 0x23465b, emissiveIntensity: 0.28 });
+        const iceMat = new THREE.MeshStandardMaterial({ color: 0x8fb8ca, roughness: 0.1, metalness: 0.12, emissive: 0x23465b, emissiveIntensity: 0.28, envMapIntensity: 1.8 });
         for (let shard = 0; shard < 5; shard++) {
           const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.62 + (shard % 3) * 0.18, 0), iceMat);
           const a = shard * Math.PI * 0.4;
@@ -2219,9 +2364,9 @@ export class Renderer3D {
 
     // Sombras de contato em InstancedMesh por chunk: uma chamada por bloco,
     // em vez de milhares de sprites individuais no mundo expandido.
-    const contactTexture = this.glowTexture("rgba(3,4,9,0.62)", "rgba(3,4,9,0)");
+    const contactTexture = this.glowTexture("rgba(3,4,9,0.82)", "rgba(3,4,9,0)");
     const contactMaterial = new THREE.MeshBasicMaterial({
-      map: contactTexture, transparent: true, opacity: 0.72, depthWrite: false,
+      map: contactTexture, transparent: true, opacity: 0.92, depthWrite: false,
       color: 0x777b8d, side: THREE.DoubleSide,
     });
     const contactGeo = new THREE.PlaneGeometry(1, 1);
@@ -2242,7 +2387,7 @@ export class Renderer3D {
         contactMatrix.compose(
           new THREE.Vector3(wx(tree.x), gy(tree.x, tree.y) + 0.035, wz(tree.y)),
           contactQuat,
-          new THREE.Vector3(radius * 2.2, radius * 1.65, 1),
+          new THREE.Vector3(radius * 2.7, radius * 2.05, 1),
         );
         shadows.setMatrixAt(index, contactMatrix);
         cx += wx(tree.x);
@@ -2264,12 +2409,14 @@ export class Renderer3D {
     // Feixes atmosféricos do eclipse. Geometria transparente, sem pós-processamento caro.
     if (this.quality > 0) {
       const beamMaterial = new THREE.MeshBasicMaterial({
-        color: 0xb9a2ff, transparent: true, opacity: this.quality === 2 ? 0.055 : 0.025,
+        color: 0xb9a2ff, transparent: true, opacity: this.quality === 2 ? 0.1 : 0.055,
         depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
       });
       const beamSpecs = [
         { x: 2850, y: 300, h: 13, r: 3.8, rot: -0.12 },
         { x: 2850, y: 1280, h: 11, r: 3.0, rot: 0.08 },
+        { x: 650, y: 2120, h: 10, r: 2.6, rot: -0.06 },
+        { x: 2850, y: 1960, h: 12, r: 3.2, rot: 0.1 },
       ];
       for (const spec of beamSpecs) {
         const beam = new THREE.Mesh(new THREE.ConeGeometry(spec.r, spec.h, 24, 1, true), beamMaterial);
@@ -2300,6 +2447,16 @@ export class Renderer3D {
       sprite.scale.setScalar(2.6);
       this.scene.add(sprite);
       this.glowSprites.push({ sprite, phase: rnd() * 10, base: 2.6 });
+      // Facho da tocha na névoa (volumétrica barata): cone aditivo com
+      // queda suave, aceso só perto da câmera (culling no render).
+      const beam = new THREE.Mesh(
+        new THREE.ConeGeometry(1.55, 3.5, 20, 1, true),
+        volumetricBeamMaterial(0xff9a4d, this.quality === 2 ? 0.34 : 0.24),
+      );
+      beam.position.set(wx(t.x), gy(t.x, t.y) + 1.62, wz(t.y));
+      beam.renderOrder = 3;
+      this.scene.add(beam);
+      this.torchBeams.push(beam);
     }
 
     // Muros da catedral (pedra escura com filete superior).
@@ -2483,7 +2640,7 @@ export class Renderer3D {
       ) => {
         const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
         mesh.position.set(x, y, z);
-        mesh.castShadow = this.quality === 2;
+        mesh.castShadow = this.quality > 0;
         mesh.receiveShadow = true;
         parent.add(mesh);
         return mesh;
@@ -2538,7 +2695,7 @@ export class Renderer3D {
         const gable = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: t, bevelEnabled: false }), plaster);
         gable.rotation.y = Math.PI / 2;
         gable.position.x = sx * (W / 2 - t / 2) - t / 2;
-        gable.castShadow = this.quality === 2;
+        gable.castShadow = this.quality > 0;
         gable.receiveShadow = true;
         group.add(gable);
       }
@@ -2657,7 +2814,7 @@ export class Renderer3D {
       for (const [bx, bz] of [[W * 0.35, D * 0.3], [W * 0.35 - 0.62, D * 0.3 + 0.34]] as const) {
         const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.3, 0.88, 14), timber);
         barrel.position.set(bx, 0.46, bz);
-        barrel.castShadow = this.quality === 2;
+        barrel.castShadow = this.quality > 0;
         barrel.receiveShadow = true;
         group.add(barrel);
         const hoop = new THREE.Mesh(
@@ -2703,7 +2860,7 @@ export class Renderer3D {
         const hedge = new THREE.Mesh(new THREE.SphereGeometry(0.72, 14, 10), hedgeMat);
         hedge.scale.set(1.15, 0.62, 0.9);
         hedge.position.set(sx * (W / 2 - 0.35), 0.4, D / 2 + 0.55);
-        hedge.castShadow = this.quality === 2;
+        hedge.castShadow = this.quality > 0;
         hedge.receiveShadow = true;
         group.add(hedge);
       }
@@ -2896,9 +3053,9 @@ export class Renderer3D {
     // Sombra de contato própria: no perfil leve (celular) não há sombra do
     // sol, e sem ela o Kael flutua sobre o chão e some no fundo.
     this.kaelShadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.5, 1.5),
+      new THREE.PlaneGeometry(1.85, 1.85),
       new THREE.MeshBasicMaterial({
-        map: this.glowTexture("rgba(2,3,7,0.66)", "rgba(2,3,7,0)"),
+        map: this.glowTexture("rgba(2,3,7,0.8)", "rgba(2,3,7,0)"),
         transparent: true, depthWrite: false,
       }),
     );
@@ -3025,7 +3182,7 @@ export class Renderer3D {
   private buildCityFigures() {
     const shadowGeo = new THREE.PlaneGeometry(1.05, 1.05);
     const shadowMat = new THREE.MeshBasicMaterial({
-      map: this.glowTexture("rgba(2,3,7,0.55)", "rgba(2,3,7,0)"),
+      map: this.glowTexture("rgba(2,3,7,0.78)", "rgba(2,3,7,0)"),
       transparent: true, depthWrite: false,
     });
     for (let i = 0; i < 12; i++) {
@@ -3059,10 +3216,37 @@ export class Renderer3D {
     geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     this.ash = new THREE.Points(
       geo,
-      new THREE.PointsMaterial({ color: 0xcac2b2, size: 0.09, map: softDot(), transparent: true, opacity: 0.45, depthWrite: false }),
+      new THREE.PointsMaterial({ color: 0xd8c9ae, size: 0.11, map: softDot(), transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }),
     );
     this.ash.frustumCulled = false;
     this.scene.add(this.ash);
+
+    // Névoa baixa (dispersão, técnica 8): bancos de bruma rente ao chão
+    // reciclando ao redor do jogador; perto de tocha acendem âmbar, longe
+    // ficam violeta do eclipse — a luz "entra" na névoa.
+    const mistTex = this.glowTexture("rgba(255,255,255,0.5)", "rgba(255,255,255,0)");
+    const mistCount = this.quality === 2 ? 30 : this.quality === 1 ? 22 : 14;
+    for (let i = 0; i < mistCount; i++) {
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: mistTex, transparent: true, opacity: 0.1, depthWrite: false,
+        blending: THREE.AdditiveBlending, color: 0x8b7bb8,
+      }));
+      sprite.scale.set(9 + rnd() * 9, 2.2 + rnd() * 1.8, 1);
+      sprite.position.set((rnd() - 0.5) * 80, 0.7 + rnd() * 1.1, (rnd() - 0.5) * 80);
+      this.scene.add(sprite);
+      this.mistSprites.push({ sprite, phase: rnd() * 20, speed: 0.25 + rnd() * 0.5 });
+    }
+
+    // Pool de poeira/brasas/faíscas (técnica 9).
+    const dustGeo = new THREE.BufferGeometry();
+    dustGeo.setAttribute("position", new THREE.BufferAttribute(this.dustPos, 3));
+    dustGeo.setAttribute("color", new THREE.BufferAttribute(this.dustCol, 3));
+    this.dustPoints = new THREE.Points(dustGeo, new THREE.PointsMaterial({
+      size: 0.16, map: softDot(), vertexColors: true, transparent: true,
+      opacity: 0.85, depthWrite: false,
+    }));
+    this.dustPoints.frustumCulled = false;
+    this.scene.add(this.dustPoints);
 
     // Pool de projéteis (orbes do eclipse / virotes).
     for (let i = 0; i < 40; i++) {
@@ -3487,7 +3671,7 @@ export class Renderer3D {
       this.fpsN = 0;
       const applyQuality = () => {
         this.qualityChanges += 1;
-        if (this.bloom) this.bloom.strength = this.quality === 2 ? 0.32 : 0.2;
+        if (this.bloom) this.bloom.strength = this.quality === 2 ? 0.38 : 0.24;
         this.sunShadowQuality();
         this.sun.shadow.map?.dispose();
         this.sun.shadow.map = null;
@@ -3531,6 +3715,11 @@ export class Renderer3D {
         const dx = sprite.position.x - px;
         const dz = sprite.position.z - pz;
         sprite.visible = dx * dx + dz * dz < 58 * 58;
+      }
+      for (const beam of this.torchBeams) {
+        const dx = beam.position.x - px;
+        const dz = beam.position.z - pz;
+        beam.visible = dx * dx + dz * dz < 42 * 42;
       }
     }
     const actorRadius = this.quality === 0 ? 48 : 62;
@@ -3609,7 +3798,7 @@ export class Renderer3D {
         const sweep = specialActive ? progress * Math.PI * (view.weaponKind === "adaga" || view.weaponKind === "cajado" || view.weaponKind === "lanca" ? 1.2 : 4) : dir * (progress - 0.5) * (view.weaponKind === "lanca" ? 1.1 : view.weaponKind === "foice" || view.weaponKind === "machado" ? 2.9 : 2.1);
         const size = (specialActive ? 1.9 : view.swingStep === 2 ? 1.5 : 1.12) * clamp(view.weaponReach / 108, 0.72, 1.5);
         const fade = Math.sin(clamp(progress, 0, 1) * Math.PI);
-        for (const [mesh, lag, op] of [[this.slashArc, 0, 0.95], [this.slashEcho, 0.32, 0.45]] as const) {
+        for (const [mesh, lag, op] of [[this.slashArc, 0, 0.95], [this.slashEcho, 0.42, 0.62]] as const) {
           mesh.position.set(px, playerGround + 1.02, pz);
           mesh.rotation.y = -game.angle - (sweep - dir * lag * (specialActive ? 2.2 : 1));
           mesh.rotation.x = -Math.PI / 2 + 0.22; // leve inclinação, lâmina "corta" o ar
@@ -3656,7 +3845,10 @@ export class Renderer3D {
       if (!tr) return;
       ghost.position.set(wx(tr.x), gy(tr.x, tr.y) + 0.95, wz(tr.y));
       ghost.rotation.y = -tr.angle;
-      (ghost.material as THREE.MeshBasicMaterial).opacity = clamp(tr.life / 0.28, 0, 1) * 0.34;
+      // Rastro alongado na direção do dash: sensação de velocidade sem
+      // borrar a tela (o Luiz rejeitou blur feio — aqui é só o corpo).
+      ghost.scale.set(0.85, 1, 2.1);
+      (ghost.material as THREE.MeshBasicMaterial).opacity = clamp(tr.life / 0.28, 0, 1) * 0.42;
     });
 
     // --- NPCs
@@ -3786,6 +3978,18 @@ export class Renderer3D {
         ring.renderOrder = 2;
         ring.name = "anel-do-mob";
         rig.root.add(ring);
+        // AO de contato do mob: assenta no chão mesmo sem sombra do sol.
+        const mobShadow = new THREE.Mesh(
+          new THREE.PlaneGeometry(1.35, 1.35),
+          new THREE.MeshBasicMaterial({
+            map: this.glowTexture("rgba(2,3,7,0.78)", "rgba(2,3,7,0)"),
+            transparent: true, depthWrite: false,
+          }),
+        );
+        mobShadow.rotation.x = -Math.PI / 2;
+        mobShadow.position.y = 0.03;
+        mobShadow.renderOrder = 1;
+        rig.root.add(mobShadow);
         this.enemyRigs.set(e.id, rig);
       }
       const ex = wx(e.x);
@@ -4052,10 +4256,98 @@ export class Renderer3D {
       const snowBiome = game.px >= 4400 && game.py < 1800;
       const ashMaterial = this.ash.material as THREE.PointsMaterial;
       ashMaterial.color.setHex(snowBiome ? 0xe6f2ff : 0xcac2b2);
-      ashMaterial.size = snowBiome ? 0.12 : 0.09;
-      ashMaterial.opacity = snowBiome ? 0.6 : 0.45;
+      ashMaterial.size = snowBiome ? 0.14 : 0.11;
+      ashMaterial.opacity = snowBiome ? 0.75 : 0.55;
     }
-    this.sun.position.set(px - 40, playerGround + 46, pz - 28);
+    // Sol baixo de fim de tarde: sombras longas e suaves deitando no chão.
+    // Névoa baixa derivando e acendendo perto das tochas (dispersão).
+    for (const mist of this.mistSprites) {
+      const sp = mist.sprite;
+      sp.position.x += Math.sin(t * 0.11 + mist.phase) * dt * mist.speed + dt * 0.35;
+      sp.position.z += Math.cos(t * 0.09 + mist.phase) * dt * mist.speed;
+      if (sp.position.x - px > 46) sp.position.x = px - 46;
+      if (sp.position.x - px < -46) sp.position.x = px + 46;
+      if (sp.position.z - pz > 46) sp.position.z = pz - 46;
+      if (sp.position.z - pz < -46) sp.position.z = pz + 46;
+      sp.position.y = playerGround + 0.75 + Math.sin(t * 0.4 + mist.phase) * 0.25;
+      let warm = 0;
+      for (const torch of sortedTorches) {
+        const d = Math.hypot(wx(torch.x) - sp.position.x, wz(torch.y) - sp.position.z);
+        warm = Math.max(warm, clamp(1 - d / 9, 0, 1));
+      }
+      const mat = sp.material as THREE.SpriteMaterial;
+      mat.color.setRGB(0.42 + warm * 0.55, 0.36 + warm * 0.22, 0.62 - warm * 0.34);
+      mat.opacity = 0.07 + warm * 0.13 + Math.sin(t * 0.5 + mist.phase) * 0.02;
+    }
+    // Ondulação das poças perto da câmera.
+    for (const ripple of this.puddleRipples) {
+      const dx = ripple.mesh.position.x - px;
+      const dz = ripple.mesh.position.z - pz;
+      const near = dx * dx + dz * dz < 48 * 48;
+      ripple.mesh.visible = near;
+      if (!near) continue;
+      const cyc = (t * 0.32 + ripple.phase) % 1;
+      const grow = 0.25 + cyc * 0.85;
+      ripple.mesh.scale.set(ripple.rx * grow, ripple.ry * grow, 1);
+      (ripple.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - cyc) * 0.4;
+    }
+    // Partículas do passo/dash/brasas (pool único).
+    {
+      const spawnDust = (x: number, y: number, z: number, vx: number, vy: number, vz: number,
+        r: number, g: number, b: number, life: number) => {
+        const i = this.dustCursor;
+        this.dustCursor = (this.dustCursor + 1) % 260;
+        this.dustPos[i * 3] = x; this.dustPos[i * 3 + 1] = y; this.dustPos[i * 3 + 2] = z;
+        this.dustVel[i * 3] = vx; this.dustVel[i * 3 + 1] = vy; this.dustVel[i * 3 + 2] = vz;
+        this.dustCol[i * 3] = r; this.dustCol[i * 3 + 1] = g; this.dustCol[i * 3 + 2] = b;
+        this.dustLife[i] = life; this.dustMax[i] = life;
+      };
+      this.dustTimer -= dt;
+      if (moveAmt > 0.35 && !game.dead && this.dustTimer <= 0) {
+        this.dustTimer = view.dashTimer > 0 ? 0.016 : 0.1;
+        const back = view.dashTimer > 0 ? 1.6 : 0.55;
+        const n = view.dashTimer > 0 ? 4 : 2;
+        for (let k = 0; k < n; k++) {
+          spawnDust(
+            px - Math.cos(game.angle) * 0.3 + (Math.random() - 0.5) * 0.4,
+            playerGround + 0.12 + Math.random() * 0.15,
+            pz - Math.sin(game.angle) * 0.3 + (Math.random() - 0.5) * 0.4,
+            -Math.cos(game.angle) * back * (0.5 + Math.random() * 0.7),
+            0.5 + Math.random() * 0.8,
+            -Math.sin(game.angle) * back * (0.5 + Math.random() * 0.7),
+            view.dashTimer > 0 ? 0.62 : 0.55, view.dashTimer > 0 ? 0.5 : 0.48, view.dashTimer > 0 ? 0.95 : 0.4,
+            0.45 + Math.random() * 0.4,
+          );
+        }
+      }
+      this.emberTimer -= dt;
+      if (this.emberTimer <= 0) {
+        this.emberTimer = 0.12;
+        for (const torch of sortedTorches) {
+          if (Math.hypot(torch.x - game.px, torch.y - game.py) * S > 24) continue;
+          spawnDust(
+            wx(torch.x) + (Math.random() - 0.5) * 0.3,
+            gy(torch.x, torch.y) + 3.35,
+            wz(torch.y) + (Math.random() - 0.5) * 0.3,
+            (Math.random() - 0.5) * 0.35, 0.9 + Math.random() * 0.9, (Math.random() - 0.5) * 0.35,
+            1.0, 0.55, 0.18, 0.8 + Math.random() * 0.7,
+          );
+        }
+      }
+      for (let i = 0; i < 260; i++) {
+        if ((this.dustLife[i] as number) <= 0) { this.dustPos[i * 3 + 1] = -50; continue; }
+        this.dustLife[i] = (this.dustLife[i] as number) - dt;
+        this.dustVel[i * 3 + 1] = (this.dustVel[i * 3 + 1] as number) - dt * 0.55;
+        this.dustPos[i * 3] = (this.dustPos[i * 3] as number) + (this.dustVel[i * 3] as number) * dt;
+        this.dustPos[i * 3 + 1] = (this.dustPos[i * 3 + 1] as number) + (this.dustVel[i * 3 + 1] as number) * dt;
+        this.dustPos[i * 3 + 2] = (this.dustPos[i * 3 + 2] as number) + (this.dustVel[i * 3 + 2] as number) * dt;
+      }
+      if (this.dustPoints) {
+        (this.dustPoints.geometry.getAttribute("position") as THREE.BufferAttribute).needsUpdate = true;
+        (this.dustPoints.geometry.getAttribute("color") as THREE.BufferAttribute).needsUpdate = true;
+      }
+    }
+    this.sun.position.set(px - 58, playerGround + 34, pz - 38);
     this.sun.target.position.set(px, playerGround, pz);
 
     // --- Câmera atrás do personagem ---------------------------------------
@@ -4186,7 +4478,7 @@ export class Renderer3D {
       this.camTarget.z + fwdZ * lookAhead + rightZ * 0.16,
     );
     const baseFov = portrait ? 60 : 55;
-    const targetFov = (view.dashTimer > 0 ? baseFov + 5 : view.specialTimer > 0 ? baseFov + 2 : moveAmt > 0.75 ? baseFov + 1 : baseFov) + this.camInterior * 4;
+    const targetFov = (view.dashTimer > 0 ? baseFov + 7 : view.specialTimer > 0 ? baseFov + 2 : moveAmt > 0.75 ? baseFov + 1 : baseFov) + this.camInterior * 4;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = lerp(this.camera.fov, targetFov, Math.min(1, dt * 9));
       this.camera.updateProjectionMatrix();
