@@ -63,7 +63,7 @@ export interface OrbitState {
 }
 
 export const ORBIT_DEFAULT_PITCH = 0.43;
-export const ORBIT_DEFAULT_DIST = 7.2;
+export const ORBIT_DEFAULT_DIST = 6.4;
 export const ORBIT_MIN_PITCH = 0.16;
 export const ORBIT_MAX_PITCH = 1.02;
 export const ORBIT_MIN_DIST = 4.6;
