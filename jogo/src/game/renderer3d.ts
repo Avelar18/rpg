@@ -218,6 +218,13 @@ export class Renderer3D {
   private particleColorCache = new Map<string, THREE.Color>();
   private goodWindows = 0;
   private camDesired = new THREE.Vector3();
+  // Câmera adaptativa anti-oclusão: deslocamento suavizado (lateral/altura/
+  // aproximação) que entra com transição quando algo tampa o herói e volta
+  // sozinho ao enquadramento normal quando a vista libera.
+  private camAvoid = new THREE.Vector3();
+  private camOccluders: { x: number; z: number; r: number; h: number }[] = [];
+  private camOccluderTimer = 0;
+  private camOccluderAt = { x: -1e9, y: -1e9 };
   private particlePoints: THREE.Points | null = null;
   private slashArc: THREE.Mesh | null = null;
   private slashEcho: THREE.Mesh | null = null;
@@ -284,7 +291,7 @@ export class Renderer3D {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.info.autoReset = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.18;
+    this.renderer.toneMappingExposure = 1.26;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 400);
     // Bloom discreto nos realces emissivos: runas, eclipse, tochas e efeitos.
@@ -311,8 +318,8 @@ export class Renderer3D {
       this.composer.addPass(this.bloom);
       this.composer.addPass(new OutputPass());
     }
-    this.scene.fog = new THREE.FogExp2(0x252a3a, 0.0052);
-    this.scene.background = new THREE.Color(0x151a28);
+    this.scene.fog = new THREE.FogExp2(0x232838, 0.0044);
+    this.scene.background = new THREE.Color(0x111625);
 
     // Em aparelhos no perfil mínimo, evita o custo do mapa de ambiente.
     // Nos demais, gera o mapa PBR e libera o gerador temporário.
@@ -323,9 +330,9 @@ export class Renderer3D {
       pmrem.dispose();
     }
 
-    const hemi = new THREE.HemisphereLight(0xb9c8df, 0x292b2c, 1.42);
+    const hemi = new THREE.HemisphereLight(0xc3d2e8, 0x33302a, 1.58);
     this.scene.add(hemi);
-    this.sun = new THREE.DirectionalLight(0xffd6a2, 2.25);
+    this.sun = new THREE.DirectionalLight(0xffd9a8, 2.65);
     this.sunShadowQuality();
     const sc = this.sun.shadow.camera;
     sc.left = -27; sc.right = 27; sc.top = 27; sc.bottom = -27;
@@ -334,10 +341,10 @@ export class Renderer3D {
     this.sun.shadow.normalBias = 0.03;
     this.scene.add(this.sun, this.sun.target);
     // Recorte frio e discreto no protagonista: separa a silhueta do cenário sem luz chapada.
-    this.playerFill = new THREE.PointLight(0x9b9fe8, 1.15, 5.8, 2);
+    this.playerFill = new THREE.PointLight(0xa8aef2, 1.7, 6.4, 2);
     this.scene.add(this.playerFill);
     // Preenchimento frio violeta do eclipse, sem sombra.
-    const fill = new THREE.DirectionalLight(0x9b83ef, 0.5);
+    const fill = new THREE.DirectionalLight(0x9b83ef, 0.68);
     fill.position.set(30, 40, 20);
     this.scene.add(fill);
     for (let i = 0; i < 3; i++) {
@@ -361,8 +368,8 @@ export class Renderer3D {
    * O ruído triplanar evita esticar padrões em cilindros, pedras e peças orgânicas.
    */
   private applyProceduralSurface(material: THREE.MeshStandardMaterial) {
-    // Perfil leve (celular modesto) fica sem o custo do shader procedural.
-    if (this.quality === 0 || material.userData.valdrisSurfaceApplied) return;
+    if (material.userData.valdrisSurfaceApplied) return;
+    const lightProfile = this.quality === 0;
     const name = material.name.toLowerCase();
     const emissive = material.emissiveIntensity > 0.25 || /vitral|cristal|chama|glow|emissive/.test(name);
     if (emissive) return;
@@ -412,7 +419,7 @@ export class Renderer3D {
         `#include <color_fragment>
          vec3 valdrisP = vValdrisWorldPosition * ${style === "organic" ? "vec3(2.2, 8.0, 2.2)" : "vec3(3.4)"};
          float valdrisBroad = valdrisNoise(valdrisP);
-         float valdrisFine = valdrisNoise(valdrisP * 3.7);
+         float valdrisFine = ${lightProfile ? "valdrisBroad" : "valdrisNoise(valdrisP * 3.7)"};
          float valdrisGrain = (valdrisBroad - 0.5) * ${strength.toFixed(3)} + (valdrisFine - 0.5) * ${(strength * 0.42).toFixed(3)};
          diffuseColor.rgb *= 1.0 + valdrisGrain;`,
       );
@@ -422,7 +429,7 @@ export class Renderer3D {
          roughnessFactor = clamp(roughnessFactor + (valdrisBroad - 0.5) * ${style === "metal" ? "0.08" : "0.16"}, 0.04, 1.0);`,
       );
     };
-    material.customProgramCacheKey = () => `valdris-surface-${style}-${strength}`;
+    material.customProgramCacheKey = () => `valdris-surface-${style}-${strength}-${lightProfile ? "light" : "full"}`;
     material.userData.valdrisSurfaceApplied = true;
     material.needsUpdate = true;
   }
@@ -437,13 +444,26 @@ export class Renderer3D {
    */
   private applyGroundDetail(material: THREE.MeshStandardMaterial) {
     const fineOctave = this.quality > 0
-      ? "float valdrisFine = valdrisGroundNoise(valdrisP * 6.5);"
-      : "float valdrisFine = 0.5;";
+      ? `float valdrisFine = valdrisGroundNoise(valdrisP * 6.5);
+         float valdrisGrain = valdrisGroundNoise(valdrisP * 21.0 + 7.3);
+         float valdrisMicro = valdrisGroundNoise(valdrisP * 52.0 + 13.1);`
+      : `float valdrisFine = valdrisGroundNoise(valdrisP * 6.5);
+         float valdrisGrain = 0.5;
+         float valdrisMicro = 0.5;`;
     const speckle = this.quality > 0
       ? `float valdrisCell = valdrisGroundHash(floor(valdrisP * 16.0));
-         float valdrisPebble = smoothstep(0.90, 0.97, valdrisCell) * 0.16
-           - smoothstep(0.03, 0.0, valdrisCell) * 0.12;`
-      : "float valdrisPebble = 0.0;";
+         float valdrisCell2 = valdrisGroundHash(floor(valdrisP * 34.0) + 41.0);
+         float valdrisPebble = smoothstep(0.88, 0.97, valdrisCell) * 0.22
+           - smoothstep(0.05, 0.0, valdrisCell) * 0.16
+           + smoothstep(0.93, 0.99, valdrisCell2) * 0.13;
+         // Folhas/cascalho miúdo: pontinhos com matiz própria sobre a terra.
+         float valdrisLeaf = smoothstep(0.965, 0.995, valdrisCell2);
+         // Rachaduras finas (ruído em crista) só onde o solo é seco/rochoso.
+         float valdrisCrack = smoothstep(0.035, 0.0, abs(valdrisGroundNoise(valdrisP * 2.6 + 57.0) - 0.5))
+           * smoothstep(0.45, 0.75, valdrisBroad);`
+      : `float valdrisPebble = 0.0;
+         float valdrisLeaf = 0.0;
+         float valdrisCrack = 0.0;`;
     material.onBeforeCompile = (shader) => {
       shader.vertexShader = shader.vertexShader.replace(
         "#include <common>",
@@ -477,20 +497,44 @@ export class Renderer3D {
          float valdrisMid = valdrisGroundNoise(valdrisP * 1.7 + 31.7);
          ${fineOctave}
          ${speckle}
-         float valdrisDetail = (valdrisBroad - 0.5) * 0.24
-           + (valdrisMid - 0.5) * (0.10 + 0.12 * valdrisFade)
-           + (valdrisFine - 0.5) * 0.17 * valdrisFade
-           + valdrisPebble * valdrisFade;
+         float valdrisDetail = (valdrisBroad - 0.5) * 0.30
+           + (valdrisMid - 0.5) * (0.14 + 0.16 * valdrisFade)
+           + (valdrisFine - 0.5) * 0.24 * valdrisFade
+           + (valdrisGrain - 0.5) * 0.16 * valdrisFade
+           + (valdrisMicro - 0.5) * 0.09 * valdrisFade
+           + valdrisPebble * valdrisFade
+           - valdrisCrack * 0.20 * valdrisFade;
          diffuseColor.rgb *= 1.0 + valdrisDetail;
-         diffuseColor.rgb *= mix(vec3(0.955, 0.985, 1.06), vec3(1.07, 1.005, 0.915), valdrisBroad);`,
+         diffuseColor.rgb *= mix(vec3(0.94, 0.985, 1.07), vec3(1.09, 1.005, 0.90), valdrisBroad);
+         diffuseColor.rgb *= mix(vec3(1.0), vec3(1.10, 0.94, 0.78), valdrisLeaf * valdrisFade);
+         // Altura procedural p/ relevo na normal (pedra, grão e rachadura).
+         float valdrisHeight = valdrisFine * 0.45 + valdrisGrain * 0.35
+           + valdrisPebble * 1.4 - valdrisCrack * 0.8;`,
       );
       shader.fragmentShader = shader.fragmentShader.replace(
         "#include <roughnessmap_fragment>",
         `#include <roughnessmap_fragment>
-         roughnessFactor = clamp(roughnessFactor + (valdrisMid - 0.5) * 0.2 + (valdrisFine - 0.5) * 0.1 * valdrisFade, 0.05, 1.0);`,
+         roughnessFactor = clamp(roughnessFactor + (valdrisMid - 0.5) * 0.24 + (valdrisFine - 0.5) * 0.14 * valdrisFade + valdrisPebble * 0.25, 0.05, 1.0);`,
+      );
+      // Relevo PBR fino: perturba a normal com o gradiente da altura
+      // procedural — pedras e grão pegam luz sem geometria nem textura nova.
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <normal_fragment_maps>",
+        `#include <normal_fragment_maps>
+         {
+           vec3 valdrisQ0 = dFdx(vValdrisGroundPos);
+           vec3 valdrisQ1 = dFdy(vValdrisGroundPos);
+           float valdrisH0 = dFdx(valdrisHeight) * ${this.quality > 0 ? "0.55" : "0.3"} * valdrisFade;
+           float valdrisH1 = dFdy(valdrisHeight) * ${this.quality > 0 ? "0.55" : "0.3"} * valdrisFade;
+           vec3 valdrisR1 = cross(valdrisQ1, normal);
+           vec3 valdrisR2 = cross(normal, valdrisQ0);
+           float valdrisDet = dot(valdrisQ0, valdrisR1);
+           vec3 valdrisGrad = sign(valdrisDet) * (valdrisH0 * valdrisR1 + valdrisH1 * valdrisR2);
+           normal = normalize(abs(valdrisDet) * normal - valdrisGrad);
+         }`,
       );
     };
-    material.customProgramCacheKey = () => `valdris-ground-${this.quality > 0 ? "full" : "light"}`;
+    material.customProgramCacheKey = () => `valdris-ground-v2-${this.quality > 0 ? "full" : "light"}`;
   }
 
   async init(onProgress?: (label: string) => void): Promise<void> {
@@ -1065,6 +1109,78 @@ export class Renderer3D {
       }
       g.restore();
     }
+    // Pedras, folhas secas e raízes desenhadas no atlas: cada elemento tem
+    // sombra própria + realce, então o chão lê com volume mesmo de longe.
+    for (const region of REGIONS) {
+      await this.yieldToBrowser();
+      const decorRnd = mulberry32(region.x * 7 + region.y * 13 + 2027);
+      const stoneCount = this.quality === 2 ? 260 : this.quality === 1 ? 170 : 100;
+      for (let i = 0; i < stoneCount; i++) {
+        const x = (region.x + decorRnd() * region.w) * px;
+        const y = (region.y + decorRnd() * region.h) * py;
+        const rx = (2.2 + decorRnd() * 5.2) * px;
+        const ry = rx * (0.45 + decorRnd() * 0.3);
+        const rot = decorRnd() * Math.PI;
+        g.fillStyle = "rgba(5,6,9,0.4)";
+        g.beginPath(); g.ellipse(x + rx * 0.35, y + ry * 0.7, rx, ry, rot, 0, Math.PI * 2); g.fill();
+        g.fillStyle = decorRnd() > 0.5 ? "rgba(168,164,152,0.5)" : "rgba(122,122,130,0.5)";
+        g.beginPath(); g.ellipse(x, y, rx, ry, rot, 0, Math.PI * 2); g.fill();
+        g.fillStyle = "rgba(235,230,214,0.35)";
+        g.beginPath(); g.ellipse(x - rx * 0.3, y - ry * 0.35, rx * 0.45, ry * 0.4, rot, 0, Math.PI * 2); g.fill();
+      }
+      if (["floresta", "charco", "cemiterio", "vila"].includes(region.id)) {
+        const leafCount = this.quality === 2 ? 420 : this.quality === 1 ? 280 : 160;
+        const leafColors = ["rgba(146,104,58,0.4)", "rgba(104,122,66,0.38)", "rgba(84,66,44,0.42)", "rgba(168,138,84,0.34)"];
+        for (let i = 0; i < leafCount; i++) {
+          const x = (region.x + decorRnd() * region.w) * px;
+          const y = (region.y + decorRnd() * region.h) * py;
+          const r = (1.1 + decorRnd() * 2.4) * px;
+          g.fillStyle = leafColors[Math.floor(decorRnd() * leafColors.length)] as string;
+          g.beginPath();
+          g.ellipse(x, y, r, r * 0.42, decorRnd() * Math.PI, 0, Math.PI * 2);
+          g.fill();
+        }
+        // Raízes retorcidas aflorando da terra.
+        g.strokeStyle = "rgba(38,28,20,0.5)";
+        g.lineCap = "round";
+        for (let i = 0; i < 46; i++) {
+          let x = (region.x + decorRnd() * region.w) * px;
+          let y = (region.y + decorRnd() * region.h) * py;
+          g.lineWidth = (1.6 + decorRnd() * 2.2) * px;
+          g.beginPath(); g.moveTo(x, y);
+          for (let k = 0; k < 3; k++) {
+            x += (decorRnd() - 0.5) * 46 * px;
+            y += (decorRnd() - 0.5) * 30 * py;
+            g.quadraticCurveTo(x + (decorRnd() - 0.5) * 18 * px, y, x, y);
+          }
+          g.stroke();
+        }
+      }
+    }
+    // Bordas de estrada: pedrinhas alinhadas marcando onde a terra vira caminho.
+    for (const path of PATHS) {
+      const edgeRnd = mulberry32(path.length * 977 + 31);
+      for (let i = 1; i < path.length; i++) {
+        const a = path[i - 1]!, b = path[i]!;
+        const len = Math.hypot(b.x - a.x, b.y - a.y);
+        const steps = Math.floor(len / 46);
+        for (let k = 0; k < steps; k++) {
+          const t = (k + edgeRnd() * 0.7) / Math.max(1, steps);
+          const dx = (b.x - a.x) / Math.max(1, len), dy = (b.y - a.y) / Math.max(1, len);
+          for (const side of [-1, 1]) {
+            if (edgeRnd() < 0.35) continue;
+            const off = 66 + edgeRnd() * 16;
+            const x = (a.x + (b.x - a.x) * t - dy * off * side) * px;
+            const y = (a.y + (b.y - a.y) * t + dx * off * side) * py;
+            const r = (1.8 + edgeRnd() * 3.2) * px;
+            g.fillStyle = "rgba(6,7,10,0.38)";
+            g.beginPath(); g.ellipse(x + r * 0.3, y + r * 0.55, r, r * 0.55, 0, 0, Math.PI * 2); g.fill();
+            g.fillStyle = "rgba(158,150,134,0.55)";
+            g.beginPath(); g.ellipse(x, y, r, r * 0.58, edgeRnd() * 3, 0, Math.PI * 2); g.fill();
+          }
+        }
+      }
+    }
     // Rachaduras concentradas em solo rochoso e ruínas, nunca como rabiscos globais.
     g.save();
     g.strokeStyle = "rgba(5,6,10,0.28)";
@@ -1613,7 +1729,7 @@ export class Renderer3D {
         .some(([cx, cy, radius]) => Math.hypot(x - cx!, y - cy!) < radius!);
     const nearWater = (x: number, y: number) =>
       PUDDLES.some((p) => ((x - p.x) / (p.rx + 24)) ** 2 + ((y - p.y) / (p.ry + 24)) ** 2 < 1);
-    const tries = this.quality === 2 ? 7500 : this.quality === 1 ? 4500 : 2400;
+    const tries = this.quality === 2 ? 9000 : this.quality === 1 ? 5600 : 3400;
     for (let i = 0; i < tries; i++) {
       if (i > 0 && i % 500 === 0) await this.yieldToBrowser();
       const x = 45 + rnd() * (WORLD_W - 90);
@@ -2211,7 +2327,7 @@ export class Renderer3D {
     kael.root.position.set(px, -Math.max(0, kael.deadT - 0.75) * 0.6, pz);
     if (this.playerFill) {
       this.playerFill.position.set(px - 0.9, 1.55, pz + 0.65);
-      this.playerFill.intensity = game.dead ? 0.25 : 1.15 + (view.specialTimer > 0 ? 0.9 : 0) + (view.hurtFlash > 0 ? 0.55 : 0);
+      this.playerFill.intensity = game.dead ? 0.3 : 1.7 + (view.specialTimer > 0 ? 1.1 : 0) + (view.hurtFlash > 0 ? 0.7 : 0);
       if (view.hurtFlash > 0) this.playerFill.color.setHex(0xff7777);
       else this.playerFill.color.setHex(view.specialTimer > 0 ? 0xb79aff : 0x9b9fe8);
     }
@@ -2599,9 +2715,82 @@ export class Renderer3D {
     // Tremor determinístico e suave: evita jitter aleatório entre máquinas.
     const shakeX = Math.sin(t * 71.3) * shakeAmt * 0.5;
     const shakeY = Math.cos(t * 83.7) * shakeAmt * 0.5;
-    this.camera.position.set(this.camTarget.x + (portrait ? 1.15 : 0.8) + shakeX, camH + shakeY, this.camTarget.z + camD);
+    // --- Câmera adaptativa anti-oclusão ---------------------------------
+    // Testa o raio câmera->herói contra os obstáculos altos próximos (casas,
+    // muros, estruturas góticas, árvores, tochas). Se algo tampa o Kael,
+    // escolhe o menor desvio (lateral e/ou subida) que libera a vista e
+    // desliza até ele com transição suave; quando libera, volta sozinha ao
+    // enquadramento normal. Lista de oclusores em cache (renova a cada
+    // 0,25 s ou 90 unidades de movimento) para não pesar no celular.
+    this.camOccluderTimer -= dt;
+    if (this.camOccluderTimer <= 0
+      || Math.hypot(game.px - this.camOccluderAt.x, game.py - this.camOccluderAt.y) > 90) {
+      this.camOccluderTimer = 0.25;
+      this.camOccluderAt = { x: game.px, y: game.py };
+      const heights: Record<string, number> = {
+        house: 6.2, wall: 5.2, mausoleum: 7.5, forge: 5.4, structure: 10,
+        statue: 4.6, pillar: 5.2, tree: 6.4, cage: 3.6, altar: 2.7,
+        tomb: 1.7, rock: 2.0,
+      };
+      this.camOccluders = obstaclesNear(game.px, game.py, 560)
+        .filter((o) => (heights[o.kind] ?? 0) > 1.9)
+        .map((o) => ({
+          x: wx(o.x), z: wz(o.y),
+          r: Math.max(o.w ?? 0, o.h ?? 0, o.r * 2) * S * 0.5 * (o.kind === "tree" ? 0.62 : 0.92),
+          h: heights[o.kind] as number,
+        }));
+      for (const torch of TORCHES) {
+        if (Math.hypot(torch.x - game.px, torch.y - game.py) < 560) {
+          this.camOccluders.push({ x: wx(torch.x), z: wz(torch.y), r: 0.42, h: 3.6 });
+        }
+      }
+    }
+    const baseCamX = this.camTarget.x + (portrait ? 1.15 : 0.8);
+    const heroHeadY = 1.55;
+    const blockedFrom = (cx: number, cy: number, cz: number) => {
+      let blocked = 0;
+      const dx = px - cx, dz = pz - cz;
+      const len2 = dx * dx + dz * dz || 1;
+      for (const o of this.camOccluders) {
+        const tt = ((o.x - cx) * dx + (o.z - cz) * dz) / len2;
+        if (tt < 0.04 || tt > 0.94) continue;
+        const rayY = cy + (heroHeadY - cy) * tt;
+        if (rayY >= o.h) continue;
+        const qx = cx + dx * tt - o.x, qz = cz + dz * tt - o.z;
+        if (qx * qx + qz * qz < o.r * o.r) blocked++;
+      }
+      return blocked;
+    };
+    let avoidX = 0, avoidY = 0, avoidZ = 0;
+    if (blockedFrom(baseCamX, camH, this.camTarget.z + camD) > 0) {
+      const candidates: [number, number, number][] = [
+        [2.6, 0.7, 0], [-2.6, 0.7, 0], [4.6, 1.6, -0.7], [-4.6, 1.6, -0.7],
+        [0, 3.4, -2.0], [3.4, 3.2, -1.8], [-3.4, 3.2, -1.8], [0, 5.2, -3.2],
+      ];
+      let bestScore = Infinity;
+      for (const [ox, oy, oz] of candidates) {
+        const score = blockedFrom(baseCamX + ox, camH + oy, this.camTarget.z + camD + oz) * 10
+          + Math.hypot(ox, oy, oz) * 0.4;
+        if (score < bestScore) {
+          bestScore = score;
+          avoidX = ox; avoidY = oy; avoidZ = oz;
+        }
+      }
+    }
+    // Transição suave de ida e de volta (sem salto): ~0,45 s para assentar.
+    const avoidK = Math.min(1, dt * 3.4);
+    this.camAvoid.x = lerp(this.camAvoid.x, avoidX, avoidK);
+    this.camAvoid.y = lerp(this.camAvoid.y, avoidY, avoidK);
+    this.camAvoid.z = lerp(this.camAvoid.z, avoidZ, avoidK);
+    this.camera.position.set(
+      baseCamX + this.camAvoid.x + shakeX,
+      camH + this.camAvoid.y + shakeY,
+      this.camTarget.z + camD + this.camAvoid.z,
+    );
     this.camera.lookAt(this.camTarget.x, 1.22, this.camTarget.z - 1.05);
-    const baseFov = portrait ? 49 : 42;
+    // Campo de visão 40% maior que o enquadramento anterior (49->68,6 na
+    // vertical; 42->58,8 na horizontal), com os impulsos de dash/especial.
+    const baseFov = (portrait ? 49 : 42) * 1.4;
     const targetFov = view.dashTimer > 0 ? baseFov + 5 : view.specialTimer > 0 ? baseFov + 2 : moveAmt > 0.75 ? baseFov + 1 : baseFov;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = lerp(this.camera.fov, targetFov, Math.min(1, dt * 9));

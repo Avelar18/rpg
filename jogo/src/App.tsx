@@ -846,7 +846,7 @@ export function App() {
           <div
             aria-hidden
             className="pointer-events-none absolute inset-0"
-            style={{ background: "radial-gradient(ellipse at center, transparent 58%, rgba(4,5,12,0.55) 100%)" }}
+            style={{ background: "radial-gradient(ellipse at 50% 42%, rgba(255,214,150,0.07) 0%, transparent 46%, rgba(3,4,10,0.62) 100%)" }}
           />
           {rendererUi === "loading" && (
             <div className="absolute inset-0 z-40 overflow-hidden px-6 text-center">
