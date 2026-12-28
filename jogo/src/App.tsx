@@ -926,51 +926,25 @@ export function App() {
             </div>
           )}
 
-          {/* HUD RPG: atributos, progressão e navegação */}
+          {/* Sem HUD de cima: vida/energia vivem só nos orbes. No topo
+              ficam só minimapa e missão, mínimos e discretos. */}
           {rendererUi !== "loading" && (
           <div className="pointer-events-none absolute inset-x-0 top-0 pt-safe">
-            <div className="hud-layout flex items-start justify-between gap-3 px-3 pt-3 sm:px-5">
-              <section className="hud-panel hud-player min-w-0">
-                <div className="flex items-center gap-3">
-                  <div className="hud-level">
-                    <span>NÍVEL</span>
-                    <strong>{snap?.level ?? 1}</strong>
-                  </div>
-                  <div className="hud-vitals min-w-0 flex-1">
-                    <div className="hud-meter-label"><span>VIDA</span><strong>{snap?.hp ?? 0} <i>/</i> {snap?.maxHp ?? 0}</strong></div>
-                    <div className="hud-meter hud-health"><span style={{ width: `${snap ? Math.max(0, Math.min(100, (snap.hp / Math.max(1, snap.maxHp)) * 100)) : 100}%` }} /></div>
-                    <div className="hud-meter-label hud-energy-label"><span>ENERGIA</span><strong>{Math.round(snap?.energy ?? 0)}%</strong></div>
-                    <div className="hud-meter hud-energy"><span style={{ width: `${Math.max(0, Math.min(100, snap?.energy ?? 0))}%` }} /></div>
-                    <div className="hud-meter hud-xp" aria-label="Experiência">
-                      <span style={{ width: `${snap ? Math.max(0, Math.min(100, (snap.xp / Math.max(1, snap.xpNext)) * 100)) : 0}%` }} />
-                    </div>
-                    <div className="hud-xp-label"><span>EXPERIÊNCIA</span><strong>{snap?.xp ?? 0} / {snap?.xpNext ?? 0} XP</strong></div>
-                  </div>
-                </div>
-                <div className="hud-resources">
-                  <span className="hud-stat"><Glyph name="coin" /> {snap?.gold ?? 0} <small>OURO</small></span>
-                  <span className="hud-stat"><Glyph name="potion" /> {snap?.potions ?? 0} <small>POÇÕES</small></span>
-                  <span className="hud-stat"><Glyph name="sword" /> {snap?.kills ?? 0} <small>DERROTADOS</small></span>
-                  {snap?.hasKey && <span className="hud-stat hud-key"><Glyph name="key" /> CHAVE DE OSSO</span>}
-                  {snap?.safeZone && <span className="hud-stat hud-safe"><Glyph name="shield" /> ZONA SEGURA</span>}
-                  {snap && snap.combo >= 3 && <span className="hud-combo">{snap.combo}× COMBO</span>}
-                </div>
-              </section>
-
+            <div className="hud-layout flex items-start justify-end gap-3 px-3 pt-3 sm:px-5">
               <section className="hud-side pointer-events-auto flex shrink-0 flex-col items-end gap-2">
                 <button type="button" aria-label="Abrir inventário" className="inventory-trigger"
                   onClick={() => { setShowInventory(true); if (gameRef.current) gameRef.current.paused = true; }}>
-                  <Glyph name="bag" /> <span>INVENTÁRIO</span> <kbd>I</kbd>
+                  <Glyph name="bag" /> <span>INVENTÁRIO</span> <span className="inventory-gold"><Glyph name="coin" /> {snap?.gold ?? 0}</span> <kbd>I</kbd>
                 </button>
                 <div className="hud-map-panel">
                   <canvas ref={minimapRef} width={220} height={160} className="minimap" aria-label="Minimapa completo de Valdris" />
-                  <p className="hud-region">{snap?.region ?? "Valdris"}{snap?.regionLevel ? ` · ${snap.regionLevel}` : ""}</p>
+                  <p className="hud-region">{snap?.region ?? "Valdris"}{snap?.regionLevel ? ` · ${snap.regionLevel}` : ""}{snap?.safeZone ? " · zona segura" : ""}</p>
                 </div>
                 {/* missão resumida, logo abaixo do minimapa */}
                 {objective && objective.stage !== "vitoria" && (
                   <div className="hud-objective hud-objective-compact">
                     <span className="hud-objective-kicker">MISSÃO</span>
-                    <p className="hud-objective-title">{objective.title}</p>
+                    <p className="hud-objective-title">{objective.title}{snap?.hasKey ? " · Chave de Osso" : ""}</p>
                     {objective.marker && snap && Math.hypot(objective.marker.x - snap.x, objective.marker.y - snap.y) > 160 && (
                       <p className="hud-objective-nav">
                         <span aria-hidden="true" style={{ display: "inline-block", transform: `rotate(${Math.atan2(objective.marker.y - snap.y, objective.marker.x - snap.x) - camYawUi - Math.PI / 2}rad)` }}>➤</span>
@@ -1066,8 +1040,9 @@ export function App() {
           {/* controles */}
           {rendererUi !== "loading" && snap && (
             <>
-              <div className="orb orb-hp" aria-hidden="true"><span style={{ height: `${Math.max(0, Math.min(100, (snap.hp / Math.max(1, snap.maxHp)) * 100))}%` }} /><b>{snap.hp}</b></div>
+              <div className="orb orb-hp" aria-hidden="true"><span style={{ height: `${Math.max(0, Math.min(100, (snap.hp / Math.max(1, snap.maxHp)) * 100))}%` }} /><b>{snap.hp}</b><i className="orb-level">Nv. {snap.level}</i></div>
               <div className="orb orb-energy" aria-hidden="true"><span style={{ height: `${Math.max(0, Math.min(100, snap.energy))}%` }} /><b>{snap.energy}</b></div>
+              <div className="xp-edge" aria-hidden="true"><span style={{ width: `${Math.max(0, Math.min(100, (snap.xp / Math.max(1, snap.xpNext)) * 100))}%` }} /></div>
             </>
           )}
           {rendererUi !== "loading" && (

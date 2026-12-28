@@ -3,11 +3,11 @@
 // `npm run test`; o Space não carrega a suíte inteira (ela não entra no
 // bundle do jogo), então aqui ficam os checks de regiões desse commit,
 // executáveis avulsos pelo engine.qa.runner.ts.
-import { DUNGEON, CHESTS, ENEMY_SPAWNS, ENTERABLE_HOUSES, NPCS, OBSTACLES, PATHS, REGIONS, SAFE_ZONES, enterableHouseAt, isSafeZone, regionAt, SPAWN, terrainHeight, WORLD_H, WORLD_W } from "./world";
+import { DUNGEON, CHESTS, ENEMY_SPAWNS, ENTERABLE_HOUSES, NPCS, OBSTACLES, PATHS, REGIONS, SAFE_ZONES, CITY_LAMPS, CITY_PLAZAS, CITY_SHOPS, CITY_STREETS, TREE_CITY_CLEARANCE, TREE_MIN_SPACING, TREE_MIN_SPACING_FOREST, TREE_PATH_CLEARANCE, enterableHouseAt, isSafeZone, regionAt, SPAWN, terrainHeight, WORLD_H, WORLD_W } from "./world";
 import { Game } from "./engine";
 import { itemPower, newSave, REGION_HOOKS, REGION_LEVELS, rollItem, weaponStyleFor } from "./data";
 import { buildCharacter, type CharacterKind } from "./characters";
-import { angleDiff, applyOrbitDrag, applyOrbitZoom, newOrbitState, recenterOrbit, resolveAnchoredMove, stepOrbitCamera, type InputAnchor } from "./camera";
+import { angleDiff, applyOrbitDrag, applyOrbitZoom, newOrbitState, recenterOrbit, resolveAnchoredMove, stepOrbitCamera, treeOcclusionFade, type InputAnchor } from "./camera";
 
 export interface QaCheck {
   name: string;
@@ -62,7 +62,7 @@ export function runEngineQaSuite(): QaReport {
   check("Balanceamento: comum não cai em 3 golpes e solta ouro", () => {
     const save = newSave();
     const game = new Game(save, () => undefined);
-    const target = game.enemies.find((e) => e.kind === "cultista" && e.x === 1420);
+    const target = game.enemies.find((e) => e.kind === "cultista" && e.x === 1450);
     assert(!!target, "cultista da vila não encontrado");
     if (!target) return "";
     game.enemies = [target];
@@ -149,7 +149,7 @@ export function runEngineQaSuite(): QaReport {
     assert(game.playerInSafeZone(), "jogador deveria estar na zona segura");
     const mob = game.enemies.find((e) => e.kind === "cultista")!;
     game.enemies = [mob];
-    mob.x = zone.x + 120; mob.y = zone.y; mob.state = "chase";
+    mob.x = zone.x + 120; mob.y = zone.y; mob.state = "chase"; mob.hp = 99999; // guardas não apagam o mob do teste
     const hpBefore = game.hp;
     for (let i = 0; i < 240; i++) game.update(1 / 60);
     assert(!isSafeZone(mob.x, mob.y), `mob entrou na zona segura (${Math.round(mob.x)},${Math.round(mob.y)})`);
@@ -235,24 +235,45 @@ export function runEngineQaSuite(): QaReport {
 
   check("Arquiteto: árvores fora de ruas/casas/safe e dungeon conectada", () => {
     const trees = OBSTACLES.filter((o) => o.kind === "tree");
-    assert(trees.length > 250, `árvores demais removidas: ${trees.length}`);
+    assert(trees.length > 220, `árvores demais removidas: ${trees.length}`);
     const segDist = (x: number, y: number, a: { x: number; y: number }, b: { x: number; y: number }) => {
       const dx = b.x - a.x, dy = b.y - a.y;
       const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / Math.max(1, dx * dx + dy * dy)));
       return Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t));
     };
     for (const tree of trees) {
-      assert(!isSafeZone(tree.x, tree.y), `árvore dentro de safe (${tree.x},${tree.y})`);
-      for (const path of PATHS) for (let i = 1; i < path.length; i++) {
-        assert(segDist(tree.x, tree.y, path[i - 1]!, path[i]!) >= 110, `árvore na rua (${tree.x},${tree.y})`);
+      for (const zone of SAFE_ZONES) {
+        assert(Math.hypot(tree.x - zone.x, tree.y - zone.y) >= zone.r + TREE_CITY_CLEARANCE - 1,
+          `árvore colada na cidade ${zone.name} (${Math.round(tree.x)},${Math.round(tree.y)})`);
       }
+      for (const path of PATHS) for (let i = 1; i < path.length; i++) {
+        assert(segDist(tree.x, tree.y, path[i - 1]!, path[i]!) >= TREE_PATH_CLEARANCE - 1, `árvore na rua (${Math.round(tree.x)},${Math.round(tree.y)})`);
+      }
+    }
+    // Espaçamento mínimo das copas gigantes (grade para não ser O(n²)).
+    const cell = TREE_MIN_SPACING;
+    const grid = new Map<string, typeof trees>();
+    for (const tree of trees) {
+      const cx = Math.floor(tree.x / cell), cy = Math.floor(tree.y / cell);
+      for (let gx = cx - 1; gx <= cx + 1; gx++) for (let gy = cy - 1; gy <= cy + 1; gy++) {
+        for (const other of grid.get(gx + "," + gy) ?? []) {
+          const min = regionAt(tree.x, tree.y).id === "floresta" || regionAt(other.x, other.y).id === "floresta"
+            ? TREE_MIN_SPACING_FOREST : TREE_MIN_SPACING;
+          assert(Math.hypot(tree.x - other.x, tree.y - other.y) >= min - 1,
+            `copas gigantes coladas (${Math.round(tree.x)},${Math.round(tree.y)}) x (${Math.round(other.x)},${Math.round(other.y)})`);
+        }
+      }
+      const key = cx + "," + cy;
+      const bucket = grid.get(key) ?? [];
+      bucket.push(tree);
+      grid.set(key, bucket);
     }
     const houses = OBSTACLES.filter((o) => o.kind === "house");
     for (let i = 0; i < houses.length; i++) for (let j = i + 1; j < houses.length; j++) {
       const a = houses[i]!, b = houses[j]!;
       const gapX = Math.abs(a.x - b.x) - ((a.w ?? 0) + (b.w ?? 0)) / 2;
       const gapY = Math.abs(a.y - b.y) - ((a.h ?? 0) + (b.h ?? 0)) / 2;
-      assert(gapX > 55 || gapY > 55, `casas coladas (${a.x},${a.y}) x (${b.x},${b.y})`);
+      assert(gapX > 100 || gapY > 100, `casas coladas (${a.x},${a.y}) x (${b.x},${b.y})`);
     }
     // Dungeon: caminho livre entrada -> vestíbulo -> santuário (amostragem).
     const save = newSave();
@@ -266,6 +287,71 @@ export function runEngineQaSuite(): QaReport {
     }
     assert(game.enemies.some((e) => Math.abs(e.homeX - DUNGEON.x) < DUNGEON.w / 2 && Math.abs(e.homeY - DUNGEON.y) < DUNGEON.h / 2), "dungeon sem guardiões");
     return `${trees.length} árvores no lugar certo; casas espaçadas; dungeon aberta`;
+  });
+
+  check("Cidades grandes e espaçadas: praça livre, ruas largas, casas grandes", () => {
+    for (const zone of SAFE_ZONES) {
+      assert(zone.r >= 750, `cidade ${zone.name} pequena: raio ${zone.r}`);
+      const cityHouses = OBSTACLES.filter((o) => o.kind === "house"
+        && Math.hypot(o.x - zone.x, o.y - zone.y) < zone.r + 260);
+      assert(cityHouses.length >= 5, `${zone.name} com poucas casas: ${cityHouses.length}`);
+      for (const house of cityHouses) {
+        assert((house.w ?? 0) >= 260, `casa pequena em ${zone.name}: ${house.w} de largura`);
+        // Praça livre: nenhuma casa encosta no centro (rua larga ao redor).
+        const dx = Math.max(0, Math.abs(house.x - zone.x) - (house.w ?? 0) / 2);
+        const dy = Math.max(0, Math.abs(house.y - zone.y) - (house.h ?? 0) / 2);
+        assert(Math.hypot(dx, dy) >= 300, `casa invadindo a praça de ${zone.name} (${house.x},${house.y})`);
+      }
+    }
+    const enterable = ENTERABLE_HOUSES.filter((h) => h.w >= 270);
+    assert(enterable.length === ENTERABLE_HOUSES.length, "casa entrável ficou pequena");
+    return `${SAFE_ZONES.map((z) => `${z.name} r${z.r}`).join(", ")}; casas >= 260, praças livres`;
+  });
+
+  check("Cidade arquitetada: malha de ruas, praça, lojas e postes", () => {
+    assert(CITY_PLAZAS.length === 4, `praças: ${CITY_PLAZAS.length}`);
+    for (const zone of SAFE_ZONES) {
+      const streets = CITY_STREETS.filter((st) => st.town === zone.name);
+      assert(streets.length >= 4, `${zone.name} sem malha de ruas: ${streets.length}`);
+      assert(streets.every((st) => st.width >= 110), `${zone.name} com rua estreita`);
+      const shops = CITY_SHOPS.filter((sh) => sh.town === zone.name);
+      for (const kind of ["mercador", "ferreiro", "pocoes"] as const) {
+        assert(shops.some((sh) => sh.kind === kind), `${zone.name} sem loja ${kind}`);
+      }
+      // Nenhuma casa invade avenida/anel (quarteirão alinhado, quintal livre).
+      const houses = OBSTACLES.filter((o) => o.kind === "house"
+        && Math.hypot(o.x - zone.x, o.y - zone.y) < zone.r + 300);
+      for (const house of houses) {
+        for (const st of streets) {
+          const dx = st.x2 - st.x1, dy = st.y2 - st.y1;
+          const t = Math.max(0, Math.min(1, ((house.x - st.x1) * dx + (house.y - st.y1) * dy) / (dx * dx + dy * dy)));
+          const px = st.x1 + dx * t, py = st.y1 + dy * t;
+          const rectDx = Math.max(0, Math.abs(px - house.x) - (house.w ?? 0) / 2);
+          const rectDy = Math.max(0, Math.abs(py - house.y) - (house.h ?? 0) / 2);
+          assert(Math.hypot(rectDx, rectDy) >= st.width / 2 - 4,
+            `casa (${house.x},${house.y}) invadindo rua de ${zone.name}`);
+        }
+      }
+    }
+    assert(CITY_LAMPS.length >= 48, `poucos postes de rua: ${CITY_LAMPS.length}`);
+    return `${CITY_STREETS.length} trechos de rua larga, 4 praças, ${CITY_SHOPS.length} lojas, ${CITY_LAMPS.length} postes`;
+  });
+
+  check("Nada tampa o Kael: fade anti-oclusão total", () => {
+    // Câmera em (0,0), Kael em (400,0): árvore no meio do caminho some.
+    const between = treeOcclusionFade(0, 0, 400, 0, 200, 0, 170);
+    assert(between < 0.3, `copa entre câmera e Kael não ficou translúcida: ${between.toFixed(2)}`);
+    // Árvore atrás do Kael é cenário: fica opaca.
+    assert(treeOcclusionFade(0, 0, 400, 0, 700, 0, 170) === 1, "árvore atrás do Kael sumiu");
+    // Árvore longe do eixo de visão fica opaca.
+    assert(treeOcclusionFade(0, 0, 400, 0, 200, 420, 170) === 1, "árvore fora do eixo sumiu");
+    // Copa colada na câmera também clareia (não tampa a tela).
+    assert(treeOcclusionFade(0, 0, 400, 0, 60, 90, 170) < 0.3, "copa colada na câmera não clareou");
+    // Borda suave: meio-termo entre opaca e translúcida.
+    const edge = treeOcclusionFade(0, 0, 400, 0, 200, 150, 170);
+    assert(edge > between && edge < 1, `borda do fade sem transição: ${edge.toFixed(2)}`);
+    assert(treeOcclusionFade(Number.NaN, 0, 400, 0, 200, 0, 170) === 1, "entrada inválida contaminou o fade");
+    return `árvore/casa/toldo/placa entre=${between.toFixed(2)}, borda=${edge.toFixed(2)}, atrás/fora=1.00`;
   });
 
   check("Relevo: colinas/depressões fora, cidade/estrada/dungeon planos", () => {
@@ -394,7 +480,7 @@ export function runEngineQaSuite(): QaReport {
     assert(ambush.length === 2, `emboscada deveria ser um grupo pequeno de 2: ${ambush.length} mobs`);
     assert(ambush.every((sp) => !isSafeZone(sp.x, sp.y)), "emboscada dentro da safe zone");
     const save = newSave();
-    save.x = 1450; save.y = 2060; // fora da safe, colado na emboscada
+    save.x = 1620; save.y = 2140; // fora da safe, colado na emboscada
     const game = new Game(save, () => {});
     for (let i = 0; i < 90; i++) game.update(1 / 60);
     const chasing = game.enemies.filter((e) => e.state === "chase" || e.state === "windup").length;
@@ -465,12 +551,12 @@ export function runEngineQaSuite(): QaReport {
     orbit = applyOrbitDrag(newOrbitState(0), 200, 0);
     assert(Math.abs(orbit.yaw - 200 * 0.0052) < 0.001, "arrasto horizontal não girou a câmera");
     orbit = applyOrbitDrag(orbit, 0, 10000);
-    assert(orbit.pitch <= 1.15 && orbit.pitch > 0.9, `pitch sem limite: ${orbit.pitch}`);
+    assert(orbit.pitch <= 1.22 && orbit.pitch > 0.9, `pitch sem limite: ${orbit.pitch}`);
     orbit = applyOrbitDrag(orbit, 0, -10000);
-    assert(orbit.pitch >= 0.16 && orbit.pitch < 0.25, `pitch mínimo errado: ${orbit.pitch}`);
-    assert(applyOrbitZoom(orbit, 100).dist >= 4.6, "zoom aproximou além do limite");
-    assert(applyOrbitZoom(orbit, 0.001).dist <= 11.5, "zoom afastou além do limite");
-    assert(Math.abs(newOrbitState(0).dist - 8.8) < 0.001, "câmera inicial não está na distância próxima");
+    assert(orbit.pitch >= 0.22 && orbit.pitch < 0.3, `pitch mínimo errado: ${orbit.pitch}`);
+    assert(applyOrbitZoom(orbit, 100).dist >= 5.4, "zoom aproximou além do limite");
+    assert(applyOrbitZoom(orbit, 0.001).dist <= 14.5, "zoom afastou além do limite");
+    assert(Math.abs(newOrbitState(0).dist - 10.4) < 0.001, "câmera inicial não está na distância da escala grande");
     const invalidMove = resolveAnchoredMove(null, Number.NaN, Number.POSITIVE_INFINITY, Number.NaN);
     assert(invalidMove.anchor === null && invalidMove.moveX === 0 && invalidMove.moveY === 0,
       "entrada inválida contaminou o joystick");
@@ -511,8 +597,8 @@ export function runEngineQaSuite(): QaReport {
     assert(game.snapshot().tutorial?.id === "marta", `depois de mover: ${game.snapshot().tutorial?.id}`);
     const mob = game.enemies.find((e) => e.kind === "cultista")!;
     game.enemies = [mob];
+    game.px = 1700; game.py = 2060; // estrada aberta fora da safe
     mob.x = game.px + 260; mob.y = game.py; mob.homeX = mob.x; mob.homeY = mob.y; mob.state = "chase";
-    game.px = mob.x - 260; // fora da safe para o combate valer
     assert(game.snapshot().tutorial?.id === "atacar", `perto do mob: ${game.snapshot().tutorial?.id}`);
     mob.hp = 1;
     game.px = mob.x - 70; game.py = mob.y; game.angle = 0;
@@ -531,7 +617,7 @@ export function runEngineQaSuite(): QaReport {
   });
 
   check("Game design: telegraph, janela de esquiva e morte que ensina", () => {
-    const save = newSave(); save.stage = "chave"; save.x = 1500; save.y = 2060;
+    const save = newSave(); save.stage = "chave"; save.x = 1700; save.y = 2060;
     const game = new Game(save, () => undefined);
     const mob = game.enemies.find((e) => e.kind === "bruto")!;
     game.enemies = [mob];

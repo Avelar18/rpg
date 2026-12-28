@@ -13,6 +13,8 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import {
+  CITY_LAMPS,
+  CITY_SHOPS,
   OBSTACLES,
   PATHS,
   WORLD_H,
@@ -22,6 +24,7 @@ import {
   regionAt,
   terrainHeight,
   type RegionId,
+  type ShopKind,
 } from "./world";
 
 const S = 1 / 40;
@@ -118,6 +121,20 @@ function buildMaterials(applySurface: (m: THREE.MeshStandardMaterial) => void, t
         m.color.lerp(new THREE.Color(0xd8dce4), 0.3);
       }
     }
+    // Fade anti-oclusão por instância (aFade): nada tampa o Kael —
+    // casa, toldo, placa, torre e banca clareiam entre câmera e herói.
+    // alphaHash (passada opaca, sem ordenação) em vez de transparent:
+    // milhares de instâncias translúcidas ordenadas travariam o celular.
+    m.alphaHash = true;
+    m.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nattribute float aFade; varying float vFade;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvFade = aFade;");
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nvarying float vFade;")
+        .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.a *= vFade;");
+    };
+    m.customProgramCacheKey = () => "structure-occlusion-fade";
     applySurface(m);
     mats[id] = m;
   }
@@ -820,6 +837,69 @@ class Builder {
     this.lampPost(f, 1.85, 1.1, pal);
   }
 
+  /** Loja identificável: balcão/vitrine, toldo, placa luminosa e
+   *  mercadoria própria — mercador (caixas/ouro), ferreiro (bigorna/
+   *  brasas) e poções (frascos brilhantes na prateleira). */
+  shop(f: Frame, pal: Palette, kind: ShopKind) {
+    const cloth: MatId = kind === "mercador" ? pal.cloth : kind === "ferreiro" ? "clothAsh" : "clothTeal";
+    const signGlass: MatId = kind === "pocoes" ? "glassTeal" : "glassAmber";
+    for (const [cx, cz] of [[-1.5, -0.9], [1.5, -0.9], [-1.5, 0.9], [1.5, 0.9]] as const) {
+      this.p(f, "cyl", "timber", cx, cz, 1.5, { sx: 0.18, sy: 3.0, sz: 0.18 });
+    }
+    // Balcão com vitrine de vidro e prateleira ao fundo.
+    this.box(f, "timber", 0, 0.75, 0.55, 3.4, 1.1, 0.9);
+    this.box(f, pal.glass, 0, 1.22, 1.05, 3.1, 0.75, 0.06, { cast: false, tinted: false });
+    this.box(f, "timber", 0, 0.75, 1.14, 3.55, 0.1, 1.05);
+    this.box(f, "timber", 0, -0.85, 1.15, 3.2, 0.1, 0.55);
+    this.box(f, "timber", 0, -0.85, 1.85, 3.2, 0.1, 0.55);
+    // Toldo inclinado + faixa frontal.
+    this.box(f, cloth, 0, 0.1, 3.15, 3.9, 0.1, 2.7, { rx: 0.26 });
+    this.box(f, cloth, 0, 1.32, 2.78, 3.9, 0.62, 0.07);
+    // Placa luminosa pendurada no poste lateral, virada para a praça.
+    this.p(f, "cyl", "iron", 2.15, 1.15, 1.9, { sx: 0.13, sy: 3.8, sz: 0.13 });
+    this.box(f, "iron", 1.72, 1.15, 3.62, 0.95, 0.09, 0.09);
+    this.box(f, "timber", 1.45, 1.15, 3.05, 1.35, 0.85, 0.1);
+    this.box(f, signGlass, 1.45, 1.22, 3.05, 1.08, 0.58, 0.05, { cast: false, tinted: false });
+    this.p(f, "sphere", signGlass, 2.15, 1.15, 3.95, { sx: 0.24, sy: 0.24, sz: 0.24, cast: false, tinted: false });
+    if (kind === "mercador") {
+      this.p(f, "crate", "timber", -2.1, 0.9, 0, { ry: 0.4 });
+      this.p(f, "crate", "timber", -2.0, 0.85, 0.78, { ry: -0.2, sx: 0.8, sy: 0.8, sz: 0.8 });
+      this.p(f, "barrel", "timber", 2.05, 0.2, 0);
+      this.p(f, "sack", pal.cloth, -0.9, 1.45, 0);
+      this.box(f, "goldTrim", 0.55, 0.75, 1.28, 0.55, 0.16, 0.4, { tinted: false });
+      this.p(f, "sphere", "goldTrim", -0.45, 0.75, 1.32, { sx: 0.3, sy: 0.2, sz: 0.3, tinted: false });
+    } else if (kind === "ferreiro") {
+      this.box(f, "iron", -1.9, 1.05, 0.42, 1.05, 0.84, 0.55);
+      this.box(f, "iron", -1.9, 1.05, 0.95, 1.35, 0.22, 0.4);
+      this.box(f, "glassAmber", 1.85, 0.75, 0.62, 0.95, 0.5, 0.95, { cast: false, tinted: false });
+      this.box(f, pal.dark, 1.85, 0.75, 0.3, 1.25, 0.6, 1.25);
+      this.p(f, "barrel", "timber", 2.15, -0.35, 0);
+      this.p(f, "disc", "glassTeal", 2.15, -0.35, 0.92, { rx: -Math.PI / 2, sx: 0.72, sy: 0.72, sz: 1, cast: false, tinted: false });
+      for (const lx of [-0.9, 0, 0.9]) {
+        this.box(f, "iron", lx, -0.85, 1.45, 0.12, 0.62, 0.3);
+      }
+    } else {
+      for (const shelfH of [1.32, 2.02]) {
+        for (let i = 0; i < 5; i++) {
+          const glass: MatId = i % 2 === 0 ? "glassTeal" : "glassViolet";
+          this.p(f, "cyl", glass, -1.25 + i * 0.62, -0.85, shelfH + 0.22, {
+            sx: 0.3, sy: 0.44, sz: 0.3, cast: false, tinted: false,
+          });
+          this.p(f, "sphere", glass, -1.25 + i * 0.62, -0.85, shelfH + 0.5, {
+            sx: 0.2, sy: 0.2, sz: 0.2, cast: false, tinted: false,
+          });
+        }
+      }
+      for (let i = 0; i < 3; i++) {
+        this.p(f, "sphere", i === 1 ? "glassViolet" : "glassTeal", -0.7 + i * 0.7, 0.75, 1.38, {
+          sx: 0.34, sy: 0.4, sz: 0.34, cast: false, tinted: false,
+        });
+      }
+      this.p(f, "crate", "timber", 2.05, 0.65, 0, { ry: 0.3 });
+    }
+    this.lampPost(f, -2.05, 1.35, pal);
+  }
+
   well(f: Frame, pal: Palette) {
     this.p(f, "wellRing", pal.dark, 0, 0, 0);
     this.p(f, "disc", "darkVoid", 0, 0, 0.72, { rx: -Math.PI / 2, sx: 1.5, sy: 1.5, sz: 1, cast: false });
@@ -881,9 +961,9 @@ function placeLandmarks(b: Builder) {
     const pal = P.vila;
     const f = b.frame(540, 1560);
     // Nave: paredes laterais, fachada sul com rosácea e porta ogival.
-    b.wallRun(b.sub(f, -3.4, 0, Math.PI / 2), 6.4, 4.6, pal, { broken: 0.5, niches: true });
-    b.wallRun(b.sub(f, 3.4, 0, -Math.PI / 2), 6.4, 5.2, pal, { broken: 0.3, niches: true });
-    b.wallRun(b.sub(f, 0, -3.2), 6.8, 5.6, pal, { broken: 0.25, niches: false });
+    b.wallRun(b.sub(f, -3.4, 0, Math.PI / 2), 6.4, 6.0, pal, { broken: 0.5, niches: true });
+    b.wallRun(b.sub(f, 3.4, 0, -Math.PI / 2), 6.4, 6.8, pal, { broken: 0.3, niches: true });
+    b.wallRun(b.sub(f, 0, -3.2), 6.8, 7.3, pal, { broken: 0.25, niches: false });
     const facade = b.sub(f, 0, 3.2);
     b.box(facade, pal.stone, -2.35, 0, 2.9, 2.1, 5.8, 0.85);
     b.box(facade, pal.stone, 2.35, 0, 2.9, 2.1, 5.8, 0.85);
@@ -902,11 +982,12 @@ function placeLandmarks(b: Builder) {
     b.box(f, "roofSlate", 1.6, 1.9, 4.4, 3.6, 0.16, 2.9, { rx: 0.5, rz: 0.18 });
     b.p(f, "rubble", pal.dark, 0.6, 2.2, 0.1, { sx: 1.8, sy: 1.1, sz: 1.8 });
     // Torre sineira quebrada no canto sudoeste.
-    b.tower(b.sub(f, -4.9, 2.6), 1.55, 9.5, pal, { broken: true, banner: true });
-    b.tower(b.sub(f, 4.9, -3.4), 1.25, 7.5, pal, { spire: true });
+    b.tower(b.sub(f, -4.9, 2.6), 1.9, 12.5, pal, { broken: true, banner: true });
+    b.tower(b.sub(f, 4.9, -3.4), 1.55, 10, pal, { spire: true });
     // Praça: mercado, poço, lampiões e estandartes ao redor da estátua.
-    b.stall(b.frame(285, 2020, 0.5), pal);
-    b.stall(b.frame(1025, 2020, -0.45), pal);
+    for (const shop of CITY_SHOPS.filter((entry) => entry.town === "Vila em Ruínas")) {
+      b.shop(b.frame(shop.x, shop.y, shop.angle), pal, shop.kind);
+    }
     b.well(b.frame(465, 1925), pal);
     for (const [lx, ly] of [[565, 1960], [735, 1960]] as const) {
       b.lampPost(b.frame(lx, ly), 0, 0, pal);
@@ -1069,26 +1150,27 @@ function placeLandmarks(b: Builder) {
   ];
   for (const town of towns) {
     const pal = P[town.region];
-    b.archGate(b.frame(town.x, town.y + 590), 5.6, 7.2, pal, { rose: true, banners: true });
-    b.wallRun(b.frame(town.x - 430, town.y + 590), 10.5, 4.8, pal, { broken: 0.3, niches: true });
-    b.wallRun(b.frame(town.x + 430, town.y + 590), 10.5, 4.8, pal, { broken: 0.3, niches: true });
-    b.tower(b.frame(town.x - 610, town.y - 430), 2.0, 13.5, pal, { spire: true, banner: true });
-    b.tower(b.frame(town.x + 640, town.y - 360), 1.45, 9.5, pal, { broken: town.region !== "coroa-boreal" });
+    b.archGate(b.frame(town.x, town.y + 850), 7.6, 9.6, pal, { rose: true, banners: true });
+    b.wallRun(b.frame(town.x - 580, town.y + 850), 14.5, 6.4, pal, { broken: 0.3, niches: true });
+    b.wallRun(b.frame(town.x + 580, town.y + 850), 14.5, 6.4, pal, { broken: 0.3, niches: true });
+    b.tower(b.frame(town.x - 880, town.y - 620), 2.6, 17.5, pal, { spire: true, banner: true });
+    b.tower(b.frame(town.x + 860, town.y - 490), 1.9, 12.5, pal, { broken: town.region !== "coroa-boreal" });
     // Arco de fundo atrás da estátua da praça.
-    const backdrop = b.frame(town.x, town.y - 95);
-    b.p(backdrop, "arch", pal.stone, 0, 0, 0.4, { sx: 2.6, sy: 2.5, sz: 1.5 });
-    b.rose(backdrop, 0, 0.45, 5.9, 0.95, pal);
-    b.p(backdrop, "pinnacle", pal.dark, 0, 0, 7.7, { sx: 1.1, sy: 1.1, sz: 1.1 });
-    // Distrito do mercado a leste da praça, residencial a oeste.
-    b.stall(b.frame(town.x + 285, town.y + 185, 0.55), pal);
-    b.stall(b.frame(town.x + 365, town.y + 35, -0.5), pal);
-    b.stall(b.frame(town.x + 250, town.y - 135, 0.2), pal);
-    b.well(b.frame(town.x - 235, town.y + 165), pal);
-    b.lampPost(b.frame(town.x - 175, town.y + 150), 0, 0, pal);
-    b.lampPost(b.frame(town.x + 175, town.y + 150), 0, 0, pal);
-    b.lampPost(b.frame(town.x, town.y + 430), 0, 0, pal);
-    b.fenceRun(b.frame(town.x - 385, town.y - 215, Math.PI / 2), 8, pal);
-    b.fenceRun(b.frame(town.x + 405, town.y - 205, Math.PI / 2), 8, pal);
+    const backdrop = b.frame(town.x, town.y - 140);
+    b.p(backdrop, "arch", pal.stone, 0, 0, 0.4, { sx: 3.6, sy: 3.4, sz: 2.0 });
+    b.rose(backdrop, 0, 0.6, 8.0, 1.3, pal);
+    b.p(backdrop, "pinnacle", pal.dark, 0, 0, 10.4, { sx: 1.5, sy: 1.5, sz: 1.5 });
+    // Lojas identificáveis nos cantos da praça + banca de mercado no
+    // quarto canto; poço e cercas dos quintais completam os quarteirões.
+    const townName = town.region === "costa-cinzas" ? "Porto das Cinzas"
+      : town.region === "coroa-boreal" ? "Coroa Boreal" : "Cidade do Crepúsculo";
+    for (const shop of CITY_SHOPS.filter((entry) => entry.town === townName)) {
+      b.shop(b.frame(shop.x, shop.y, shop.angle), pal, shop.kind);
+    }
+    b.stall(b.frame(town.x + 360, town.y + 330, -Math.PI * 0.75), pal);
+    b.well(b.frame(town.x - 350, town.y + 120), pal);
+    b.fenceRun(b.frame(town.x - 570, town.y - 320, Math.PI / 2), 11, pal);
+    b.fenceRun(b.frame(town.x + 600, town.y - 300, Math.PI / 2), 11, pal);
   }
 
   // ---- Coroa Boreal: portal de gelo do mercador, cristais, torre nevada.
@@ -1215,7 +1297,7 @@ function placeLandmarks(b: Builder) {
     { x: 8400, y: 1320, region: "coroa-boreal" },
     { x: 8450, y: 2780, region: "ermos-leste" },
     { x: 2500, y: 5600, region: "costa-cinzas" },
-    { x: 7000, y: 5200, region: "terras-crepusculo" },
+    { x: 6550, y: 4650, region: "terras-crepusculo" },
   ];
   for (const shrine of shrines) {
     const pal = P[shrine.region];
@@ -1224,6 +1306,14 @@ function placeLandmarks(b: Builder) {
     b.statue(b.frame(shrine.x + 205, shrine.y + 90, -0.45), 0, 0, 1.05, pal, true);
     if (shrine.region === "terras-crepusculo") b.crystals(b.frame(shrine.x, shrine.y - 190), 0, 0, "crystalViolet", 1.2);
     if (shrine.region === "coroa-boreal") b.crystals(b.frame(shrine.x, shrine.y - 190), 0, 0, "crystalIce", 1.2);
+  }
+}
+
+// Iluminação de rua: postes ao longo das avenidas/anel/praça.
+function placeStreetLamps(b: Builder) {
+  for (const lamp of CITY_LAMPS) {
+    const pal = PALETTES[regionAt(lamp.x, lamp.y).id];
+    b.lampPost(b.frame(lamp.x, lamp.y), 0, 0, pal);
   }
 }
 
@@ -1237,8 +1327,8 @@ function enhanceExisting(b: Builder) {
       const f = b.frame(o.x, o.y, o.seed % 2 === 0 ? 0 : Math.PI);
       // Fundação de pedra, chaminé e pilha de lenha/caixas encostadas.
       b.box(f, pal.dark, 0, 0, 0.17, w + 0.55, 0.34, d + 0.55);
-      b.box(f, pal.stone, w / 2 - 0.75, -d / 2 + 0.75, 3.1, 0.72, 3.4, 0.72);
-      b.box(f, pal.dark, w / 2 - 0.75, -d / 2 + 0.75, 4.92, 0.95, 0.24, 0.95);
+      b.box(f, pal.stone, w / 2 - 0.95, -d / 2 + 0.95, 4.4, 0.95, 4.8, 0.95);
+      b.box(f, pal.dark, w / 2 - 0.95, -d / 2 + 0.95, 6.95, 1.25, 0.3, 1.25);
       if (o.seed % 3 !== 0) {
         for (let i = 0; i < 4; i++) {
           b.p(f, "cyl", "timber", -w / 2 - 0.42, -0.7 + i * 0.42, 0.24, {
@@ -1257,8 +1347,8 @@ function enhanceExisting(b: Builder) {
     } else if (o.kind === "statue") {
       // Plinto escalonado sob o obelisco existente + braseiros nas praças.
       const f = b.frame(o.x, o.y);
-      b.box(f, pal.dark, 0, 0, 0.13, 3.1, 0.26, 3.1);
-      b.box(f, pal.dark, 0, 0, 0.38, 2.35, 0.26, 2.35);
+      b.box(f, pal.dark, 0, 0, 0.16, 4.3, 0.32, 4.3);
+      b.box(f, pal.dark, 0, 0, 0.48, 3.25, 0.32, 3.25);
       b.box(f, "goldTrim", 0, 1.2, 0.38, 1.7, 0.09, 0.07);
       if (Math.abs(o.x - 650) < 5 && Math.abs(o.y - 2050) < 5) {
         b.brazier(f, -2.3, 1.9, pal);
@@ -1268,17 +1358,17 @@ function enhanceExisting(b: Builder) {
       // Fustes agrupados ao redor do pilar da nave/santuário.
       const f = b.frame(o.x, o.y);
       for (const [cx, cz] of [[-0.82, -0.82], [0.82, -0.82], [-0.82, 0.82], [0.82, 0.82]] as const) {
-        b.p(f, "cyl", pal.stone, cx, cz, 3.55, { sx: 0.42, sy: 7.1, sz: 0.42 });
+        b.p(f, "cyl", pal.stone, cx, cz, 4.75, { sx: 0.55, sy: 9.5, sz: 0.55 });
       }
       b.box(f, pal.dark, 0, 0, 0.22, 2.35, 0.44, 2.35);
-      b.p(f, "torus", pal.dark, 0, 0, 5.1, { rx: Math.PI / 2, sx: 1.85, sy: 1.85, sz: 2.4 });
+      b.p(f, "torus", pal.dark, 0, 0, 6.9, { rx: Math.PI / 2, sx: 2.4, sy: 2.4, sz: 3.1 });
     } else if (o.kind === "wall") {
       // Contrafortes, merlões e nichos com vitral nos muros da catedral.
       const w = (o.w ?? 100) / 40;
       const d = (o.h ?? 44) / 40;
       const horizontal = w >= d;
       const length = Math.max(w, d);
-      const height = o.y === 1280 ? 4.4 : 5.2;
+      const height = o.y === 1280 ? 5.9 : 7.0;
       // Lado externo do muro (longe do pátio).
       const outward = horizontal
         ? (o.y > 700 ? 1 : -1)
@@ -1325,9 +1415,9 @@ function scatterProps(b: Builder) {
     segments.some((s) =>
       x > Math.min(s.ax, s.bx) - 120 && x < Math.max(s.ax, s.bx) + 120 &&
       y > Math.min(s.ay, s.by) - 120 && y < Math.max(s.ay, s.by) + 120 &&
-      distSeg(x, y, s) < 118);
+      distSeg(x, y, s) < 175);
   const plazas: [number, number, number][] = [
-    [650, 2050, 330], [2240, 4920, 420], [7040, 760, 420], [7660, 5660, 420],
+    [650, 2050, 460], [2240, 4920, 980], [7040, 760, 980], [7660, 5660, 980],
     [2850, 700, 620], [3050, 1620, 300], [1520, 540, 280], [840, 1880, 190],
   ];
   const attempts = b.quality === 2 ? 780 : b.quality === 1 ? 520 : 320;
@@ -1336,7 +1426,7 @@ function scatterProps(b: Builder) {
     const y = 90 + b.rnd() * (WORLD_H - 180);
     if (nearPath(x, y)) continue;
     if (plazas.some(([cx, cy, r]) => Math.hypot(x - cx, y - cy) < r)) continue;
-    if (obstaclesNear(x, y, 150).some((o) => Math.hypot(x - o.x, y - o.y) < Math.max(62, o.r + 34))) continue;
+    if (obstaclesNear(x, y, 220).some((o) => Math.hypot(x - o.x, y - o.y) < Math.max(95, o.r + 55))) continue;
     const region = regionAt(x, y).id;
     const pal = PALETTES[region];
     const f = b.frame(x, y, b.rnd() * Math.PI * 2);
@@ -1388,14 +1478,20 @@ function scatterProps(b: Builder) {
 }
 
 // ------------------------------------------------------------ emissão final
+export interface StructureFadeEntry {
+  x: number; y: number; r: number;
+  slots: { attr: THREE.InstancedBufferAttribute; index: number; strength: number }[];
+}
+
 export async function buildGothicStructures(
   scene: THREE.Scene,
   opts: GothicStructuresOptions,
-): Promise<{ instances: number; meshes: number }> {
+): Promise<{ instances: number; meshes: number; fades: StructureFadeEntry[] }> {
   const mats = buildMaterials(opts.applySurface, opts.textures);
   const geos = buildGeometries();
   const b = new Builder(opts.quality);
   placeLandmarks(b);
+  placeStreetLamps(b);
   await opts.yieldControl?.();
   enhanceExisting(b);
   await opts.yieldControl?.();
@@ -1426,10 +1522,26 @@ export async function buildGothicStructures(
   const tintRnd = mulberry32(97531);
   let meshes = 0;
 
+  // Registro de fade anti-oclusão: peças agrupadas em células de
+  // ~170 unidades (uma banca/placa/torre por célula, muro por trecho).
+  const fadeCells = new Map<string, StructureFadeEntry & { pts: { x: number; y: number; r: number }[] }>();
+  const fadeEntryFor = (part: Part) => {
+    const key = `${Math.floor(part.x / 170)},${Math.floor(part.y / 170)}`;
+    let entry = fadeCells.get(key);
+    if (!entry) {
+      entry = { x: part.x, y: part.y, r: 90, slots: [], pts: [] };
+      fadeCells.set(key, entry);
+    }
+    return entry;
+  };
+
   let emitted = 0;
   for (const group of groups.values()) {
     if (++emitted % 350 === 0) await opts.yieldControl?.();
-    const inst = new THREE.InstancedMesh(geos[group.geo], mats[group.mat], group.parts.length);
+    const geo = geos[group.geo].clone();
+    const fadeAttr = new THREE.InstancedBufferAttribute(new Float32Array(group.parts.length).fill(1), 1);
+    geo.setAttribute("aFade", fadeAttr);
+    const inst = new THREE.InstancedMesh(geo, mats[group.mat], group.parts.length);
     inst.castShadow = group.cast && opts.quality === 2;
     inst.receiveShadow = true;
     let cx = 0;
@@ -1449,6 +1561,12 @@ export async function buildGothicStructures(
         color.setRGB(1, 1, 1);
       }
       inst.setColorAt(i, color);
+      const entry = fadeEntryFor(part);
+      entry.slots.push({
+        attr: fadeAttr, index: i,
+        strength: part.h + part.sy / 2 < 1.1 ? 0.5 : 1,
+      });
+      entry.pts.push({ x: part.x, y: part.y, r: Math.min(150, Math.max(part.sx, part.sz) * 22 + 26) });
       cx += pos.x;
       cz += pos.z;
     });
@@ -1472,5 +1590,11 @@ export async function buildGothicStructures(
     chunk.objects.push(inst);
   }
   for (const chunk of chunks.values()) opts.registerChunk(chunk.objects, chunk.cx, chunk.cz);
-  return { instances: b.parts.length, meshes };
+  const fades: StructureFadeEntry[] = [...fadeCells.values()].map((entry) => {
+    const x = entry.pts.reduce((sum, pt) => sum + pt.x, 0) / entry.pts.length;
+    const y = entry.pts.reduce((sum, pt) => sum + pt.y, 0) / entry.pts.length;
+    const r = Math.max(80, ...entry.pts.map((pt) => Math.hypot(pt.x - x, pt.y - y) + pt.r));
+    return { x, y, r: Math.min(240, r), slots: entry.slots };
+  });
+  return { instances: b.parts.length, meshes, fades };
 }

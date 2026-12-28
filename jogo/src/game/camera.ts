@@ -62,12 +62,15 @@ export interface OrbitState {
   recentering: boolean;
 }
 
-export const ORBIT_DEFAULT_PITCH = 0.72; // enquadramento isométrico inclinado estilo ARPG
-export const ORBIT_DEFAULT_DIST = 8.8;
-export const ORBIT_MIN_PITCH = 0.16;
-export const ORBIT_MAX_PITCH = 1.15;
-export const ORBIT_MIN_DIST = 4.6;
-export const ORBIT_MAX_DIST = 11.5;
+// Mundo em escala grande (árvores/casas bem maiores): câmera um pouco
+// mais alta e afastada por padrão para enxergar por cima das copas e
+// das ruas largas, sem perder o Kael de vista.
+export const ORBIT_DEFAULT_PITCH = 0.8; // enquadramento isométrico inclinado estilo ARPG
+export const ORBIT_DEFAULT_DIST = 10.4;
+export const ORBIT_MIN_PITCH = 0.22;
+export const ORBIT_MAX_PITCH = 1.22;
+export const ORBIT_MIN_DIST = 5.4;
+export const ORBIT_MAX_DIST = 14.5;
 
 export function newOrbitState(yaw: number): OrbitState {
   return {
@@ -218,4 +221,40 @@ export function resolveAnchoredMove(
     next = { rawAngle, cameraYaw: safeYaw, worldX: dir.x, worldY: dir.y };
   }
   return { anchor: next, moveX: next.worldX * mag, moveY: next.worldY * mag };
+}
+
+/**
+ * Fade anti-oclusão de árvore (unidades do mapa): se a copa está entre a
+ * câmera e o Kael — ou colada na câmera — devolve a opacidade alvo baixa
+ * (0,14: dá para ver o herói através dela); fora do caminho, 1. A borda
+ * é suave (smoothstep na distância perpendicular) para não piscar quando
+ * o jogador orbita. Árvore atrás do Kael nunca some: ela é cenário.
+ */
+export function treeOcclusionFade(
+  camX: number, camY: number,
+  playerX: number, playerY: number,
+  treeX: number, treeY: number,
+  canopyRadius: number,
+): number {
+  const values = [camX, camY, playerX, playerY, treeX, treeY, canopyRadius];
+  if (!values.every(Number.isFinite) || canopyRadius <= 0) return 1;
+  const dx = playerX - camX;
+  const dy = playerY - camY;
+  const len2 = dx * dx + dy * dy;
+  if (len2 < 1) return 1;
+  const t = ((treeX - camX) * dx + (treeY - camY) * dy) / len2;
+  const camDist = Math.hypot(treeX - camX, treeY - camY);
+  // Copa colada na câmera tampa a tela inteira mesmo fora do eixo exato.
+  const nearCamera = camDist < canopyRadius * 1.15;
+  if (!nearCamera && (t < 0.04 || t > 0.94)) return 1;
+  const qx = camX + dx * Math.max(0, Math.min(1, t)) - treeX;
+  const qy = camY + dy * Math.max(0, Math.min(1, t)) - treeY;
+  const perp = Math.hypot(qx, qy);
+  const edge = canopyRadius * 1.08;
+  if (!nearCamera && perp >= edge) return 1;
+  const closeness = nearCamera
+    ? 1
+    : 1 - Math.max(0, Math.min(1, (perp - canopyRadius * 0.55) / (edge - canopyRadius * 0.55)));
+  const smooth = closeness * closeness * (3 - 2 * closeness);
+  return 1 - smooth * 0.86;
 }

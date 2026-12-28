@@ -83,10 +83,10 @@ export function regionAt(x: number, y: number): Region {
 // e não conseguem atacar quem está dentro (nem de longe).
 export interface SafeZone { name: string; x: number; y: number; r: number }
 export const SAFE_ZONES: SafeZone[] = [
-  { name: "Vila em Ruínas", x: 700, y: 2050, r: 650 },
-  { name: "Porto das Cinzas", x: 2240, y: 4920, r: 640 },
-  { name: "Coroa Boreal", x: 7040, y: 760, r: 640 },
-  { name: "Cidade do Crepúsculo", x: 7660, y: 5660, r: 640 },
+  { name: "Vila em Ruínas", x: 700, y: 2050, r: 750 },
+  { name: "Porto das Cinzas", x: 2240, y: 4920, r: 900 },
+  { name: "Coroa Boreal", x: 7040, y: 760, r: 900 },
+  { name: "Cidade do Crepúsculo", x: 7660, y: 5660, r: 900 },
 ];
 
 // Cidade viva: distritos e rotas de moradores (praça -> mercado ->
@@ -98,7 +98,7 @@ export interface CityLifeDef {
   guardPosts: { x: number; y: number; angle: number }[];
 }
 const route = (cx: number, cy: number, pts: [number, number][]) =>
-  pts.map(([dx, dy]) => ({ x: cx + dx, y: cy + dy }));
+  pts.map(([dx, dy]) => ({ x: cx + dx * 1.45, y: cy + dy * 1.45 }));
 export const CITY_LIFE: CityLifeDef[] = SAFE_ZONES.map((zone) => ({
   zone,
   routes: [
@@ -108,12 +108,18 @@ export const CITY_LIFE: CityLifeDef[] = SAFE_ZONES.map((zone) => ({
     { role: "Peregrina", points: route(zone.x, zone.y, [[85, 335], [45, 515], [-95, 435], [-175, 245], [-15, 175], [150, 235]]) },
     { role: "Artesão", points: route(zone.x, zone.y, [[-150, 300], [65, 365], [285, 285], [360, 105], [205, -45], [-35, 95]]) },
   ],
-  guardPosts: [
-    { x: zone.x - 105, y: zone.y + zone.r - 95, angle: Math.PI / 2 },
-    { x: zone.x + 105, y: zone.y + zone.r - 95, angle: Math.PI / 2 },
-    { x: zone.x - zone.r + 85, y: zone.y - 170, angle: Math.PI },
-    { x: zone.x + zone.r - 85, y: zone.y + 170, angle: 0 },
-    { x: zone.x, y: zone.y - zone.r + 85, angle: -Math.PI / 2 },
+  guardPosts: zone.name === "Vila em Ruínas" ? [
+    { x: zone.x - 150, y: zone.y + zone.r - 110, angle: Math.PI / 2 },
+    { x: zone.x + 150, y: zone.y + zone.r - 110, angle: Math.PI / 2 },
+    { x: 90, y: 1960, angle: Math.PI },
+    { x: zone.x + zone.r - 110, y: zone.y + 220, angle: 0 },
+    { x: zone.x + 160, y: zone.y - zone.r + 110, angle: -Math.PI / 2 },
+  ] : [
+    { x: zone.x - 150, y: zone.y + zone.r - 110, angle: Math.PI / 2 },
+    { x: zone.x + 150, y: zone.y + zone.r - 110, angle: Math.PI / 2 },
+    { x: zone.x - zone.r + 110, y: zone.y - 220, angle: Math.PI },
+    { x: zone.x + zone.r - 110, y: zone.y + 220, angle: 0 },
+    { x: zone.x + 160, y: zone.y - zone.r + 110, angle: -Math.PI / 2 },
   ],
 }));
 
@@ -193,7 +199,7 @@ export const PATHS: { x: number; y: number }[][] = [
   [{ x: 900, y: 3100 }, { x: 1250, y: 3900 }, { x: 2100, y: 4700 }, { x: 3100, y: 5200 }, { x: 3900, y: 6100 }],
   [{ x: 3900, y: 6100 }, { x: 4800, y: 6600 }, { x: 6200, y: 6350 }, { x: 7600, y: 6800 }, { x: 9100, y: 6400 }],
   [{ x: 5600, y: 980 }, { x: 5900, y: 2100 }, { x: 6500, y: 3400 }, { x: 7200, y: 4600 }, { x: 7600, y: 6800 }],
-  [{ x: 900, y: 3100 }, { x: 1350, y: 3900 }, { x: 1850, y: 4550 }, { x: 2240, y: 4920 }, { x: 2850, y: 5750 }],
+  [{ x: 900, y: 3100 }, { x: 1350, y: 3900 }, { x: 1850, y: 4550 }, { x: 2240, y: 4920 }, { x: 2240, y: 5770 }, { x: 2900, y: 6050 }],
   [{ x: 5600, y: 980 }, { x: 6300, y: 820 }, { x: 7040, y: 760 }, { x: 7900, y: 720 }],
   [{ x: 6500, y: 5200 }, { x: 7050, y: 5480 }, { x: 7660, y: 5660 }, { x: 8500, y: 6100 }],
   // Estrada da Cripta do Arquiteto (dungeon).
@@ -218,14 +224,14 @@ export interface EnterableHouse {
   theme: "vila" | "porto" | "boreal" | "crepusculo" | "charco" | "fronteira";
 }
 export const ENTERABLE_HOUSES: EnterableHouse[] = [
-  { id: "casa-vigilia", name: "Casa da Vigília", x: 1175, y: 2395, w: 200, h: 150, seed: 36, doorSide: 1, theme: "vila" },
-  { id: "casa-porto", name: "Casa do Porto das Cinzas", x: 2630, y: 5250, w: 190, h: 150, seed: 8104, doorSide: 1, theme: "porto" },
-  { id: "casa-boreal", name: "Casa da Coroa Boreal", x: 7430, y: 1090, w: 190, h: 150, seed: 8204, doorSide: 1, theme: "boreal" },
-  { id: "casa-crepusculo", name: "Casa do Crepúsculo", x: 8050, y: 5990, w: 195, h: 150, seed: 8304, doorSide: 1, theme: "crepusculo" },
-  { id: "cabana-charco", name: "Cabana do Charco", x: 3860, y: 2260, w: 190, h: 145, seed: 500, doorSide: 1, theme: "charco" },
-  { id: "casa-fronteira-norte", name: "Casa da Fronteira Norte", x: 5200, y: 650, w: 210, h: 165, seed: 1200, doorSide: 1, theme: "fronteira" },
-  { id: "casa-costa", name: "Casa da Costa das Cinzas", x: 900, y: 4300, w: 230, h: 180, seed: 1203, doorSide: -1, theme: "porto" },
-  { id: "casa-observatorio", name: "Casa do Observatório", x: 7600, y: 3900, w: 250, h: 190, seed: 1206, doorSide: 1, theme: "crepusculo" },
+  { id: "casa-vigilia", name: "Casa da Vigília", x: 1250, y: 2480, w: 290, h: 220, seed: 36, doorSide: 1, theme: "vila" },
+  { id: "casa-porto", name: "Casa do Porto das Cinzas", x: 2780, y: 5390, w: 276, h: 218, seed: 8104, doorSide: 1, theme: "porto" },
+  { id: "casa-boreal", name: "Casa da Coroa Boreal", x: 7580, y: 1230, w: 276, h: 218, seed: 8204, doorSide: 1, theme: "boreal" },
+  { id: "casa-crepusculo", name: "Casa do Crepúsculo", x: 8200, y: 6130, w: 283, h: 218, seed: 8304, doorSide: 1, theme: "crepusculo" },
+  { id: "cabana-charco", name: "Cabana do Charco", x: 3860, y: 2260, w: 276, h: 210, seed: 500, doorSide: 1, theme: "charco" },
+  { id: "casa-fronteira-norte", name: "Casa da Fronteira Norte", x: 5200, y: 650, w: 305, h: 239, seed: 1200, doorSide: 1, theme: "fronteira" },
+  { id: "casa-costa", name: "Casa da Costa das Cinzas", x: 900, y: 4300, w: 334, h: 261, seed: 1203, doorSide: -1, theme: "porto" },
+  { id: "casa-observatorio", name: "Casa do Observatório", x: 7600, y: 3900, w: 363, h: 276, seed: 1206, doorSide: 1, theme: "crepusculo" },
 ];
 export function enterableHouseAt(x: number, y: number, pad = 0): EnterableHouse | null {
   for (const house of ENTERABLE_HOUSES) {
@@ -357,8 +363,8 @@ function buildObstacles(): Obstacle[] {
       add({ kind: "house", x, y, r: Math.max(w, h) / 2, w, h, seed });
       return;
     }
-    const t = 18; // espessura da parede (unidades do mapa)
-    const doorGap = 78;
+    const t = 20; // espessura da parede (unidades do mapa)
+    const doorGap = 112;
     const frontY = y + enterable.doorSide * (h / 2 - t / 2);
     const backY = y - enterable.doorSide * (h / 2 - t / 2);
     const segW = (w - doorGap) / 2;
@@ -390,13 +396,13 @@ function buildObstacles(): Obstacle[] {
   // Distritos espaçados: residencial a oeste/sul, mercado a leste,
   // praça livre no centro e ruas largas entre cada casa (com quintal).
   const houses: [number, number, number, number][] = [
-    [205, 1785, 180, 140],
-    [185, 2195, 185, 145],
-    [235, 2540, 190, 145],
-    [1025, 1645, 190, 145],
-    [1270, 1975, 195, 150],
-    [1175, 2395, 200, 150],
-    [930, 2560, 185, 140],
+    [150, 1720, 265, 205],
+    [160, 2180, 270, 210],
+    [230, 2620, 275, 210],
+    [1080, 1580, 275, 210],
+    [1380, 1980, 285, 220],
+    [1250, 2480, 290, 220],
+    [900, 2980, 270, 205],
   ];
   houses.forEach(([x, y, w, h], i) => addHouse(x, y, w, h, i * 7 + 1));
   // Forja da Marta + estátua da praça
@@ -404,7 +410,10 @@ function buildObstacles(): Obstacle[] {
   add({ kind: "statue", x: 650, y: 2050, r: 34, seed: 5 });
   // Pedras e escombros da vila
   for (let i = 0; i < 16; i++) {
-    add({ kind: "rock", x: 180 + rnd() * 1400, y: 1500 + rnd() * 1000, r: 16 + rnd() * 22, seed: i });
+    const rx = 180 + rnd() * 1400, ry = 1500 + rnd() * 1000;
+    if (Math.hypot(rx - 650, ry - 2050) < 400) continue; // praça livre
+    if (houses.some(([hx, hy, hw, hh]) => Math.abs(rx - hx) < hw / 2 + 60 && Math.abs(ry - hy) < hh / 2 + 60)) continue;
+    add({ kind: "rock", x: rx, y: ry, r: 24 + rnd() * 28, seed: i });
   }
 
   // ---- Cemitério: lápides, mausoléu e árvores secas
@@ -416,39 +425,39 @@ function buildObstacles(): Obstacle[] {
     if (Math.hypot(x - 3050, y - 1720) < 200) continue; // clareira do mausoléu
     add({ kind: "tomb", x, y, r: 15, seed: i * 3 });
   }
-  for (let i = 0; i < 10; i++) {
-    add({ kind: "tree", x: 1900 + rnd() * 1500, y: 1550 + rnd() * 900, r: 20, seed: 40 + i });
+  for (let i = 0; i < 26; i++) {
+    add({ kind: "tree", x: 1900 + rnd() * 1500, y: 1550 + rnd() * 900, r: 32, seed: 40 + i });
   }
 
   // ---- Floresta Morta: muitas árvores mortas
-  for (let i = 0; i < 130; i++) {
+  for (let i = 0; i < 300; i++) {
     const x = 120 + rnd() * 1800;
     const y = 120 + rnd() * 1200;
     // manter a trilha principal transitável
     if (Math.abs(x - 800) < 70 && y > 600) continue;
     if (Math.hypot(x - 1520, y - 540) < 170) continue; // clareira do prisioneiro
     if (Math.hypot(x - 950, y - 700) < 130) continue;
-    add({ kind: "tree", x, y, r: 19 + rnd() * 8, seed: 100 + i });
+    add({ kind: "tree", x, y, r: 30 + rnd() * 14, seed: 100 + i });
   }
   for (let i = 0; i < 14; i++) {
-    add({ kind: "rock", x: 150 + rnd() * 1750, y: 150 + rnd() * 1150, r: 18 + rnd() * 26, seed: 200 + i });
+    add({ kind: "rock", x: 150 + rnd() * 1750, y: 150 + rnd() * 1150, r: 26 + rnd() * 34, seed: 200 + i });
   }
   add({ kind: "cage", x: 1520, y: 500, r: 40, seed: 7 });
 
   // ---- Novas fronteiras: charco e planalto (exploração sem corredores vazios).
-  const hamlet = [[3860, 2260, 190, 145], [4160, 2520, 210, 155], [3820, 820, 170, 140]] as const;
+  const hamlet = [[3860, 2260, 276, 210], [4250, 2650, 305, 225], [3750, 950, 247, 203]] as const;
   hamlet.forEach(([x, y, w, h], i) => addHouse(x, y, w, h, 500 + i));
-  for (let i = 0; i < 95; i++) {
+  for (let i = 0; i < 190; i++) {
     const x = 3650 + rnd() * 680;
     const y = 100 + rnd() * 3000;
     if (Math.abs(x - (3650 + (y - 1800) * 0.42)) < 105) continue;
-    add({ kind: i % 5 === 0 ? "rock" : "tree", x, y, r: 18 + rnd() * 22, seed: 600 + i });
+    add({ kind: i % 5 === 0 ? "rock" : "tree", x, y, r: 28 + rnd() * 26, seed: 600 + i });
   }
-  for (let i = 0; i < 55; i++) {
+  for (let i = 0; i < 120; i++) {
     const x = 80 + rnd() * 3400;
     const y = 2660 + rnd() * 480;
     if (Math.abs(y - (2580 + (x - 900) * 0.12)) < 95) continue;
-    add({ kind: i % 4 === 0 ? "rock" : "tree", x, y, r: 18 + rnd() * 24, seed: 800 + i });
+    add({ kind: i % 4 === 0 ? "rock" : "tree", x, y, r: 28 + rnd() * 28, seed: 800 + i });
   }
   for (let i = 0; i < 16; i++) {
     add({ kind: "tomb", x: 3720 + rnd() * 580, y: 260 + rnd() * 2780, r: 15, seed: 900 + i });
@@ -479,25 +488,29 @@ function buildObstacles(): Obstacle[] {
   // Fronteiras adicionais: vegetação, pedras e ruínas geradas de forma determinística.
   const frontier = mulberry32(20261228);
   const frontierHouses = [
-    [5200, 650, 210, 165], [7200, 1450, 230, 170], [8900, 2550, 220, 170],
-    [900, 4300, 230, 180], [2850, 5750, 240, 180], [5400, 5200, 210, 165],
-    [7600, 3900, 250, 190], [9100, 6100, 230, 170], [6500, 6700, 220, 160],
+    [5200, 650, 305, 239], [6150, 1750, 334, 247], [8900, 2550, 319, 247],
+    [900, 4300, 334, 261], [3350, 6000, 348, 261], [5400, 5200, 305, 239],
+    [7600, 3900, 363, 276], [9100, 6100, 334, 247], [6500, 6700, 319, 232],
   ] as const;
   const frontierRoutes = PATHS.slice(7);
   // Três novos núcleos urbanos: praça central, casas em anel e caminhos de acesso.
   // Os centros ficam livres para circulação; as patrulhas ocupam as aproximações.
+  // Cidade grande e espaçada: anel a ~1,35x do centro, casas ~1,45x,
+  // praça central livre e ruas largas entre cada lote.
+  // Quarteirões alinhados à malha de ruas (CITY_STREETS): avenidas em
+  // cruz + anel ao redor da praça ficam livres; cada casa tem quintal.
   const settlements = [
-    { x: 2240, y: 4920, seed: 8100, houses: [[-470,-300,185,145],[-120,-430,200,155],[300,-380,185,145],[520,-80,195,150],[390,330,190,150],[-40,460,200,155],[-470,250,185,145]] },
-    { x: 7040, y: 760, seed: 8200, houses: [[-470,-300,190,150],[-120,-430,205,160],[300,-380,185,145],[520,-80,200,155],[390,330,190,150],[-40,460,205,160],[-470,250,190,150]] },
-    { x: 7660, y: 5660, seed: 8300, houses: [[-470,-300,195,150],[-120,-430,210,160],[300,-380,190,150],[520,-80,200,155],[390,330,195,150],[-40,460,205,160],[-470,250,190,150]] },
+    { x: 2240, y: 4920, seed: 8100, houses: [[-700,-380,268,210],[-280,-640,290,225],[450,-560,268,210],[730,-220,283,218],[540,470,276,218],[-330,650,290,225],[-730,330,268,210]] },
+    { x: 7040, y: 760, seed: 8200, houses: [[-700,-380,276,218],[-280,-640,297,232],[450,-560,268,210],[730,-220,290,225],[540,470,276,218],[-330,650,297,232],[-730,330,276,218]] },
+    { x: 7660, y: 5660, seed: 8300, houses: [[-700,-380,283,218],[-280,-640,305,232],[450,-560,276,218],[730,-220,290,225],[540,470,283,218],[-330,650,297,232],[-730,330,276,218]] },
   ] as const;
   settlements.forEach((town) => {
     town.houses.forEach(([dx, dy, w, h], i) => {
       addHouse(town.x + dx, town.y + dy, w, h, town.seed + i);
     });
     add({ kind: "statue", x: town.x, y: town.y, r: 38, seed: town.seed + 20 });
-    add({ kind: "pillar", x: town.x - 95, y: town.y - 35, r: 18, seed: town.seed + 21 });
-    add({ kind: "pillar", x: town.x + 95, y: town.y - 35, r: 18, seed: town.seed + 22 });
+    add({ kind: "pillar", x: town.x - 140, y: town.y - 50, r: 24, seed: town.seed + 21 });
+    add({ kind: "pillar", x: town.x + 140, y: town.y - 50, r: 24, seed: town.seed + 22 });
   });
 
   const routeDistance = (x: number, y: number, path: { x: number; y: number }[]) => {
@@ -516,7 +529,7 @@ function buildObstacles(): Obstacle[] {
     { x: 8400, y: 1320, seed: 7100 },
     { x: 8450, y: 2780, seed: 7200 },
     { x: 2500, y: 5600, seed: 7300 },
-    { x: 7000, y: 5200, seed: 7400 },
+    { x: 6550, y: 4650, seed: 7400 },
   ];
   shrines.forEach(({ x, y, seed }) => {
     add({ kind: "altar", x, y, r: 42, seed });
@@ -527,35 +540,36 @@ function buildObstacles(): Obstacle[] {
     add({ kind: "statue", x: x + 165, y, r: 30, seed: seed + 5 });
   });
     const reserved: [number, number, number][] = [
-      [2240, 4920, 680], [7040, 760, 680], [7660, 5660, 680], [5900, 4550, 620],
-      [5400, 720, 230], [8400, 1320, 270], [8450, 2780, 270],
-      [2500, 5600, 270], [7000, 5200, 270],
-      ...frontierHouses.map(([hx, hy]) => [hx, hy, 190] as [number, number, number]),
+      [2240, 4920, 1040], [7040, 760, 1040], [7660, 5660, 1040], [5900, 4550, 620],
+      [5400, 720, 300], [8400, 1320, 330], [8450, 2780, 330],
+      [2500, 5600, 330], [6550, 4650, 330],
+      ...frontierHouses.map(([hx, hy]) => [hx, hy, 280] as [number, number, number]),
     ];
-  for (let i = 0; i < 1120; i++) {
+  for (let i = 0; i < 2700; i++) {
     const x = 4480 + frontier() * (WORLD_W - 4560);
     const y = 80 + frontier() * (WORLD_H - 160);
-    if (frontierRoutes.some((path) => routeDistance(x, y, path) < 150)) continue;
+    if (frontierRoutes.some((path) => routeDistance(x, y, path) < 175)) continue;
     if (reserved.some(([rx, ry, radius]) => Math.hypot(x - rx, y - ry) < radius)) continue;
     const roll = frontier();
-    if (roll < 0.72) add({ kind: "tree", x, y, r: 20 + frontier() * 14, seed: 1300 + i });
-    else if (roll < 0.93) add({ kind: "rock", x, y, r: 18 + frontier() * 30, seed: 2500 + i });
+    if (roll < 0.72) add({ kind: "tree", x, y, r: 32 + frontier() * 18, seed: 1300 + i });
+    else if (roll < 0.93) add({ kind: "rock", x, y, r: 28 + frontier() * 40, seed: 2500 + i });
     else add({ kind: "tomb", x, y, r: 15, seed: 3800 + i });
   }
-  for (let i = 0; i < 460; i++) {
+  for (let i = 0; i < 1150; i++) {
     const x = 80 + frontier() * 4200;
     const y = 3300 + frontier() * 3750;
-    if (frontierRoutes.some((path) => routeDistance(x, y, path) < 150)) continue;
-    if (Math.hypot(x - 2240, y - 4920) < 700) continue;
+    if (frontierRoutes.some((path) => routeDistance(x, y, path) < 175)) continue;
+    if (Math.hypot(x - 2240, y - 4920) < 1060) continue;
     const roll = frontier();
-    if (roll < 0.68) add({ kind: "tree", x, y, r: 20 + frontier() * 15, seed: 5000 + i });
-    else if (roll < 0.92) add({ kind: "rock", x, y, r: 18 + frontier() * 28, seed: 5500 + i });
+    if (roll < 0.68) add({ kind: "tree", x, y, r: 32 + frontier() * 18, seed: 5000 + i });
+    else if (roll < 0.92) add({ kind: "rock", x, y, r: 28 + frontier() * 38, seed: 5500 + i });
     else add({ kind: "tomb", x, y, r: 15, seed: 6000 + i });
   }
   for (let i = 0; i < 28; i++) {
     const x = 4700 + frontier() * 5000;
     const y = 120 + frontier() * 6900;
-    add({ kind: "statue", x, y, r: 34, seed: 4200 + i });
+    if (SAFE_ZONES.some((z) => Math.hypot(x - z.x, y - z.y) < z.r + 140)) continue;
+    add({ kind: "statue", x, y, r: 42, seed: 4200 + i });
   }
 
   // ---- Arquitetura gótica (structures.ts): colisão dos marcos novos.
@@ -584,12 +598,12 @@ function buildObstacles(): Obstacle[] {
   S_(2430, 2745, 78, 9145); // torre de vigia do planalto
   SR(2050, 2720, 520, 60, 9146); SR(2820, 2735, 440, 60, 9147); // muralha do forte
   for (const town of [{ x: 2240, y: 4920 }, { x: 7040, y: 760 }, { x: 7660, y: 5660 }]) {
-    S_(town.x - 610, town.y - 430, 82, 9150 + town.x); // torre de menagem
-    S_(town.x + 640, town.y - 360, 60, 9160 + town.x);
-    S_(town.x - 128, town.y + 590, 46, 9170 + town.x); // portal da cidade
-    S_(town.x + 128, town.y + 590, 46, 9180 + town.x);
-    SR(town.x - 430, town.y + 590, 430, 55, 9190 + town.x); // muros do portal
-    SR(town.x + 430, town.y + 590, 430, 55, 9200 + town.x);
+    S_(town.x - 880, town.y - 620, 105, 9150 + town.x); // torre de menagem
+    S_(town.x + 860, town.y - 490, 78, 9160 + town.x);
+    S_(town.x - 175, town.y + 850, 58, 9170 + town.x); // portal da cidade
+    S_(town.x + 175, town.y + 850, 58, 9180 + town.x);
+    SR(town.x - 580, town.y + 850, 580, 65, 9190 + town.x); // muros do portal
+    SR(town.x + 580, town.y + 850, 580, 65, 9200 + town.x);
   }
   S_(8450, 880, 76, 9211); // torre nevada boreal
   SR(6250, 2330, 1040, 60, 9212); // aqueduto (vão quebrado continua aberto)
@@ -621,10 +635,13 @@ function buildObstacles(): Obstacle[] {
   DW(6150, 4615, 42, 130, 9314); DW(6150, 4875, 42, 110, 9315); // capela sul
   S_(5720, 4930, 48, 9316); S_(6080, 4930, 48, 9317); // torres da entrada
 
-  // ---- Arquiteto de árvores: nada em rua/praça/casa/caminho/dungeon.
-  // Agrupadas com clareiras (máscara senoidal) e espaçamento mínimo,
-  // como scatter com máscara de ruído dos geradores procedurais.
-  const solids = obs.filter((o) => o.kind !== "tree");
+  // ---- Arquiteto de árvores gigantes: copa alta e larga pede respiro —
+  // nada em rua/praça/casa/caminho/dungeon/cidade, espaçamento mínimo
+  // grande e clareiras amplas para a câmera nunca ficar atrás de um muro
+  // de copas (o fade anti-oclusão do renderer resolve o resto).
+  // Só sólidos grandes afastam a copa; pedra/lápide pequena pode viver
+    // na sombra da árvore gigante sem virar clareira forçada.
+    const solids = obs.filter((o) => ["house", "structure", "wall", "mausoleum", "forge", "cage", "altar", "statue", "pillar"].includes(o.kind));
   const keptTrees: Obstacle[] = [];
   const treeGrid = new Map<string, Obstacle[]>();
   const segDist = (x: number, y: number, a: { x: number; y: number }, b: { x: number; y: number }) => {
@@ -633,16 +650,16 @@ function buildObstacles(): Obstacle[] {
     return Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t));
   };
   for (const tree of obs.filter((o) => o.kind === "tree")) {
-    if (SAFE_ZONES.some((z) => Math.hypot(tree.x - z.x, tree.y - z.y) < z.r + 55)) continue;
-    if (Math.abs(tree.x - DUNGEON.x) < DUNGEON.w / 2 + 90 && Math.abs(tree.y - DUNGEON.y) < DUNGEON.h / 2 + 90) continue;
+    if (SAFE_ZONES.some((z) => Math.hypot(tree.x - z.x, tree.y - z.y) < z.r + TREE_CITY_CLEARANCE)) continue;
+    if (Math.abs(tree.x - DUNGEON.x) < DUNGEON.w / 2 + 170 && Math.abs(tree.y - DUNGEON.y) < DUNGEON.h / 2 + 170) continue;
     let bad = false;
     for (const path of PATHS) {
-      for (let i = 1; i < path.length && !bad; i++) if (segDist(tree.x, tree.y, path[i - 1]!, path[i]!) < 118) bad = true;
+      for (let i = 1; i < path.length && !bad; i++) if (segDist(tree.x, tree.y, path[i - 1]!, path[i]!) < TREE_PATH_CLEARANCE) bad = true;
       if (bad) break;
     }
     if (bad) continue;
     for (const o of solids) {
-      const hw = (o.w ?? o.r * 2) / 2 + 62, hh = (o.h ?? o.r * 2) / 2 + 62;
+      const hw = (o.w ?? o.r * 2) / 2 + 115, hh = (o.h ?? o.r * 2) / 2 + 115;
       if (Math.abs(tree.x - o.x) < hw && Math.abs(tree.y - o.y) < hh) { bad = true; break; }
     }
     if (bad) continue;
@@ -650,13 +667,13 @@ function buildObstacles(): Obstacle[] {
     // preserva bosques agrupados (floresta/cemitério mantêm densidade).
     const region = regionAt(tree.x, tree.y).id;
     const mask = Math.sin(tree.x * 0.0016 + Math.sin(tree.y * 0.0011) * 2.2) * Math.cos(tree.y * 0.0013 - Math.sin(tree.x * 0.0009) * 1.8);
-    if (region !== "floresta" && mask < -0.62) continue;
-    const cell = 86;
+    if (region !== "floresta" && mask < -0.5) continue;
+    const cell = 280;
     const cx = Math.floor(tree.x / cell), cy = Math.floor(tree.y / cell);
     let crowded = false;
     for (let gx = cx - 1; gx <= cx + 1 && !crowded; gx++) for (let gy = cy - 1; gy <= cy + 1; gy++) {
       for (const other of treeGrid.get(gx + "," + gy) ?? []) {
-        if (Math.hypot(tree.x - other.x, tree.y - other.y) < (region === "floresta" ? 64 : 82)) crowded = true;
+        if (Math.hypot(tree.x - other.x, tree.y - other.y) < (region === "floresta" ? TREE_MIN_SPACING_FOREST : TREE_MIN_SPACING)) crowded = true;
       }
     }
     if (crowded) continue;
@@ -668,6 +685,13 @@ function buildObstacles(): Obstacle[] {
   }
   return [...solids, ...keptTrees];
 }
+
+// Escala das árvores gigantes (unidades do mapa; 40 = 1 m): tronco alto,
+// copa bem acima do Kael e espaçamento que deixa a câmera respirar.
+export const TREE_MIN_SPACING = 232;
+export const TREE_MIN_SPACING_FOREST = 192;
+export const TREE_PATH_CLEARANCE = 172;
+export const TREE_CITY_CLEARANCE = 150;
 
 export const OBSTACLES: Obstacle[] = buildObstacles();
 
@@ -704,6 +728,76 @@ export function obstaclesNear(x: number, y: number, range = 420): Obstacle[] {
 
 // Portão da catedral (colisão some quando aberto).
 export const GATE = { x: 2850, y: 1280, w: 180, h: 44 };
+
+// ---- Cidade arquitetada: malha de ruas largas com calçadas, praça
+// central, lojas identificáveis nos cantos da praça e iluminação de rua.
+// As casas ficam nos quarteirões entre as ruas, com quintal.
+export interface CityStreet {
+  town: string; x1: number; y1: number; x2: number; y2: number;
+  width: number; kind: "avenida" | "anel" | "rua";
+}
+export interface CityPlaza { town: string; x: number; y: number; r: number }
+export type ShopKind = "mercador" | "ferreiro" | "pocoes";
+export interface CityShop { town: string; kind: ShopKind; x: number; y: number; angle: number }
+export const CITY_PLAZAS: CityPlaza[] = [
+  { town: "Vila em Ruínas", x: 650, y: 2050, r: 300 },
+  ...SAFE_ZONES.slice(1).map((z) => ({ town: z.name, x: z.x, y: z.y, r: 340 })),
+];
+export const CITY_STREETS: CityStreet[] = [
+  // Vila: avenida leste-oeste entre as fileiras de casas, avenida sul
+  // até a saída, rua norte até a forja/igreja e rua do mercado.
+  { town: "Vila em Ruínas", x1: 60, y1: 1980, x2: 920, y2: 1980, width: 160, kind: "avenida" },
+  { town: "Vila em Ruínas", x1: 920, y1: 1980, x2: 1080, y2: 2220, width: 150, kind: "avenida" },
+  { town: "Vila em Ruínas", x1: 1080, y1: 2220, x2: 1600, y2: 2220, width: 160, kind: "avenida" },
+  { town: "Vila em Ruínas", x1: 650, y1: 1980, x2: 650, y2: 2980, width: 190, kind: "avenida" },
+  { town: "Vila em Ruínas", x1: 800, y1: 1360, x2: 800, y2: 1980, width: 150, kind: "rua" },
+  { town: "Vila em Ruínas", x1: 430, y1: 1980, x2: 430, y2: 2520, width: 115, kind: "rua" },
+  { town: "Vila em Ruínas", x1: 1180, y1: 1980, x2: 1180, y2: 2320, width: 115, kind: "rua" },
+  // Cidades: cruz de avenidas + anel ao redor da praça.
+  ...SAFE_ZONES.slice(1).flatMap((z): CityStreet[] => [
+    { town: z.name, x1: z.x, y1: z.y - 800, x2: z.x, y2: z.y + 900, width: 205, kind: "avenida" },
+    { town: z.name, x1: z.x - 880, y1: z.y, x2: z.x + 900, y2: z.y, width: 205, kind: "avenida" },
+    { town: z.name, x1: z.x - 470, y1: z.y - 380, x2: z.x + 470, y2: z.y - 380, width: 135, kind: "anel" },
+    { town: z.name, x1: z.x - 470, y1: z.y + 440, x2: z.x + 380, y2: z.y + 440, width: 135, kind: "anel" },
+    { town: z.name, x1: z.x - 470, y1: z.y - 380, x2: z.x - 470, y2: z.y + 440, width: 135, kind: "anel" },
+    { town: z.name, x1: z.x + 470, y1: z.y - 360, x2: z.x + 470, y2: z.y + 300, width: 135, kind: "anel" },
+  ]),
+];
+export const CITY_SHOPS: CityShop[] = [
+  { town: "Vila em Ruínas", kind: "mercador", x: 1025, y: 1880, angle: -Math.PI / 2 },
+  { town: "Vila em Ruínas", kind: "ferreiro", x: 900, y: 1700, angle: 0 },
+  { town: "Vila em Ruínas", kind: "pocoes", x: 360, y: 1860, angle: Math.PI / 2 },
+  ...SAFE_ZONES.slice(1).flatMap((z): CityShop[] => [
+    { town: z.name, kind: "mercador", x: z.x + 360, y: z.y - 330, angle: -Math.PI / 4 },
+    { town: z.name, kind: "ferreiro", x: z.x - 360, y: z.y - 330, angle: Math.PI / 4 },
+    { town: z.name, kind: "pocoes", x: z.x - 360, y: z.y + 330, angle: Math.PI * 0.75 },
+  ]),
+];
+// Postes ao longo das avenidas e nos cantos da praça (iluminação de rua).
+export const CITY_LAMPS: { x: number; y: number }[] = (() => {
+  const lamps: { x: number; y: number }[] = [];
+  for (const z of SAFE_ZONES.slice(1)) {
+    for (const dy of [-680, -340, 340, 680]) {
+      lamps.push({ x: z.x - 145, y: z.y + dy }, { x: z.x + 145, y: z.y + dy });
+    }
+    for (const dx of [-680, -340, 340, 680]) {
+      lamps.push({ x: z.x + dx, y: z.y - 145 }, { x: z.x + dx, y: z.y + 145 });
+    }
+    for (const [dx, dy] of [[-470, -380], [470, -380], [-470, 440], [380, 440]] as const) {
+      lamps.push({ x: z.x + dx, y: z.y + dy });
+    }
+  }
+  for (const [x, y] of [
+    [220, 1890], [480, 2070], [940, 1890], [1200, 2160], [545, 2380], [755, 2680],
+    [705, 1600], [895, 1600], [430, 2280], [1180, 2280],
+  ] as const) lamps.push({ x, y });
+  // Poste nunca nasce dentro de casa/quintal.
+  return lamps.filter((lamp) => !OBSTACLES.some((o) => o.kind === "house"
+    && Math.abs(lamp.x - o.x) < (o.w ?? 0) / 2 + 35
+    && Math.abs(lamp.y - o.y) < (o.h ?? 0) / 2 + 35)
+    && !ENTERABLE_HOUSES.some((h) => Math.abs(lamp.x - h.x) < h.w / 2 + 35
+      && Math.abs(lamp.y - h.y) < h.h / 2 + 35));
+})();
 
 // Tochas acesas pelo mundo (luz + partículas).
 export const TORCHES: { x: number; y: number }[] = [
@@ -788,8 +882,8 @@ export const ENEMY_SPAWNS: EnemySpawn[] = [
   // Arredores da vila: um vigia a oeste, a emboscada da saída leste (2 mobs)
   // e um arqueiro vigiando a estrada sul mais adiante.
   { kind: "espectro", x: 120, y: 1510, power: 0.8 },
-  { kind: "cultista", x: 1420, y: 1780, power: 0.85 },
-  { kind: "cultista", x: 1500, y: 2060, power: 0.8 },
+  { kind: "cultista", x: 1450, y: 1740, power: 0.85 },
+  { kind: "cultista", x: 1620, y: 2180, power: 0.8 },
   { kind: "espectro", x: 1590, y: 2220, power: 0.8 },
   { kind: "arqueiro", x: 1900, y: 1950, power: 1 },
   // Cemitério: necromante na entrada norte, arqueiro entre os túmulos,
@@ -820,7 +914,7 @@ export const ENEMY_SPAWNS: EnemySpawn[] = [
   { kind: "cultista", x: 3820, y: 1320, power: 1.35 },
   { kind: "arqueiro", x: 4050, y: 1840, power: 1.4 },
   { kind: "cultista", x: 3740, y: 2380, power: 1.35 },
-  { kind: "bruto", x: 4160, y: 2700, power: 1.5 },
+  { kind: "bruto", x: 4050, y: 2950, power: 1.5 },
   // Planalto dos Exilados: estrada de altitude com vigias e o passo do bruto.
   { kind: "cultista", x: 520, y: 2780, power: 1.4 },
   { kind: "arqueiro", x: 1160, y: 3000, power: 1.45 },
@@ -830,9 +924,9 @@ export const ENEMY_SPAWNS: EnemySpawn[] = [
   // Estrada norte e Coroa Boreal: postos isolados nas aproximações.
   { kind: "cultista", x: 5200, y: 820, power: 1.45 },
   { kind: "necromante", x: 5750, y: 760, power: 1.55 },
-  { kind: "cultista", x: 6380, y: 430, power: 1.6 },
-  { kind: "golem", x: 6500, y: 1250, power: 1.65 },
-  { kind: "arqueiro", x: 7720, y: 420, power: 1.7 },
+  { kind: "cultista", x: 6150, y: 300, power: 1.6 },
+  { kind: "golem", x: 6100, y: 1450, power: 1.65 },
+  { kind: "arqueiro", x: 8000, y: 450, power: 1.7 },
   { kind: "cavaleiro", x: 8550, y: 1050, power: 1.7 },
   { kind: "arqueiro", x: 9200, y: 850, power: 1.65 },
   // Centro e Ermos do Leste: um guardião por cruzamento/ruína.
@@ -847,7 +941,7 @@ export const ENEMY_SPAWNS: EnemySpawn[] = [
   { kind: "cultista", x: 700, y: 3850, power: 1.45 },
   { kind: "necromante", x: 1650, y: 4200, power: 1.55 },
   { kind: "bruto", x: 3000, y: 3800, power: 1.65 },
-  { kind: "arqueiro", x: 2920, y: 4520, power: 1.6 },
+  { kind: "arqueiro", x: 3050, y: 4400, power: 1.6 },
   { kind: "cultista", x: 3600, y: 5100, power: 1.6 },
   { kind: "golem", x: 1250, y: 5750, power: 1.75 },
   { kind: "arqueiro", x: 850, y: 6200, power: 1.7 },
@@ -859,9 +953,9 @@ export const ENEMY_SPAWNS: EnemySpawn[] = [
   { kind: "necromante", x: 7950, y: 4450, power: 1.8 },
   { kind: "cultista", x: 8700, y: 4800, power: 1.75 },
   { kind: "golem", x: 9050, y: 5050, power: 1.9 },
-  { kind: "arqueiro", x: 8350, y: 5400, power: 1.8 },
+  { kind: "arqueiro", x: 8600, y: 5300, power: 1.8 },
   { kind: "arqueiro", x: 9300, y: 5700, power: 1.8 },
-  { kind: "cavaleiro", x: 6950, y: 6100, power: 1.85 },
+  { kind: "cavaleiro", x: 6750, y: 6250, power: 1.85 },
   { kind: "cacador", x: 6050, y: 6650, power: 1.8 },
   { kind: "cultista", x: 4800, y: 6400, power: 1.65 },
   { kind: "arqueiro", x: 8200, y: 6750, power: 1.9 },

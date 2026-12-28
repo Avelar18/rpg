@@ -23,11 +23,15 @@ import {
   newOrbitState,
   recenterOrbit,
   stepOrbitCamera,
+  treeOcclusionFade,
   type OrbitState,
 } from "./camera";
 import { buildGothicStructures } from "./structures";
 import {
   CHESTS,
+  CITY_LAMPS,
+  CITY_PLAZAS,
+  CITY_STREETS,
   GATE,
   KEY_POS,
   NPCS,
@@ -128,6 +132,25 @@ const wz = (y: number) => (y - WORLD_H / 2) * S;
 // soma gy() para acompanhar encostas e depressões sem flutuar.
 const gy = (x: number, y: number) => terrainHeight(x, y);
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+
+/** Fade anti-oclusão por instância: aFade multiplica o alfa no shader
+ *  e o alphaHash descarta fragmentos na mesma proporção (passada opaca,
+ *  sem ordenação de transparência) — o Kael aparece através do objeto
+ *  sem custo de sorting em milhares de instâncias. */
+export function fadeifyMaterial(mat: THREE.Material) {
+  const m = mat as THREE.MeshStandardMaterial;
+  m.alphaHash = true;
+  m.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute float aFade; varying float vFade;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvFade = aFade;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying float vFade;")
+      .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.a *= vFade;");
+  };
+  m.customProgramCacheKey = () => "occlusion-fade";
+  return m;
+}
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
 
@@ -255,8 +278,8 @@ const ENEMY_HEIGHT: Record<Enemy["kind"], number> = {
   cacador: 2.0,
 };
 const ENEMY_SCALE: Record<Enemy["kind"], number> = {
-  cultista: 1.0, arqueiro: 1.0, bruto: 1.32, chefao: 1.78,
-  necromante: 1.08, cavaleiro: 1.1, espectro: 0.96, golem: 1.5, cacador: 0.97,
+  cultista: 1.16, arqueiro: 1.16, bruto: 1.52, chefao: 2.05,
+  necromante: 1.25, cavaleiro: 1.28, espectro: 1.12, golem: 1.72, cacador: 1.13,
 };
 const ENEMY_TINT: Record<Enemy["kind"], number> = {
   cultista: 0x7c3aed, arqueiro: 0xd6c9a8, bruto: 0xdc2626, chefao: 0xa78bfa,
@@ -327,6 +350,23 @@ export class Renderer3D {
   private camOccluders: { x: number; z: number; r: number; h: number }[] = [];
   private camOccluderTimer = 0;
   private camOccluderAt = { x: -1e9, y: -1e9 };
+  // Fade anti-oclusão das árvores gigantes: cada copa tem slots no
+  // atributo aFade das instâncias (copa/galhos/tronco com forças
+  // diferentes); quando ela fica entre a câmera e o Kael, a opacidade
+  // cai suave e o herói aparece através dela.
+  private treeFades: {
+    x: number; y: number; canopyR: number; fade: number;
+    slots: { attr: THREE.InstancedBufferAttribute; index: number; strength: number }[];
+  }[] = [];
+  // Visão clara sempre: TODO objeto alto entre a câmera e o Kael clareia
+  // — casa, muro, torre, banca, toldo, placa, poste, pedra. Slots são
+  // instâncias (aFade); mats são objetos únicos (opacidade do material).
+  private occludables: {
+    x: number; y: number; r: number; fade: number;
+    slots: { attr: THREE.InstancedBufferAttribute; index: number; strength: number }[];
+    mats: { mat: THREE.MeshStandardMaterial; base: number; strength: number }[];
+  }[] = [];
+  private fadeMatCache = new Map<string, THREE.Material>();
   private particlePoints: THREE.Points | null = null;
   private slashArc: THREE.Mesh | null = null;
   private slashEcho: THREE.Mesh | null = null;
@@ -1817,7 +1857,44 @@ export class Renderer3D {
   }
 
   // ---- ambiente instanciado em blocos (culling por bloco) -----------------
-  private addInstanced(modelName: string, placements: Placement[], castShadow = false) {
+  private fadeMaterial(mat: THREE.Material): THREE.Material {
+    const cached = this.fadeMatCache.get(mat.uuid);
+    if (cached) return cached;
+    const clone = fadeifyMaterial(mat.clone());
+    this.fadeMatCache.set(mat.uuid, clone);
+    return clone;
+  }
+
+  private registerOccludable(x: number, y: number, r: number) {
+    const entry = { x, y, r, fade: 1, slots: [] as { attr: THREE.InstancedBufferAttribute; index: number; strength: number }[], mats: [] as { mat: THREE.MeshStandardMaterial; base: number; strength: number }[] };
+    this.occludables.push(entry);
+    return entry;
+  }
+
+  /** Objeto único (muro, torre, forja...): materiais clonados e
+   *  translúcidos quando o objeto fica entre a câmera e o Kael. */
+  private registerObjectFade(object: THREE.Object3D, x: number, y: number, r: number, strength = 1) {
+    const entry = this.registerOccludable(x, y, r);
+    const seen = new Map<string, THREE.MeshStandardMaterial>();
+    object.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      const cloned = mats.map((mat) => {
+        let clone = seen.get(mat.uuid);
+        if (!clone) {
+          clone = mat.clone() as THREE.MeshStandardMaterial;
+          clone.transparent = true;
+          seen.set(mat.uuid, clone);
+          entry.mats.push({ mat: clone, base: clone.opacity, strength });
+        }
+        return clone;
+      });
+      o.material = Array.isArray(o.material) ? cloned : cloned[0]!;
+    });
+    return entry;
+  }
+
+  private addInstanced(modelName: string, placements: Placement[], castShadow = false, fadeRadius = 0, fadeStrength = 1) {
     const model = this.models.get(modelName);
     if (!model || placements.length === 0) return;
     model.updateMatrixWorld(true);
@@ -1836,6 +1913,9 @@ export class Renderer3D {
     const m4 = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const e = new THREE.Euler();
+    const fadeEntries = fadeRadius > 0
+      ? new Map(placements.map((p) => [p, this.registerOccludable(p.x, p.y, fadeRadius * Math.max(p.sx, p.sz))]))
+      : null;
     for (const chunk of chunks.values()) {
       const objects: THREE.Object3D[] = [];
       let cx = 0;
@@ -1851,7 +1931,16 @@ export class Renderer3D {
         chunkRadius = Math.max(chunkRadius, Math.hypot(wx(p.x) - cx, wz(p.y) - cz) + 6);
       }
       for (const mesh of meshes) {
-        const inst = new THREE.InstancedMesh(mesh.geometry, mesh.material, chunk.length);
+        const geo = fadeEntries ? mesh.geometry.clone() : mesh.geometry;
+        const fadeAttr = fadeEntries
+          ? new THREE.InstancedBufferAttribute(new Float32Array(chunk.length).fill(1), 1)
+          : null;
+        if (fadeAttr) geo.setAttribute("aFade", fadeAttr);
+        const inst = new THREE.InstancedMesh(
+          geo,
+          fadeEntries ? this.fadeMaterial(mesh.material as THREE.Material) : mesh.material,
+          chunk.length,
+        );
         inst.castShadow = castShadow && this.quality > 0;
         inst.receiveShadow = true;
         chunk.forEach((p, i) => {
@@ -1864,6 +1953,9 @@ export class Renderer3D {
           );
           m4.multiply(mesh.matrixWorld);
           inst.setMatrixAt(i, m4);
+          if (fadeEntries && fadeAttr) {
+            fadeEntries.get(p)?.slots.push({ attr: fadeAttr, index: i, strength: fadeStrength });
+          }
         });
         inst.instanceMatrix.needsUpdate = true;
         // Bounding sphere manual do bloco: frustum culling barato sem o
@@ -1886,8 +1978,96 @@ export class Renderer3D {
     return g;
   }
 
+  /** Cidade arquitetada: avenidas/anel de paralelepípedo com calçadas
+   *  claras dos dois lados e praça central pavimentada. */
+  private buildCityStreets() {
+    const streetMat = new THREE.MeshStandardMaterial({
+      map: this.threeTexture(cobbleDiff),
+      normalMap: this.threeTexture(cobbleNor, false),
+      roughnessMap: this.threeTexture(cobbleRough, false),
+      normalScale: new THREE.Vector2(0.5, 0.5),
+      color: 0x8a93a3, roughness: 0.92,
+      polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+    });
+    const sidewalkMat = new THREE.MeshStandardMaterial({
+      map: this.threeTexture(cobbleDiff),
+      color: 0xb8b0a0, roughness: 0.96,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    });
+    const ribbon = (extra: number, yOff: number, mat: THREE.Material, order: number) => {
+      const positions: number[] = [];
+      const uvs: number[] = [];
+      const indices: number[] = [];
+      let vertex = 0;
+      for (const street of CITY_STREETS) {
+        const len = Math.hypot(street.x2 - street.x1, street.y2 - street.y1);
+        const steps = Math.max(1, Math.ceil(len / 60));
+        const ang = Math.atan2(street.y2 - street.y1, street.x2 - street.x1);
+        const half = (street.width / 2 + extra);
+        const nx = -Math.sin(ang) * half;
+        const ny = Math.cos(ang) * half;
+        for (let i = 0; i < steps; i++) {
+          const t0 = i / steps, t1 = (i + 1) / steps;
+          const ax = street.x1 + (street.x2 - street.x1) * t0;
+          const ay = street.y1 + (street.y2 - street.y1) * t0;
+          const bx = street.x1 + (street.x2 - street.x1) * t1;
+          const by = street.y1 + (street.y2 - street.y1) * t1;
+          positions.push(
+            wx(ax - nx), gy(ax - nx, ay - ny) + yOff, wz(ay - ny),
+            wx(ax + nx), gy(ax + nx, ay + ny) + yOff, wz(ay + ny),
+            wx(bx - nx), gy(bx - nx, by - ny) + yOff, wz(by - ny),
+            wx(bx + nx), gy(bx + nx, by + ny) + yOff, wz(by + ny),
+          );
+          const v0 = (len * t0) / 190, v1 = (len * t1) / 190;
+          uvs.push(0, v0, (street.width + extra * 2) / 190, v0, 0, v1, (street.width + extra * 2) / 190, v1);
+          indices.push(vertex, vertex + 2, vertex + 1, vertex + 1, vertex + 2, vertex + 3);
+          vertex += 4;
+        }
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+      geometry.setIndex(indices);
+      geometry.computeVertexNormals();
+      const mesh = new THREE.Mesh(geometry, mat);
+      mesh.receiveShadow = true;
+      mesh.renderOrder = order;
+      this.scene.add(mesh);
+    };
+    ribbon(34, 0.032, sidewalkMat, 1); // calçada clara dos dois lados
+    ribbon(0, 0.048, streetMat, 2); // leito da rua
+    for (const plaza of CITY_PLAZAS) {
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(plaza.r * S, 44), streetMat);
+      disc.rotation.x = -Math.PI / 2;
+      disc.position.set(wx(plaza.x), gy(plaza.x, plaza.y) + 0.05, wz(plaza.y));
+      disc.receiveShadow = true;
+      disc.renderOrder = 2;
+      this.scene.add(disc);
+      const rim = new THREE.Mesh(
+        new THREE.RingGeometry(plaza.r * S - 0.32, plaza.r * S, 44),
+        new THREE.MeshBasicMaterial({ color: 0xd8c99f, transparent: true, opacity: 0.5, depthWrite: false }),
+      );
+      rim.rotation.x = -Math.PI / 2;
+      rim.position.set(wx(plaza.x), gy(plaza.x, plaza.y) + 0.06, wz(plaza.y));
+      rim.renderOrder = 3;
+      this.scene.add(rim);
+    }
+    // Brilho quente dos postes de rua.
+    const glowTex = this.glowTexture("rgba(255,185,100,0.85)", "rgba(255,120,40,0)");
+    for (const lamp of CITY_LAMPS) {
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: glowTex, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending,
+      }));
+      sprite.position.set(wx(lamp.x), gy(lamp.x, lamp.y) + 2.85, wz(lamp.y));
+      sprite.scale.setScalar(2.5);
+      this.scene.add(sprite);
+      this.glowSprites.push({ sprite, phase: (lamp.x + lamp.y) % 10, base: 2.5 });
+    }
+  }
+
   private async buildEnvironment() {
     const rnd = mulberry32(4242);
+    this.buildCityStreets();
     const houses: Placement[] = [];
     const tombs: Placement[][] = [[], [], []];
     const trees: Placement[][] = [[], [], []];
@@ -1906,26 +2086,28 @@ export class Renderer3D {
           const rotY = o.seed % 2 === 0 ? 0 : Math.PI;
           houses.push({
             x: o.x, y: o.y, rotY,
-            sx: w / 6.6, sy: Math.max(w / 6.6, h / 6.2), sz: h / 6.2,
+            sx: w / 6.6, sy: Math.max(w / 6.6, h / 6.2) * 1.32, sz: h / 6.2,
           });
           houseSpecs.push({ x: o.x, y: o.y, w: o.w ?? 200, h: o.h ?? 160, seed: o.seed, rotY });
           break;
         }
         case "tomb": {
-          const s = 0.85 + rnd() * 0.35;
+          const s = 1.25 + rnd() * 0.5;
           tombs[Math.abs(o.seed) % 3]?.push({ x: o.x, y: o.y, rotY: (rnd() - 0.5) * 0.7, sx: s, sy: s, sz: s });
           break;
         }
         case "tree": {
-          const s = 0.72 + rnd() * 0.65;
+          // Árvore gigante: tronco/copa bem maiores que o personagem
+          // (antes ficava quase do tamanho dele e tampava a vista).
+          const s = 1.45 + rnd() * 1.0;
           trees[Math.abs(o.seed) % 3]?.push({
             x: o.x, y: o.y, rotY: rot,
-            sx: s * (0.82 + rnd() * 0.4), sy: s * (0.85 + rnd() * 0.55), sz: s * (0.82 + rnd() * 0.4),
+            sx: s * (0.9 + rnd() * 0.35), sy: s * (0.95 + rnd() * 0.45), sz: s * (0.9 + rnd() * 0.35),
           });
           break;
         }
         case "rock": {
-          const s = (o.r * S * 2) / 2.9 + 0.25;
+          const s = (o.r * S * 2) / 2.9 + 0.55;
           rocks.push({ x: o.x, y: o.y, rotY: rot, sx: s, sy: s * 0.8, sz: s });
           break;
         }
@@ -1936,22 +2118,22 @@ export class Renderer3D {
           pillars.push({ x: o.x, y: o.y });
           break;
         case "statue":
-          obelisks.push({ x: o.x, y: o.y, rotY: rot, sx: 1.9, sy: 2.3, sz: 1.9 });
+          obelisks.push({ x: o.x, y: o.y, rotY: rot, sx: 2.7, sy: 3.3, sz: 2.7 });
           break;
         default:
           break;
       }
     }
     // Floresta negra além das bordas do mapa (silhuetas na névoa).
-    for (let x = -260; x <= WORLD_W + 260; x += 170) {
-      for (const y of [-240, WORLD_H + 240]) {
-        const s = 1.15 + rnd() * 0.6;
+    for (let x = -320; x <= WORLD_W + 320; x += 280) {
+      for (const y of [-320, WORLD_H + 320]) {
+        const s = 2.1 + rnd() * 0.9;
         trees[Math.floor(rnd() * 3)]?.push({ x: x + (rnd() - 0.5) * 90, y: y + (rnd() - 0.5) * 90, rotY: rnd() * 6.3, sx: s, sy: s, sz: s });
       }
     }
-    for (let y = 0; y <= WORLD_H; y += 170) {
-      for (const x of [-240, WORLD_W + 240]) {
-        const s = 1.15 + rnd() * 0.6;
+    for (let y = 0; y <= WORLD_H; y += 280) {
+      for (const x of [-320, WORLD_W + 320]) {
+        const s = 2.1 + rnd() * 0.9;
         trees[Math.floor(rnd() * 3)]?.push({ x: x + (rnd() - 0.5) * 90, y: y + (rnd() - 0.5) * 90, rotY: rnd() * 6.3, sx: s, sy: s, sz: s });
       }
     }
@@ -1960,8 +2142,13 @@ export class Renderer3D {
       ["casa", houses], ["lapideRedonda", tombs[0] ?? []], ["lapideCruz", tombs[1] ?? []],
       ["lapideObelisco", [...(tombs[2] ?? []), ...obelisks]], ["rochas", rocks],
     ];
+    const fadeSpecs: Record<string, [number, number]> = {
+      casa: [175, 1], lapideRedonda: [52, 0.65], lapideCruz: [52, 0.65],
+      lapideObelisco: [72, 0.85], rochas: [58, 0.6],
+    };
     for (const [name, placements] of instancedGroups) {
-      this.addInstanced(name, placements, true);
+      const [radius, strength] = fadeSpecs[name] ?? [0, 1];
+      this.addInstanced(name, placements, true, radius, strength);
       await this.yieldToBrowser();
     }
 
@@ -1975,16 +2162,16 @@ export class Renderer3D {
         houseSpecs.length,
       );
       const chimney = new THREE.InstancedMesh(
-        new THREE.BoxGeometry(0.55, 1.5, 0.55),
+        new THREE.BoxGeometry(0.72, 2.0, 0.72),
         new THREE.MeshStandardMaterial({ color: 0x3d424e, roughness: 0.95 }),
         houseSpecs.length,
       );
       const windowMat = new THREE.MeshStandardMaterial({
         color: 0xffc46b, emissive: 0xff9a3d, emissiveIntensity: 1.5, roughness: 0.22, envMapIntensity: 1.2,
       });
-      const windows = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.62, 0.85), windowMat, houseSpecs.length * 2);
+      const windows = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.88, 1.2), windowMat, houseSpecs.length * 2);
       const door = new THREE.InstancedMesh(
-        new THREE.PlaneGeometry(0.85, 1.7),
+        new THREE.PlaneGeometry(1.18, 2.5),
         new THREE.MeshStandardMaterial({ color: 0x2b1d12, roughness: 0.9 }),
         houseSpecs.length,
       );
@@ -2006,7 +2193,7 @@ export class Renderer3D {
         m4.compose(new THREE.Vector3(wx(house.x), gy(house.x, house.y) + 0.16, wz(house.y)), q, new THREE.Vector3(w + 0.5, 1, h + 0.5));
         foundation.setMatrixAt(i, m4);
         m4.compose(
-          new THREE.Vector3(wx(house.x) + facing * w * 0.28, gy(house.x, house.y) + 4.6, wz(house.y) - h * 0.18),
+          new THREE.Vector3(wx(house.x) + facing * w * 0.28, gy(house.x, house.y) + 6.6, wz(house.y) - h * 0.18),
           q, new THREE.Vector3(1, 1, 1),
         );
         chimney.setMatrixAt(i, m4);
@@ -2014,11 +2201,11 @@ export class Renderer3D {
         const faceZ = wz(house.y) + facing * (h / 2 + 0.06);
         const faceRot = facing > 0 ? 0 : Math.PI;
         e.set(0, faceRot, 0); q.setFromEuler(e);
-        m4.compose(new THREE.Vector3(wx(house.x) - w * 0.26, gy(house.x, house.y) + 1.65, faceZ), q, new THREE.Vector3(1, 1, 1));
+        m4.compose(new THREE.Vector3(wx(house.x) - w * 0.26, gy(house.x, house.y) + 2.4, faceZ), q, new THREE.Vector3(1, 1, 1));
         windows.setMatrixAt(i * 2, m4);
-        m4.compose(new THREE.Vector3(wx(house.x) + w * 0.27, gy(house.x, house.y) + 1.65, faceZ), q, new THREE.Vector3(1, 1, 1));
+        m4.compose(new THREE.Vector3(wx(house.x) + w * 0.27, gy(house.x, house.y) + 2.4, faceZ), q, new THREE.Vector3(1, 1, 1));
         windows.setMatrixAt(i * 2 + 1, m4);
-        m4.compose(new THREE.Vector3(wx(house.x) + w * 0.02, gy(house.x, house.y) + 0.9, faceZ), q, new THREE.Vector3(1, 1, 1));
+        m4.compose(new THREE.Vector3(wx(house.x) + w * 0.02, gy(house.x, house.y) + 1.25, faceZ), q, new THREE.Vector3(1, 1, 1));
         door.setMatrixAt(i, m4);
         // Sombra projetada para sudeste (mesma direção da luz do eclipse).
         e.set(-Math.PI / 2, 0, 0.5); q.setFromEuler(e);
@@ -2053,7 +2240,7 @@ export class Renderer3D {
         houseSpecs.length * 4,
       );
       const awning = new THREE.InstancedMesh(
-        new THREE.BoxGeometry(1.7, 0.09, 0.95),
+        new THREE.BoxGeometry(2.5, 0.11, 1.35),
         new THREE.MeshStandardMaterial({
           map: this.threeTexture(roofDiff), normalMap: this.threeTexture(roofNor, false),
           color: 0x8b8f96, roughness: 0.9,
@@ -2070,15 +2257,37 @@ export class Renderer3D {
         const hedgeSpots: [number, number][] = [[-0.62, 0.72], [0.62, 0.72], [-0.72, 0.1], [0.72, 0.1]];
         hedgeSpots.forEach(([ox, oz], k) => {
           e.set(0, house.seed + k, 0); q.setFromEuler(e);
-          m4.compose(new THREE.Vector3(wx(house.x) + ox * w, gy(house.x, house.y) + 0.42, wz(house.y) + facing * oz * h), q,
-            new THREE.Vector3(0.85, 0.52, 0.85));
+          m4.compose(new THREE.Vector3(wx(house.x) + ox * w, gy(house.x, house.y) + 0.62, wz(house.y) + facing * oz * h), q,
+            new THREE.Vector3(1.3, 0.78, 1.3));
           hedge.setMatrixAt(i * 4 + k, m4);
         });
         e.set(facing * 0.42, house.rotY, 0); q.setFromEuler(e);
-        m4.compose(new THREE.Vector3(wx(house.x), gy(house.x, house.y) + 2.15, wz(house.y) + facing * (h / 2 + 0.42)), q,
+        m4.compose(new THREE.Vector3(wx(house.x), gy(house.x, house.y) + 3.15, wz(house.y) + facing * (h / 2 + 0.62)), q,
           new THREE.Vector3(1, 1, 1));
         awning.setMatrixAt(i, m4);
       });
+      // Fade anti-oclusão dos detalhes: toldo/chaminé/janela/porta/
+      // cerca-viva somem junto com a casa quando tampam o Kael.
+      const detailFade = (
+        mesh: THREE.InstancedMesh,
+        spots: { x: number; y: number }[],
+        radius: number,
+        strength: number,
+      ) => {
+        const attr = new THREE.InstancedBufferAttribute(new Float32Array(spots.length).fill(1), 1);
+        mesh.geometry = mesh.geometry.clone();
+        mesh.geometry.setAttribute("aFade", attr);
+        fadeifyMaterial(mesh.material as THREE.Material);
+        spots.forEach((spot, i) => {
+          this.registerOccludable(spot.x, spot.y, radius).slots.push({ attr, index: i, strength });
+        });
+      };
+      detailFade(foundation, houseSpecs, 175, 0.55);
+      detailFade(chimney, houseSpecs, 175, 1);
+      detailFade(door, houseSpecs, 175, 1);
+      detailFade(awning, houseSpecs, 175, 1);
+      detailFade(windows, houseSpecs.flatMap((h) => [h, h]), 175, 1);
+      detailFade(hedge, houseSpecs.flatMap((h) => [h, h, h, h]), 175, 0.7);
       for (const mesh of [yard, hedge, awning]) {
         mesh.instanceMatrix.needsUpdate = true;
         mesh.receiveShadow = true;
@@ -2103,8 +2312,12 @@ export class Renderer3D {
     // do crepúsculo e árvore morta elegante na floresta/cemitério.
     {
       const allTrees = trees.flat();
-      interface TreePart { geo: string; x: number; y: number; h: number; rx: number; ry: number; rz: number; sx: number; sy: number; sz: number; color: number }
+      interface TreePart { geo: string; x: number; y: number; h: number; rx: number; ry: number; rz: number; sx: number; sy: number; sz: number; color: number; tree: number; strength: number }
       const parts: TreePart[] = [];
+      // Registro do fade anti-oclusão (slots preenchidos na emissão).
+      this.treeFades = allTrees.map((tree) => ({
+        x: tree.x, y: tree.y, canopyR: 84 * tree.sy, fade: 1, slots: [],
+      }));
       const canopyByRegion: Record<string, number[]> = {
         floresta: [0x2e5230, 0x3a6134, 0x46683a],
         cemiterio: [0x35544a, 0x406354, 0x2d4a40],
@@ -2117,42 +2330,48 @@ export class Renderer3D {
         "coroa-boreal": [0x2d554c, 0x376357, 0x284c44],
         catedral: [0x37424f, 0x414e5c, 0x303b47],
       };
-      for (const tree of allTrees) {
+      for (const [treeIndex, tree] of allTrees.entries()) {
+        const pushPart = (part: Omit<TreePart, "tree" | "strength">) => {
+          parts.push({
+            ...part, tree: treeIndex,
+            strength: part.geo === "shadow" ? 0 : part.geo === "trunk" ? 0.45 : part.geo === "branch" ? 0.85 : 1,
+          });
+        };
         const region = regionAt(tree.x, tree.y).id;
         const hash = Math.abs(Math.floor(tree.x * 7 + tree.y * 13)) % 100;
         const scale = tree.sy;
-        const trunkH = 3.1 * scale;
+        const trunkH = 3.9 * scale; // copa alta: o Kael passa por baixo sem sumir
         const dead = (region === "floresta" && hash < 52) || (region === "cemiterio" && hash < 62) || (region === "catedral" && hash < 70);
         const pine = !dead && (region === "coroa-boreal" ? hash < 78 : hash < 14);
-        parts.push({ geo: "trunk", x: tree.x, y: tree.y, h: 0, rx: 0, ry: tree.rotY, rz: (hash % 7 - 3) * 0.012, sx: scale, sy: trunkH, sz: scale, color: dead ? 0x8a7a68 : 0xa08a72 });
+        pushPart({ geo: "trunk", x: tree.x, y: tree.y, h: 0, rx: 0, ry: tree.rotY, rz: (hash % 7 - 3) * 0.012, sx: scale, sy: trunkH, sz: scale, color: dead ? 0x8a7a68 : 0xa08a72 });
         // AO de contato: assenta a arvore no chao mesmo sem sombra do sol.
-        parts.push({ geo: "shadow", x: tree.x + 16, y: tree.y + 12, h: 0.04, rx: -Math.PI / 2, ry: 0, rz: tree.rotY, sx: 2.5 * scale, sy: 2.1 * scale, sz: 1, color: 0xffffff });
+        pushPart({ geo: "shadow", x: tree.x + 24, y: tree.y + 18, h: 0.04, rx: -Math.PI / 2, ry: 0, rz: tree.rotY, sx: 3.6 * scale, sy: 3.0 * scale, sz: 1, color: 0xffffff });
         // Raízes aparentes assentam a árvore no chão.
         for (let r = 0; r < 3; r++) {
           const a = tree.rotY + r * 2.1 + hash * 0.01;
-          parts.push({ geo: "branch", x: tree.x + Math.cos(a) * 14, y: tree.y + Math.sin(a) * 14, h: 0.02, rx: Math.PI / 2.25, ry: -a, rz: 0, sx: scale * 0.8, sy: 0.85 * scale, sz: scale * 0.8, color: 0x7a6a58 });
+          pushPart({ geo: "branch", x: tree.x + Math.cos(a) * 22, y: tree.y + Math.sin(a) * 22, h: 0.02, rx: Math.PI / 2.25, ry: -a, rz: 0, sx: scale * 0.95, sy: 1.05 * scale, sz: scale * 0.95, color: 0x7a6a58 });
         }
         if (pine) {
           const greens = canopyByRegion[region] ?? canopyByRegion.floresta!;
           for (let layer = 0; layer < 3; layer++) {
-            const w = (2.15 - layer * 0.52) * scale;
-            parts.push({ geo: "cone", x: tree.x, y: tree.y, h: trunkH * (0.52 + layer * 0.34), rx: 0, ry: tree.rotY + layer, rz: 0, sx: w, sy: 2.35 * scale, sz: w, color: greens[(hash + layer) % greens.length]! });
+            const w = (1.95 - layer * 0.47) * scale;
+            pushPart({ geo: "cone", x: tree.x, y: tree.y, h: trunkH * (0.6 + layer * 0.32), rx: 0, ry: tree.rotY + layer, rz: 0, sx: w, sy: 2.5 * scale, sz: w, color: greens[(hash + layer) % greens.length]! });
           }
           if (region === "coroa-boreal") {
-            parts.push({ geo: "cone", x: tree.x, y: tree.y, h: trunkH * 1.62, rx: 0, ry: tree.rotY, rz: 0, sx: 0.62 * scale, sy: 0.9 * scale, sz: 0.62 * scale, color: 0xd7e6ee });
+            pushPart({ geo: "cone", x: tree.x, y: tree.y, h: trunkH * 1.72, rx: 0, ry: tree.rotY, rz: 0, sx: 0.58 * scale, sy: 1.0 * scale, sz: 0.58 * scale, color: 0xd7e6ee });
           }
         } else if (dead) {
           for (let b = 0; b < 4; b++) {
             const a = tree.rotY + b * 1.65 + hash * 0.02;
-            parts.push({ geo: "branch", x: tree.x, y: tree.y, h: trunkH * (0.72 + (b % 2) * 0.18), rx: 0.85 + (b % 3) * 0.16, ry: -a, rz: 0, sx: scale, sy: (1.55 - b * 0.16) * scale, sz: scale, color: 0x8a7a68 });
+            pushPart({ geo: "branch", x: tree.x, y: tree.y, h: trunkH * (0.72 + (b % 2) * 0.18), rx: 0.85 + (b % 3) * 0.16, ry: -a, rz: 0, sx: scale, sy: (1.55 - b * 0.16) * scale, sz: scale, color: 0x8a7a68 });
           }
           if (hash % 3 === 0) {
-            parts.push({ geo: "canopy", x: tree.x + 18, y: tree.y - 10, h: trunkH + 0.55 * scale, rx: 0, ry: tree.rotY, rz: 0, sx: 0.85 * scale, sy: 0.5 * scale, sz: 0.85 * scale, color: 0x3a4a3e });
+            pushPart({ geo: "canopy", x: tree.x + 18, y: tree.y - 10, h: trunkH + 0.55 * scale, rx: 0, ry: tree.rotY, rz: 0, sx: 0.85 * scale, sy: 0.5 * scale, sz: 0.85 * scale, color: 0x3a4a3e });
           }
         } else {
           for (let b = 0; b < 3; b++) {
             const a = tree.rotY + b * 2.15;
-            parts.push({ geo: "branch", x: tree.x, y: tree.y, h: trunkH * 0.78, rx: 0.72, ry: -a, rz: 0, sx: scale, sy: 1.35 * scale, sz: scale, color: 0x8a755e });
+            pushPart({ geo: "branch", x: tree.x, y: tree.y, h: trunkH * 0.78, rx: 0.72, ry: -a, rz: 0, sx: scale, sy: 1.35 * scale, sz: scale, color: 0x8a755e });
           }
           const greens = canopyByRegion[region] ?? canopyByRegion.floresta!;
           const droop = region === "charco" ? 1.35 : 0.78;
@@ -2160,27 +2379,27 @@ export class Renderer3D {
             // Copa guarda-chuva em camadas: discos largos empilhados, silhueta
             // bem diferente da copa redonda e do pinheiro.
             for (let layer = 0; layer < 3; layer++) {
-              const w = (2.3 - layer * 0.55) * scale;
-              parts.push({ geo: "canopy", x: tree.x + (layer - 1) * 10 * scale, y: tree.y + (1 - layer) * 8 * scale, h: trunkH + (0.55 + layer * 0.52) * scale, rx: 0, ry: tree.rotY + layer * 1.3, rz: 0, sx: w, sy: 0.34 * scale, sz: w * 0.92, color: greens[(hash + layer) % greens.length]! });
+              const w = (2.05 - layer * 0.5) * scale;
+              pushPart({ geo: "canopy", x: tree.x + (layer - 1) * 10 * scale, y: tree.y + (1 - layer) * 8 * scale, h: trunkH + (0.85 + layer * 0.58) * scale, rx: 0, ry: tree.rotY + layer * 1.3, rz: 0, sx: w, sy: 0.36 * scale, sz: w * 0.92, color: greens[(hash + layer) % greens.length]! });
             }
             continue;
           }
           const blobs: [number, number, number, number][] = [
-            [0, 0, trunkH + 1.05 * scale, 1.72],
-            [-34, 16, trunkH + 0.62 * scale, 1.18],
-            [36, -12, trunkH + 0.72 * scale, 1.24],
-            [6, 34, trunkH + 0.5 * scale, 1.02],
-            [-16, -30, trunkH + 0.86 * scale, 0.92],
-            [24, 26, trunkH + 1.28 * scale, 0.84],
+            [0, 0, trunkH + 1.35 * scale, 1.55],
+            [-30, 14, trunkH + 0.95 * scale, 1.05],
+            [32, -11, trunkH + 1.05 * scale, 1.1],
+            [5, 30, trunkH + 0.82 * scale, 0.92],
+            [-14, -27, trunkH + 1.18 * scale, 0.84],
+            [21, 23, trunkH + 1.62 * scale, 0.76],
           ];
           blobs.forEach(([dx, dy, h, w], i) => {
-            parts.push({ geo: "canopy", x: tree.x + dx * scale, y: tree.y + dy * scale, h, rx: 0, ry: tree.rotY + i, rz: 0, sx: w * scale, sy: w * droop * scale, sz: w * scale, color: greens[(hash + i) % greens.length]! });
+            pushPart({ geo: "canopy", x: tree.x + dx * scale, y: tree.y + dy * scale, h, rx: 0, ry: tree.rotY + i, rz: 0, sx: w * scale, sy: w * droop * scale, sz: w * scale, color: greens[(hash + i) % greens.length]! });
           });
         }
       }
-      const trunkGeo = new THREE.CylinderGeometry(0.17, 0.34, 1, 12);
+      const trunkGeo = new THREE.CylinderGeometry(0.21, 0.44, 1, 12);
       trunkGeo.translate(0, 0.5, 0);
-      const branchGeo = new THREE.CylinderGeometry(0.045, 0.115, 1, 9);
+      const branchGeo = new THREE.CylinderGeometry(0.055, 0.14, 1, 9);
       branchGeo.translate(0, 0.5, 0);
       const canopyGeo = new THREE.SphereGeometry(1, 18, 13);
       {
@@ -2225,10 +2444,24 @@ export class Renderer3D {
         transparent: true, depthWrite: false,
       });
       const barkMat = new THREE.MeshStandardMaterial({
+        alphaHash: true,
         map: this.threeTexture(barkDiff), normalMap: this.threeTexture(barkNor, false),
         normalScale: new THREE.Vector2(0.55, 0.55), roughness: 0.96,
       });
-      const leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96, vertexColors: true });
+      const leafMat = new THREE.MeshStandardMaterial({ alphaHash: true, color: 0xffffff, roughness: 0.96, vertexColors: true });
+      // Fade anti-oclusão por instância: aFade multiplica o alfa no
+      // shader e o alphaHash abre a copa sem custo de transparência.
+      for (const mat of [barkMat, leafMat]) {
+        mat.onBeforeCompile = (shader) => {
+          shader.vertexShader = shader.vertexShader
+            .replace("#include <common>", "#include <common>\nattribute float aFade; varying float vFade;")
+            .replace("#include <begin_vertex>", "#include <begin_vertex>\nvFade = aFade;");
+          shader.fragmentShader = shader.fragmentShader
+            .replace("#include <common>", "#include <common>\nvarying float vFade;")
+            .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.a *= vFade;");
+        };
+        mat.customProgramCacheKey = () => "tree-occlusion-fade";
+      }
       const geos: Record<string, { geo: THREE.BufferGeometry; mat: THREE.Material }> = {
         trunk: { geo: trunkGeo, mat: barkMat },
         branch: { geo: branchGeo, mat: barkMat },
@@ -2256,13 +2489,19 @@ export class Renderer3D {
         let cx = 0, cz = 0;
         for (const part of chunk) { cx += wx(part.x); cz += wz(part.y); }
         cx /= chunk.length; cz /= chunk.length;
-        let radius = 10;
-        for (const part of chunk) radius = Math.max(radius, Math.hypot(wx(part.x) - cx, wz(part.y) - cz) + 7);
+        let radius = 16;
+        for (const part of chunk) radius = Math.max(radius, Math.hypot(wx(part.x) - cx, wz(part.y) - cz) + 16);
         const objects: THREE.Object3D[] = [];
         for (const [geoId, list] of byGeo) {
           const def = geos[geoId]!;
-          const mesh = new THREE.InstancedMesh(def.geo, def.mat, list.length);
+          const geo = def.geo.clone();
+          const fadeAttr = new THREE.InstancedBufferAttribute(new Float32Array(list.length).fill(1), 1);
+          geo.setAttribute("aFade", fadeAttr);
+          const mesh = new THREE.InstancedMesh(geo, def.mat, list.length);
           list.forEach((part, i) => {
+            if (part.strength > 0) {
+              this.treeFades[part.tree]?.slots.push({ attr: fadeAttr, index: i, strength: part.strength });
+            }
             e.set(part.rx, part.ry, part.rz, "YXZ");
             q.setFromEuler(e);
             m4.compose(new THREE.Vector3(wx(part.x), gy(part.x, part.y) + part.h - 0.04, wz(part.y)), q, new THREE.Vector3(part.sx, part.sy, part.sz));
@@ -2274,7 +2513,7 @@ export class Renderer3D {
           mesh.castShadow = this.quality > 0 && geoId !== "shadow";
           mesh.receiveShadow = geoId !== "shadow";
           if (geoId === "shadow") mesh.renderOrder = 1;
-          mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, 3.4, cz), radius);
+          mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, 7, cz), radius);
           this.scene.add(mesh);
           objects.push(mesh);
         }
@@ -2318,63 +2557,63 @@ export class Renderer3D {
     ];
     for (const [townIndex, town] of townSpecs.entries()) {
       const sign = new THREE.Group();
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.8, 0.14), timber);
-      post.position.y = 0.9;
-      const board = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.55, 0.12), timber);
-      board.position.set(0, 1.48, 0);
-      const inset = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.34, 0.025), new THREE.MeshStandardMaterial({ color: town.tint, roughness: 0.72, emissive: town.tint, emissiveIntensity: 0.12 }));
-      inset.position.set(0, 1.48, 0.075);
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.4, 0.18), timber);
+      post.position.y = 1.2;
+      const board = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.72, 0.14), timber);
+      board.position.set(0, 1.95, 0);
+      const inset = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.46, 0.025), new THREE.MeshStandardMaterial({ color: town.tint, roughness: 0.72, emissive: town.tint, emissiveIntensity: 0.12 }));
+      inset.position.set(0, 1.95, 0.085);
       sign.add(post, board, inset);
-      sign.position.set(wx(town.x), gy(town.x, town.y), wz(town.y + 525));
+      sign.position.set(wx(town.x), gy(town.x, town.y), wz(town.y + 760));
       sign.rotation.y = Math.PI;
       sign.traverse((o) => { if (o instanceof THREE.Mesh) { o.castShadow = true; o.receiveShadow = true; } });
       this.scene.add(sign);
       for (const side of [-1, 1]) {
-        const bench = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.18, 0.38), timber);
-        bench.position.set(wx(town.x + side * 5.2 * 40), gy(town.x, town.y) + 0.42, wz(town.y + 2.8 * 40));
+        const bench = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.22, 0.5), timber);
+        bench.position.set(wx(town.x + side * 7.5 * 40), gy(town.x, town.y) + 0.42, wz(town.y + 4.0 * 40));
         bench.castShadow = true;
         this.scene.add(bench);
         const supportA = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.42, 0.12), stone);
         const supportB = supportA.clone();
-        supportA.position.set(wx(town.x + side * 5.55 * 40), gy(town.x, town.y) + 0.21, wz(town.y + 2.8 * 40));
-        supportB.position.set(wx(town.x + side * 4.85 * 40), gy(town.x, town.y) + 0.21, wz(town.y + 2.8 * 40));
+        supportA.position.set(wx(town.x + side * 7.9 * 40), gy(town.x, town.y) + 0.21, wz(town.y + 4.0 * 40));
+        supportB.position.set(wx(town.x + side * 7.1 * 40), gy(town.x, town.y) + 0.21, wz(town.y + 4.0 * 40));
         this.scene.add(supportA, supportB);
       }
       // Luz pontual de praça só no perfil alto: cada luz extra entra no
       // shader de todos os materiais e pesa em cada pixel no celular.
       if (this.quality === 2) {
         const plazaLight = new THREE.PointLight(town.tint, 7, 15, 2);
-        plazaLight.position.set(wx(town.x), gy(town.x, town.y) + 3.1, wz(town.y));
+        plazaLight.position.set(wx(town.x), gy(town.x, town.y) + 4.2, wz(town.y));
         this.scene.add(plazaLight);
       }
 
       // Silhueta própria de cada assentamento: cais mercantil, menires boreais e obeliscos rúnicos.
       if (townIndex === 0) {
-        const awning = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.12, 1.55), new THREE.MeshStandardMaterial({ color: 0x6b3a2b, roughness: 0.9 }));
-        awning.position.set(wx(town.x - 3.1 * 40), gy(town.x, town.y) + 2.05, wz(town.y + 1.8 * 40));
+        const awning = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.14, 2.1), new THREE.MeshStandardMaterial({ color: 0x6b3a2b, roughness: 0.9 }));
+        awning.position.set(wx(town.x - 4.4 * 40), gy(town.x, town.y) + 2.8, wz(town.y + 2.6 * 40));
         awning.castShadow = true; this.scene.add(awning);
         for (let crate = 0; crate < 3; crate++) {
-          const box = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.58, 0.62), timber);
-          box.position.set(wx(town.x + (crate - 1) * 1.05 * 40), gy(town.x, town.y) + 0.3, wz(town.y - 4.2 * 40));
+          const box = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.8, 0.85), timber);
+          box.position.set(wx(town.x + (crate - 1) * 1.45 * 40), gy(town.x, town.y) + 0.42, wz(town.y - 6.0 * 40));
           box.rotation.y = crate * 0.24; box.castShadow = true; this.scene.add(box);
         }
       } else if (townIndex === 1) {
         const iceMat = new THREE.MeshStandardMaterial({ color: 0x8fb8ca, roughness: 0.1, metalness: 0.12, emissive: 0x23465b, emissiveIntensity: 0.28, envMapIntensity: 1.8 });
         for (let shard = 0; shard < 5; shard++) {
-          const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.62 + (shard % 3) * 0.18, 0), iceMat);
+          const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.9 + (shard % 3) * 0.26, 0), iceMat);
           const a = shard * Math.PI * 0.4;
-          crystal.position.set(wx(town.x + Math.cos(a) * 4.2 * 40), gy(town.x, town.y) + 1.0 + (shard % 2) * 0.45, wz(town.y + Math.sin(a) * 4.2 * 40));
+          crystal.position.set(wx(town.x + Math.cos(a) * 6.2 * 40), gy(town.x, town.y) + 1.45 + (shard % 2) * 0.65, wz(town.y + Math.sin(a) * 6.2 * 40));
           crystal.scale.y = 1.8; crystal.rotation.y = a; crystal.castShadow = true; this.scene.add(crystal);
         }
       } else {
         const runeMat = new THREE.MeshStandardMaterial({ color: 0x71558f, roughness: 0.65, emissive: 0x46286c, emissiveIntensity: 0.32 });
         for (let rune = 0; rune < 4; rune++) {
-          const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.27, 2.6, 6), stone);
+          const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.38, 3.7, 6), stone);
           const a = rune * Math.PI / 2 + Math.PI / 4;
-          pillar.position.set(wx(town.x + Math.cos(a) * 5.2 * 40), gy(town.x, town.y) + 1.3, wz(town.y + Math.sin(a) * 5.2 * 40));
+          pillar.position.set(wx(town.x + Math.cos(a) * 7.6 * 40), gy(town.x, town.y) + 1.85, wz(town.y + Math.sin(a) * 7.6 * 40));
           pillar.castShadow = true; this.scene.add(pillar);
-          const runeLight = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), runeMat);
-          runeLight.position.copy(pillar.position); runeLight.position.y += 1.25; this.scene.add(runeLight);
+          const runeLight = new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), runeMat);
+          runeLight.position.copy(pillar.position); runeLight.position.y += 1.8; this.scene.add(runeLight);
         }
       }
 
@@ -2403,7 +2642,7 @@ export class Renderer3D {
       const shadows = new THREE.InstancedMesh(contactGeo, contactMaterial, entries.length);
       let cx = 0, cz = 0;
       entries.forEach((tree, index) => {
-        const radius = 1.9 * Math.max(tree.sx, tree.sz);
+        const radius = 2.5 * Math.max(tree.sx, tree.sz);
         contactMatrix.compose(
           new THREE.Vector3(wx(tree.x), gy(tree.x, tree.y) + 0.035, wz(tree.y)),
           contactQuat,
@@ -2420,7 +2659,7 @@ export class Renderer3D {
       const centerZ = cz / entries.length;
       let chunkRadius = 6;
       for (const tree of entries) {
-        const extent = 1.9 * Math.max(tree.sx, tree.sz) * 4.2;
+        const extent = 2.5 * Math.max(tree.sx, tree.sz) * 5.2;
         chunkRadius = Math.max(chunkRadius, Math.hypot(wx(tree.x) - centerX, wz(tree.y) - centerZ) + extent);
       }
       this.chunkCulling.push({ objects: [shadows], cx: centerX, cz: centerZ, radius: chunkRadius });
@@ -2448,7 +2687,8 @@ export class Renderer3D {
     }
     this.addInstanced(
       "tocha",
-      TORCHES.map((t) => ({ x: t.x, y: t.y, rotY: rnd() * 6.3, sx: 0.92, sy: 0.92, sz: 0.92 })),
+      TORCHES.map((t) => ({ x: t.x, y: t.y, rotY: rnd() * 6.3, sx: 1.3, sy: 1.3, sz: 1.3 })),
+      false, 36, 0.8,
     );
     // Chamas das tochas: material compartilhado, cintila junto.
     const tocha = this.models.get("tocha");
@@ -2463,17 +2703,17 @@ export class Renderer3D {
       const sprite = new THREE.Sprite(
         new THREE.SpriteMaterial({ map: glowTex, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }),
       );
-      sprite.position.set(wx(t.x), gy(t.x, t.y) + 3.25, wz(t.y));
-      sprite.scale.setScalar(2.6);
+      sprite.position.set(wx(t.x), gy(t.x, t.y) + 4.35, wz(t.y));
+      sprite.scale.setScalar(3.4);
       this.scene.add(sprite);
-      this.glowSprites.push({ sprite, phase: rnd() * 10, base: 2.6 });
+      this.glowSprites.push({ sprite, phase: rnd() * 10, base: 3.4 });
       // Facho da tocha na névoa (volumétrica barata): cone aditivo com
       // queda suave, aceso só perto da câmera (culling no render).
       const beam = new THREE.Mesh(
-        new THREE.ConeGeometry(1.55, 3.5, 20, 1, true),
+        new THREE.ConeGeometry(2.1, 4.8, 20, 1, true),
         volumetricBeamMaterial(0xff9a4d, this.quality === 2 ? 0.19 : 0.13),
       );
-      beam.position.set(wx(t.x), gy(t.x, t.y) + 1.62, wz(t.y));
+      beam.position.set(wx(t.x), gy(t.x, t.y) + 2.25, wz(t.y));
       beam.renderOrder = 3;
       this.scene.add(beam);
       this.torchBeams.push(beam);
@@ -2484,41 +2724,45 @@ export class Renderer3D {
     const stoneDark = new THREE.MeshStandardMaterial({ color: 0x2b2f3a, roughness: 0.97 });
     for (const w of walls) {
       const isSouth = w.y === 1280;
-      const height = isSouth ? 4.4 : 5.2;
+      const height = isSouth ? 5.9 : 7.0;
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(w.w * S, height, Math.max(w.h * S, 1.1)), stoneMat);
       mesh.position.set(wx(w.x), gy(w.x, w.y) + height / 2 - 0.1, wz(w.y));
       mesh.castShadow = mesh.receiveShadow = true;
       this.scene.add(mesh);
+      this.registerObjectFade(mesh, w.x, w.y, Math.max(w.w, w.h) / 2);
       const trim = new THREE.Mesh(new THREE.BoxGeometry(w.w * S, 0.35, Math.max(w.h * S, 1.1) + 0.35), stoneDark);
       trim.position.set(wx(w.x), gy(w.x, w.y) + height + 0.07, wz(w.y));
       trim.castShadow = true;
       this.scene.add(trim);
+      this.registerObjectFade(trim, w.x, w.y, Math.max(w.w, w.h) / 2);
     }
     // Pilares da nave.
-    const pillarGeo = new THREE.CylinderGeometry(0.62, 0.78, 7.5, 10);
-    const capitalGeo = new THREE.BoxGeometry(1.7, 0.5, 1.7);
+    const pillarGeo = new THREE.CylinderGeometry(0.85, 1.05, 10, 10);
+    const capitalGeo = new THREE.BoxGeometry(2.3, 0.65, 2.3);
     for (const p of pillars) {
       const col = new THREE.Mesh(pillarGeo, stoneMat);
-      col.position.set(wx(p.x), gy(p.x, p.y) + 3.65, wz(p.y));
+      col.position.set(wx(p.x), gy(p.x, p.y) + 4.9, wz(p.y));
       col.castShadow = col.receiveShadow = true;
       const cap = new THREE.Mesh(capitalGeo, stoneDark);
-      cap.position.set(wx(p.x), gy(p.x, p.y) + 7.6, wz(p.y));
+      cap.position.set(wx(p.x), gy(p.x, p.y) + 10.1, wz(p.y));
       cap.castShadow = true;
       const base = new THREE.Mesh(capitalGeo, stoneDark);
       base.position.set(wx(p.x), gy(p.x, p.y) + 0.15, wz(p.y));
       this.scene.add(col, cap, base);
+      this.registerObjectFade(col, p.x, p.y, 55);
+      this.registerObjectFade(cap, p.x, p.y, 55);
     }
 
     // Peças únicas: fachada, portão, mausoléu, altar.
-    this.cloneAt("fachada", 2850, 165, 0, 1.55);
+    this.registerObjectFade(this.cloneAt("fachada", 2850, 165, 0, 2.05), 2850, 165, 260);
     const mausoleu = this.cloneAt("mausoleu", 3050, 1620, 0, 1);
-    mausoleu.scale.set(260 * S / 4.0, 1.35, 170 * S / 3.5);
-    const altar = this.cloneAt("altar", 2850, 300, 0, 0.95);
+    mausoleu.scale.set(340 * S / 4.0, 1.8, 225 * S / 3.5);
+    this.registerObjectFade(mausoleu, 3050, 1620, 210);
+    const altar = this.cloneAt("altar", 2850, 300, 0, 1.3);
+    this.registerObjectFade(altar, 2850, 300, 95);
     altar.traverse((o) => {
       if (o instanceof THREE.Mesh && (o.name === "cristal" || o.name === "chama_nucleo")) {
-        const m = (o.material as THREE.MeshStandardMaterial).clone();
-        o.material = m;
-        this.altarMats.push(m);
+        this.altarMats.push(o.material as THREE.MeshStandardMaterial);
       }
     });
     if (this.quality === 2) {
@@ -2528,7 +2772,7 @@ export class Renderer3D {
     }
 
     // Portão: separa as grades de ferro do centro para afundarem ao abrir.
-    const portao = this.cloneAt("portao", GATE.x, GATE.y, 0, 1.12);
+    const portao = this.cloneAt("portao", GATE.x, GATE.y, 0, 1.5);
     portao.traverse((o) => {
       if (o instanceof THREE.Mesh && o.name === "ferro" && !this.gateBars) {
         const bars = this.splitMesh(o, (cx, cy) => Math.abs(cx) < 1.05 && cy < 4.2);
@@ -2538,6 +2782,7 @@ export class Renderer3D {
         }
       }
     });
+    this.registerObjectFade(portao, GATE.x, GATE.y, 150);
 
     // Forja da Marta: base de pedra, chaminé e brasas acesas.
     const forge = new THREE.Group();
@@ -2554,16 +2799,18 @@ export class Renderer3D {
     forge.traverse((o) => {
       if (o instanceof THREE.Mesh) o.castShadow = o.receiveShadow = true;
     });
+    forge.scale.setScalar(1.45);
     forge.position.set(wx(900), gy(900, 1830), wz(1830));
     forge.rotation.y = -0.5;
     this.scene.add(forge);
+    this.registerObjectFade(forge, 900, 1830, 85);
     const forgeGlow = new THREE.Sprite(
       new THREE.SpriteMaterial({ map: glowTex, transparent: true, opacity: 0.7, depthWrite: false, blending: THREE.AdditiveBlending }),
     );
-    forgeGlow.position.set(wx(900), gy(900, 1830) + 1.6, wz(1830));
-    forgeGlow.scale.setScalar(3.4);
+    forgeGlow.position.set(wx(900), gy(900, 1830) + 2.3, wz(1830));
+    forgeGlow.scale.setScalar(4.6);
     this.scene.add(forgeGlow);
-    this.glowSprites.push({ sprite: forgeGlow, phase: 3, base: 3.4 });
+    this.glowSprites.push({ sprite: forgeGlow, phase: 3, base: 4.6 });
 
     this.buildEnterableHouses();
     await this.yieldToBrowser();
@@ -2572,7 +2819,7 @@ export class Renderer3D {
     // criptas e props por bioma), instanciada por bloco com culling igual
     // ao resto do cenário; perfil leve mantém as silhuetas sem os detalhes.
     await this.yieldToBrowser();
-    await buildGothicStructures(this.scene, {
+    const gothic = await buildGothicStructures(this.scene, {
       quality: this.quality,
       registerChunk: (objects, cx, cz) => {
         let radius = 30;
@@ -2592,6 +2839,9 @@ export class Renderer3D {
       },
       yieldControl: () => this.yieldToBrowser(),
     });
+    for (const entry of gothic.fades) {
+      this.occludables.push({ x: entry.x, y: entry.y, r: entry.r, fade: 1, slots: entry.slots, mats: [] });
+    }
   }
 
   // Casas ENTRÁVEIS: interior de verdade (piso de madeira, mesa, cama,
@@ -2613,8 +2863,8 @@ export class Renderer3D {
       const theme = themes[house.theme];
       const W = house.w * S;
       const D = house.h * S;
-      const wallH = 2.55;
-      const rise = 1.35;
+      const wallH = 3.65;
+      const rise = 2.05;
       const t = 0.45;
       const group = new THREE.Group();
       group.position.set(wx(house.x), gy(house.x, house.y), wz(house.y));
@@ -2674,11 +2924,11 @@ export class Renderer3D {
       box(plaster, W, wallH, t, 0, wallH / 2, -D / 2 + t / 2);
       box(plaster, t, wallH, D - t * 2, -W / 2 + t / 2, wallH / 2, 0);
       box(plaster, t, wallH, D - t * 2, W / 2 - t / 2, wallH / 2, 0);
-      const gap = 78 * S;
+      const gap = 112 * S;
       const segW = (W - gap) / 2;
       const frontL = box(frontMat, segW, wallH, t, -(gap / 2 + segW / 2), wallH / 2, D / 2 - t / 2);
       const frontR = box(frontMat, segW, wallH, t, gap / 2 + segW / 2, wallH / 2, D / 2 - t / 2);
-      const lintel = box(frontMat, gap, wallH - 2.02, t, 0, 2.02 + (wallH - 2.02) / 2, D / 2 - t / 2);
+      const lintel = box(frontMat, gap, wallH - 2.95, t, 0, 2.95 + (wallH - 2.95) / 2, D / 2 - t / 2);
       frontL.renderOrder = frontR.renderOrder = lintel.renderOrder = 3;
       // Vigas de madeira (enxaimel): cantos, topo e diagonais da frente.
       for (const sx of [-1, 1]) {
@@ -2724,18 +2974,18 @@ export class Renderer3D {
       box(stone, 0.72, 0.16, 0.72, W * 0.28, wallH + rise * 0.62 + 0.86, -D * 0.18);
       // Janelas acesas da frente (fade junto) e da lateral.
       for (const sx of [-1, 1]) {
-        const win = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.85), windowMat);
-        win.position.set(sx * (gap / 2 + segW / 2), 1.58, D / 2 + 0.02);
+        const win = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 1.25), windowMat);
+        win.position.set(sx * (gap / 2 + segW / 2), 2.3, D / 2 + 0.02);
         win.renderOrder = 3;
         group.add(win);
-        const frame = box(frontTimber, 0.74, 0.1, 0.08, sx * (gap / 2 + segW / 2), 2.05, D / 2 + 0.02);
+        const frame = box(frontTimber, 1.05, 0.13, 0.08, sx * (gap / 2 + segW / 2), 2.98, D / 2 + 0.02);
         frame.renderOrder = 3;
-        const sill = box(frontTimber, 0.74, 0.1, 0.12, sx * (gap / 2 + segW / 2), 1.11, D / 2 + 0.03);
+        const sill = box(frontTimber, 1.05, 0.13, 0.12, sx * (gap / 2 + segW / 2), 1.62, D / 2 + 0.03);
         sill.renderOrder = 3;
       }
-      const sideWin = new THREE.Mesh(new THREE.PlaneGeometry(0.58, 0.8), windowMat);
+      const sideWin = new THREE.Mesh(new THREE.PlaneGeometry(0.85, 1.18), windowMat);
       sideWin.rotation.y = -Math.PI / 2;
-      sideWin.position.set(-W / 2 - 0.02, 1.58, -D * 0.1);
+      sideWin.position.set(-W / 2 - 0.02, 2.3, -D * 0.1);
       group.add(sideWin);
       // Porta aberta, degrau, toldo e lampião da entrada.
       const hinge = new THREE.Group();
@@ -2744,23 +2994,23 @@ export class Renderer3D {
       const doorMat = timber.clone();
       doorMat.transparent = true;
       fadeMats.push({ mat: doorMat, base: 1 });
-      const doorPanel = box(doorMat, gap - 0.12, 1.98, 0.09, (gap - 0.12) / 2, 1.0, 0, hinge);
+      const doorPanel = box(doorMat, gap - 0.12, 2.9, 0.11, (gap - 0.12) / 2, 1.45, 0, hinge);
       doorPanel.renderOrder = 3;
-      box(frontTimber, gap - 0.2, 0.14, 0.12, (gap - 0.12) / 2, 1.62, 0.03, hinge);
-      box(frontTimber, gap - 0.2, 0.14, 0.12, (gap - 0.12) / 2, 0.42, 0.03, hinge);
+      box(frontTimber, gap - 0.2, 0.17, 0.12, (gap - 0.12) / 2, 2.35, 0.03, hinge);
+      box(frontTimber, gap - 0.2, 0.17, 0.12, (gap - 0.12) / 2, 0.6, 0.03, hinge);
       const knob = new THREE.Mesh(
         new THREE.SphereGeometry(0.055, 10, 8),
         new THREE.MeshStandardMaterial({ color: 0xc9a227, metalness: 0.8, roughness: 0.35 }),
       );
-      knob.position.set(gap - 0.3, 1.02, 0.09);
+      knob.position.set(gap - 0.3, 1.45, 0.09);
       hinge.add(knob);
       group.add(hinge);
       box(stone, gap + 0.5, 0.16, 0.75, 0, 0.05, D / 2 + 0.36);
-      const awning = box(roofMat, gap + 0.7, 0.09, 1.05, 0, 2.28, D / 2 + 0.42);
+      const awning = box(roofMat, gap + 1.0, 0.11, 1.45, 0, 3.3, D / 2 + 0.58);
       awning.rotation.x = 0.42;
       awning.renderOrder = 3;
       const entryLantern = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), lanternMat);
-      entryLantern.position.set(gap / 2 + 0.34, 2.12, D / 2 + 0.24);
+      entryLantern.position.set(gap / 2 + 0.45, 3.05, D / 2 + 0.3);
       group.add(entryLantern);
       // ---- Interior mobiliado (posições espelham a colisão do mundo) ----
       // Mesa com bancos, vela e pratos.
@@ -2877,7 +3127,7 @@ export class Renderer3D {
       // Arbustos e vaso florido do lado de fora (casa habitada, não caixa).
       const hedgeMat = new THREE.MeshStandardMaterial({ color: 0x2c442e, roughness: 0.97 });
       for (const sx of [-1, 1]) {
-        const hedge = new THREE.Mesh(new THREE.SphereGeometry(0.72, 14, 10), hedgeMat);
+        const hedge = new THREE.Mesh(new THREE.SphereGeometry(1.0, 14, 10), hedgeMat);
         hedge.scale.set(1.15, 0.62, 0.9);
         hedge.position.set(sx * (W / 2 - 0.35), 0.4, D / 2 + 0.55);
         hedge.castShadow = this.quality > 0;
@@ -2907,6 +3157,27 @@ export class Renderer3D {
       contact.position.set(W * 0.3, 0.03, D * 0.28);
       contact.renderOrder = 1;
       group.add(contact);
+      // Todos os materiais da casa entram no fade: parede/teto/móvel
+      // nenhum tampa o Kael, dentro ou fora dela.
+      {
+        const seen = new Map<string, THREE.MeshStandardMaterial>();
+        for (const fade of fadeMats) seen.set(fade.mat.uuid, fade.mat);
+        group.traverse((o) => {
+          if (!(o instanceof THREE.Mesh)) return;
+          const mats = Array.isArray(o.material) ? o.material : [o.material];
+          const cloned = mats.map((mat) => {
+            let clone = seen.get(mat.uuid);
+            if (!clone) {
+              clone = mat.clone() as THREE.MeshStandardMaterial;
+              clone.transparent = true;
+              seen.set(mat.uuid, clone);
+              fadeMats.push({ mat: clone, base: clone.opacity });
+            }
+            return clone;
+          });
+          o.material = Array.isArray(o.material) ? cloned : cloned[0]!;
+        });
+      }
       this.scene.add(group);
       this.enterable.push({ house, group, fadeMats, opacity: 1, fireMat, lanternMat });
     }
@@ -2968,7 +3239,7 @@ export class Renderer3D {
         : biome === "catedral" ? 0x74798a
         : biome === "cemiterio" ? 0x778681
         : 0x7b7866;
-      const scale = biome === "coroa-boreal" ? 0.42 + rnd() * 0.48 : biome === "ermos-leste" ? 0.35 + rnd() * 0.38 : 0.65 + rnd() * 0.85;
+      const scale = biome === "coroa-boreal" ? 0.6 + rnd() * 0.68 : biome === "ermos-leste" ? 0.5 + rnd() * 0.54 : 0.92 + rnd() * 1.2;
       list.push({ x, y, rot: rnd() * Math.PI * 2, scale, tint: region });
       chunks.set(key, list);
     }
@@ -3069,11 +3340,11 @@ export class Renderer3D {
 
   private async buildActors() {
     this.kael = this.makeRig("kael");
-    this.kael.root.scale.setScalar(1.06);
+    this.kael.root.scale.setScalar(1.24);
     // Sombra de contato própria: no perfil leve (celular) não há sombra do
     // sol, e sem ela o Kael flutua sobre o chão e some no fundo.
     this.kaelShadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.85, 1.85),
+      new THREE.PlaneGeometry(2.2, 2.2),
       new THREE.MeshBasicMaterial({
         map: this.glowTexture("rgba(2,3,7,0.8)", "rgba(2,3,7,0)"),
         transparent: true, depthWrite: false,
@@ -3085,7 +3356,7 @@ export class Renderer3D {
     this.scene.add(this.kaelShadow);
     await this.yieldToBrowser();
     this.marta = this.makeRig("marta");
-    this.marta.root.scale.setScalar(0.99);
+    this.marta.root.scale.setScalar(1.16);
     this.marta.root.position.set(wx(NPCS.marta.x), gy(NPCS.marta.x, NPCS.marta.y), wz(NPCS.marta.y));
     this.marta.root.rotation.y = Math.PI * 0.85;
     // Lampião da Marta aceso.
@@ -3101,6 +3372,7 @@ export class Renderer3D {
     this.glowSprites.push({ sprite: lanternGlow, phase: 1.3, base: 1.7 });
 
     this.trader = this.makeRig("ivar");
+    this.trader.root.scale.setScalar(1.16);
     this.trader.root.position.set(wx(NPCS.mercador.x), gy(NPCS.mercador.x, NPCS.mercador.y), wz(NPCS.mercador.y));
     this.trader.root.rotation.y = -Math.PI * 0.35;
     const traderGlow = new THREE.Sprite(new THREE.SpriteMaterial({
@@ -3113,6 +3385,7 @@ export class Renderer3D {
     this.glowSprites.push({ sprite: traderGlow, phase: 2.1, base: 2.4 });
 
     this.prisioneiro = this.makeRig("prisioneiro");
+    this.prisioneiro.root.scale.setScalar(1.14);
     this.prisioneiro.root.position.set(wx(NPCS.prisioneiro.x), gy(NPCS.prisioneiro.x, NPCS.prisioneiro.y), wz(NPCS.prisioneiro.y));
     this.prisioneiro.root.rotation.y = Math.PI;
     // Jaula de ferro angular ao redor do prisioneiro.
@@ -3120,38 +3393,40 @@ export class Renderer3D {
     const iron = new THREE.MeshStandardMaterial({ color: 0x23262e, roughness: 0.45, metalness: 0.85, flatShading: true });
     for (let i = 0; i < 16; i++) {
       const a = (i / 16) * Math.PI * 2;
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.07, 2.5, 0.07), iron);
-      bar.position.set(Math.cos(a) * 1.05, 1.25, Math.sin(a) * 1.05);
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.09, 3.3, 0.09), iron);
+      bar.position.set(Math.cos(a) * 1.4, 1.65, Math.sin(a) * 1.4);
       bar.rotation.y = -a;
       bar.castShadow = true;
       cage.add(bar);
     }
-    for (const y of [0.25, 1.35, 2.45]) {
+    for (const y of [0.3, 1.8, 3.25]) {
       for (let i = 0; i < 8; i++) {
         const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
-        const seg = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.08, 0.08), iron);
-        seg.position.set(Math.cos(a) * 0.98, y, Math.sin(a) * 0.98);
+        const seg = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.1, 0.1), iron);
+        seg.position.set(Math.cos(a) * 1.3, y, Math.sin(a) * 1.3);
         seg.rotation.y = -a + Math.PI / 2;
         cage.add(seg);
       }
     }
-    const roof = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 1.3, 0.72, 8), iron);
-    roof.position.y = 2.85;
+    const roof = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 1.75, 0.95, 8), iron);
+    roof.position.y = 3.8;
     roof.rotation.y = Math.PI / 8;
     cage.add(roof);
     cage.position.set(wx(NPCS.prisioneiro.x), gy(NPCS.prisioneiro.x, NPCS.prisioneiro.y), wz(NPCS.prisioneiro.y));
+    this.registerObjectFade(cage, NPCS.prisioneiro.x, NPCS.prisioneiro.y, 70, 0.75);
     this.cage = cage;
     this.scene.add(cage);
 
     // Baús de loot.
     const glowTex = this.glowTexture("rgba(255,215,120,0.9)", "rgba(255,180,60,0)");
     for (const chest of CHESTS) {
-      const group = this.cloneAt("bau", chest.x, chest.y, (chest.x % 7) * 0.4, 1.05);
+      const group = this.cloneAt("bau", chest.x, chest.y, (chest.x % 7) * 0.4, 1.45);
+      this.registerObjectFade(group, chest.x, chest.y, 58, 0.7);
       const glow = new THREE.Sprite(
         new THREE.SpriteMaterial({ map: glowTex, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending }),
       );
-      glow.position.set(wx(chest.x), gy(chest.x, chest.y) + 0.9, wz(chest.y));
-      glow.scale.setScalar(2.2);
+      glow.position.set(wx(chest.x), gy(chest.x, chest.y) + 1.25, wz(chest.y));
+      glow.scale.setScalar(3.0);
       this.scene.add(glow);
       this.chests.set(chest.id, { group, glow, openT: 0 });
     }
@@ -3170,7 +3445,8 @@ export class Renderer3D {
     );
     keyGlow.scale.setScalar(2.4);
     key.add(keyGlow);
-    key.position.set(wx(KEY_POS.x), gy(KEY_POS.x, KEY_POS.y) + 1.25, wz(KEY_POS.y));
+    key.scale.setScalar(1.45);
+    key.position.set(wx(KEY_POS.x), gy(KEY_POS.x, KEY_POS.y) + 1.7, wz(KEY_POS.y));
     this.keyGroup = key;
     this.scene.add(key);
 
@@ -3682,7 +3958,13 @@ export class Renderer3D {
         const isInside = inside?.id === house.id;
         const near = Math.abs(game.px - house.x) < house.w / 2 + 58
           && Math.abs(game.py - house.y) < house.h / 2 + 58;
-        const target = isInside ? 0.13 : near ? 0.42 : 1;
+        const camWorldX = this.camera.position.x / S + WORLD_W / 2;
+        const camWorldY = this.camera.position.z / S + WORLD_H / 2;
+        const occluding = treeOcclusionFade(
+          camWorldX, camWorldY, game.px, game.py, house.x, house.y,
+          Math.max(house.w, house.h) * 0.62,
+        );
+        const target = isInside ? 0.13 : near ? Math.min(0.42, occluding) : occluding;
         entry.opacity = lerp(entry.opacity, target, Math.min(1, dt * 5.5));
         if (Math.abs(entry.opacity - target) < 0.004) entry.opacity = target;
         for (const fade of entry.fadeMats) {
@@ -3969,7 +4251,7 @@ export class Renderer3D {
           phase: i * 1.7,
           style: "guard",
         });
-        figure.root.scale.setScalar(state.guard ? 1.07 : 0.97 + (i % 3) * 0.03);
+        figure.root.scale.setScalar(state.guard ? 1.26 : 1.14 + (i % 3) * 0.035);
       });
     }
 
@@ -4475,8 +4757,8 @@ export class Renderer3D {
     const orbitDist = this.orbit.dist * (portrait ? 1.08 : 1) * lerp(1, 0.62, this.camInterior)
       + (bossNear ? 0.7 : 0);
     const camDist = Math.cos(this.orbit.pitch) * orbitDist;
-    const camH = 1.3 + Math.sin(this.orbit.pitch) * orbitDist;
-    const desired = this.camDesired.set(px, playerGround + 1.3, pz);
+    const camH = 1.55 + Math.sin(this.orbit.pitch) * orbitDist;
+    const desired = this.camDesired.set(px, playerGround + 1.55, pz);
     if (!this.camInit || this.camTarget.distanceTo(desired) > 12) {
       // Teleporte (adaga/respawn): só o alvo salta; o ângulo continua do jogador.
       this.camTarget.copy(desired);
@@ -4502,27 +4784,29 @@ export class Renderer3D {
       this.camOccluderTimer = 0.25;
       this.camOccluderAt = { x: game.px, y: game.py };
       const heights: Record<string, number> = {
-        house: 6.2, wall: 5.2, mausoleum: 7.5, forge: 5.4, structure: 10,
-        statue: 4.6, pillar: 5.2, tree: 6.4, cage: 3.6, altar: 2.7,
-        tomb: 1.7, rock: 2.0,
+        house: 8.6, wall: 7.0, mausoleum: 10, forge: 7.4, structure: 13,
+        statue: 6.2, pillar: 9.5, cage: 4.8, altar: 3.6,
+        tomb: 2.3, rock: 2.7,
       };
-      this.camOccluders = obstaclesNear(game.px, game.py, 560)
-        .filter((o) => (heights[o.kind] ?? 0) > 1.9 && o.label !== "casa-entravel")
+      // Árvore NÃO desvia a câmera (era isso que bagunçava a vista na
+      // floresta): copa gigante resolve com fade anti-oclusão abaixo.
+      this.camOccluders = obstaclesNear(game.px, game.py, 700)
+        .filter((o) => o.kind !== "tree" && (heights[o.kind] ?? 0) > 1.9 && o.label !== "casa-entravel")
         .map((o) => ({
           x: wx(o.x), z: wz(o.y),
-          r: Math.hypot(o.w ?? o.r * 2, o.h ?? o.r * 2) * S * 0.5 * (o.kind === "tree" ? 0.62 : 0.94),
+          r: Math.hypot(o.w ?? o.r * 2, o.h ?? o.r * 2) * S * 0.5 * 0.94,
           h: gy(o.x, o.y) + (heights[o.kind] as number),
         }));
       // Bancas/poço da praça são só visuais (sem colisão), mas tampam a
       // câmera igual: entram como oclusores.
-      for (const [ox, oy, orad, oh] of [[285, 2020, 2.2, 3.2], [1025, 2020, 2.2, 3.2], [465, 1925, 1.5, 2.6]] as const) {
+      for (const [ox, oy, orad, oh] of [[360, 1980, 2.6, 3.8], [1025, 2020, 2.6, 3.8], [465, 1925, 1.8, 3.1]] as const) {
         if (Math.hypot(ox - game.px, oy - game.py) < 560) {
           this.camOccluders.push({ x: wx(ox), z: wz(oy), r: orad, h: gy(ox, oy) + oh });
         }
       }
       for (const torch of TORCHES) {
-        if (Math.hypot(torch.x - game.px, torch.y - game.py) < 560) {
-          this.camOccluders.push({ x: wx(torch.x), z: wz(torch.y), r: 0.42, h: gy(torch.x, torch.y) + 3.6 });
+        if (Math.hypot(torch.x - game.px, torch.y - game.py) < 700) {
+          this.camOccluders.push({ x: wx(torch.x), z: wz(torch.y), r: 0.55, h: gy(torch.x, torch.y) + 4.8 });
         }
       }
     }
@@ -4537,7 +4821,7 @@ export class Renderer3D {
         if (tt < 0.03 || tt > 0.96) continue;
         const qx = cx + dx * tt - o.x, qz = cz + dz * tt - o.z;
         if (qx * qx + qz * qz >= o.r * o.r) continue;
-        for (const heroY of [playerGround + 1.62, playerGround + 0.95, playerGround + 0.25]) {
+        for (const heroY of [playerGround + 2.0, playerGround + 1.15, playerGround + 0.3]) {
           const rayY = cy + (heroY - cy) * tt;
           if (rayY < o.h) blocked++;
         }
@@ -4577,7 +4861,7 @@ export class Renderer3D {
     const lookAhead = view.dashTimer > 0 ? 2.6 : portrait ? 1.4 : 1.7;
     this.camera.lookAt(
       this.camTarget.x + fwdX * lookAhead + rightX * 0.16,
-      playerGround + 1.34,
+      playerGround + 1.6,
       this.camTarget.z + fwdZ * lookAhead + rightZ * 0.16,
     );
     const baseFov = portrait ? 60 : 55;
@@ -4585,6 +4869,59 @@ export class Renderer3D {
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = lerp(this.camera.fov, targetFov, Math.min(1, dt * 9));
       this.camera.updateProjectionMatrix();
+    }
+
+    // Fade anti-oclusão total: árvore, casa, muro, torre, banca, toldo,
+    // placa ou poste entre a câmera e o Kael fica translúcido até a
+    // vista liberar — o personagem está sempre visível.
+    {
+      const camWorldX = this.camera.position.x / S + WORLD_W / 2;
+      const camWorldY = this.camera.position.z / S + WORLD_H / 2;
+      const fadeK = Math.min(1, dt * 7);
+      const dirtyAttrs = new Set<THREE.InstancedBufferAttribute>();
+      for (const entry of this.occludables) {
+        if (Math.abs(entry.x - game.px) > 900 || Math.abs(entry.y - game.py) > 900) {
+          if (entry.fade !== 1) {
+            entry.fade = 1;
+            for (const slot of entry.slots) { slot.attr.setX(slot.index, 1); dirtyAttrs.add(slot.attr); }
+            for (const m of entry.mats) m.mat.opacity = m.base;
+          }
+          continue;
+        }
+        const target = treeOcclusionFade(camWorldX, camWorldY, game.px, game.py, entry.x, entry.y, entry.r);
+        const next = entry.fade + (target - entry.fade) * fadeK;
+        if (Math.abs(next - entry.fade) < 0.001) continue;
+        entry.fade = Math.abs(target - next) < 0.01 ? target : next;
+        for (const slot of entry.slots) {
+          slot.attr.setX(slot.index, 1 - (1 - entry.fade) * slot.strength);
+          dirtyAttrs.add(slot.attr);
+        }
+        for (const m of entry.mats) {
+          m.mat.opacity = m.base * (1 - (1 - entry.fade) * m.strength);
+        }
+      }
+      for (const tree of this.treeFades) {
+        if (Math.abs(tree.x - game.px) > 850 || Math.abs(tree.y - game.py) > 850) {
+          if (tree.fade !== 1) {
+            tree.fade = 1;
+            for (const slot of tree.slots) {
+              slot.attr.setX(slot.index, 1);
+              dirtyAttrs.add(slot.attr);
+            }
+          }
+          continue;
+        }
+        const target = treeOcclusionFade(camWorldX, camWorldY, game.px, game.py, tree.x, tree.y, tree.canopyR);
+        const next = tree.fade + (target - tree.fade) * fadeK;
+        if (Math.abs(next - tree.fade) < 0.004 && Math.abs(target - tree.fade) >= 0.004) continue;
+        if (Math.abs(next - tree.fade) < 0.001) continue;
+        tree.fade = Math.abs(target - next) < 0.01 ? target : next;
+        for (const slot of tree.slots) {
+          slot.attr.setX(slot.index, 1 - (1 - tree.fade) * slot.strength);
+          dirtyAttrs.add(slot.attr);
+        }
+      }
+      for (const attr of dirtyAttrs) attr.needsUpdate = true;
     }
 
     if (this.composer && this.quality === 2) this.composer.render();
