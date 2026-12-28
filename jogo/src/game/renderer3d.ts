@@ -413,7 +413,7 @@ export class Renderer3D {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.info.autoReset = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.16;
+    this.renderer.toneMappingExposure = 1.28;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 400);
     // Bloom discreto nos realces emissivos: runas, eclipse, tochas e efeitos.
@@ -443,8 +443,8 @@ export class Renderer3D {
       this.composer.addPass(new OutputPass());
     }
     // Névoa leve do fim de tarde: profundidade no horizonte sem lavar a imagem.
-    this.scene.fog = new THREE.FogExp2(0x241d31, 0.002);
-    this.scene.background = new THREE.Color(0x1a1526);
+    this.scene.fog = new THREE.FogExp2(0x30363a, 0.00125);
+    this.scene.background = new THREE.Color(0x28333a);
 
     // Em aparelhos no perfil mínimo, evita o custo do mapa de ambiente.
     // Nos demais, gera o mapa PBR e libera o gerador temporário.
@@ -478,9 +478,9 @@ export class Renderer3D {
       pmrem.dispose();
     }
 
-    const hemi = new THREE.HemisphereLight(0x9db4e8, 0x3a2a1c, 0.78);
+    const hemi = new THREE.HemisphereLight(0xb9d8df, 0x51402d, 1.05);
     this.scene.add(hemi);
-    this.sun = new THREE.DirectionalLight(0xffb066, 3.6);
+    this.sun = new THREE.DirectionalLight(0xffca7a, 2.65);
     this.sunShadowQuality();
     const sc = this.sun.shadow.camera;
     sc.left = -34; sc.right = 34; sc.top = 34; sc.bottom = -34;
@@ -492,7 +492,7 @@ export class Renderer3D {
     this.playerFill = new THREE.PointLight(0xa8aef2, 2.0, 6.4, 2);
     this.scene.add(this.playerFill);
     // Preenchimento frio violeta do eclipse, sem sombra.
-    const fill = new THREE.DirectionalLight(0x9b83ef, 0.38);
+    const fill = new THREE.DirectionalLight(0x9fb7bd, 0.24);
     fill.position.set(30, 40, 20);
     this.scene.add(fill);
     for (let i = 0; i < 3; i++) {
