@@ -766,12 +766,12 @@ export class Game {
     let y = isPlayer ? this.py : (body.y ?? 0);
     x = clamp(x, 60, WORLD_W - 60);
     y = clamp(y, 60, WORLD_H - 60);
-    const solids: { x: number; y: number; r: number; w?: number; h?: number }[] = obstaclesNear(x, y, 420);
+    const solids: { x: number; y: number; r: number; w?: number; h?: number }[] = obstaclesNear(x, y, 240);
     if (!this.save.gateOpen) solids.push({ x: GATE.x, y: GATE.y, r: 90, w: GATE.w, h: GATE.h });
     for (const o of solids) {
-      const halfW = o.w ? o.w / 2 : o.r;
-      const halfH = o.h ? o.h / 2 : o.r;
-      if (Math.abs(o.x - x) > 420 + halfW || Math.abs(o.y - y) > 420 + halfH) continue;
+      // Rejeição pela caixa do obstáculo (muros longos colidem longe do centro).
+      if (Math.abs(o.x - x) > (o.w ? o.w / 2 : o.r) + radius + 8) continue;
+      if (Math.abs(o.y - y) > (o.h ? o.h / 2 : o.r) + radius + 8) continue;
       if (o.w && o.h) {
         const cx = clamp(x, o.x - o.w / 2, o.x + o.w / 2);
         const cy = clamp(y, o.y - o.h / 2, o.y + o.h / 2);
@@ -918,6 +918,8 @@ export class Game {
     const mobGrid = new Map<string, Enemy[]>();
     for (const mob of this.enemies) {
       if (mob.state === "dead" || mob.state === "dormant") continue;
+      // Separação só importa perto do jogador; longe nem entra na grade.
+      if (Math.abs(mob.x - this.px) > 1150 || Math.abs(mob.y - this.py) > 1150) continue;
       const key = Math.floor(mob.x / mobCell) + "," + Math.floor(mob.y / mobCell);
       const bucket = mobGrid.get(key) ?? [];
       bucket.push(mob);
@@ -951,6 +953,32 @@ export class Game {
             this.onEvent({ type: "boss-intro" });
           }
         }
+        continue;
+      }
+
+      // Longe do jogador, patrulha/retorno sem colisão nem separação:
+      // eram 71 inimigos colidindo a cada quadro no mundo inteiro.
+      if (dPlayer > 1050 && (e.state === "idle" || e.state === "return")) {
+        if (e.state === "return") {
+          e.angle = Math.atan2(e.homeY - e.y, e.homeX - e.x);
+          e.x += Math.cos(e.angle) * e.speed * 0.8 * dt;
+          e.y += Math.sin(e.angle) * e.speed * 0.8 * dt;
+          if (dist(e.x, e.y, e.homeX, e.homeY) < 30) e.state = "idle";
+        } else {
+          e.timer -= dt;
+          if (e.timer <= 0) {
+            e.timer = 2 + this.random() * 3;
+            e.angle = this.random() * Math.PI * 2;
+          }
+          const homeDistance = dist(e.x, e.y, e.homeX, e.homeY);
+          if (homeDistance > 125) e.angle = Math.atan2(e.homeY - e.y, e.homeX - e.x);
+          const patrolSpeed = homeDistance > 125 ? 38 : 22;
+          e.x += Math.cos(e.angle) * patrolSpeed * dt;
+          e.y += Math.sin(e.angle) * patrolSpeed * dt;
+        }
+        e.walkPhase += dt * 4;
+        e.x = clamp(e.x, 40, WORLD_W - 40);
+        e.y = clamp(e.y, 40, WORLD_H - 40);
         continue;
       }
 
