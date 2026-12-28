@@ -426,6 +426,72 @@ export class Renderer3D {
     material.needsUpdate = true;
   }
 
+  /**
+   * Detalhe fino do chão em espaço de mundo, direto no shader do material:
+   * o atlas do mundo inteiro é borrado de perto, então camadas de ruído
+   * (manchas, grão e cascalho) devolvem textura sem textura nova na memória
+   * e sem passe extra — custo de poucos hashes por pixel, também no perfil
+   * leve (com uma oitava a menos). O grão fino some com a distância para
+   * não cintilar no horizonte.
+   */
+  private applyGroundDetail(material: THREE.MeshStandardMaterial) {
+    const fineOctave = this.quality > 0
+      ? "float valdrisFine = valdrisGroundNoise(valdrisP * 6.5);"
+      : "float valdrisFine = 0.5;";
+    const speckle = this.quality > 0
+      ? `float valdrisCell = valdrisGroundHash(floor(valdrisP * 16.0));
+         float valdrisPebble = smoothstep(0.90, 0.97, valdrisCell) * 0.16
+           - smoothstep(0.03, 0.0, valdrisCell) * 0.12;`
+      : "float valdrisPebble = 0.0;";
+    material.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader.replace(
+        "#include <common>",
+        "#include <common>\nvarying vec3 vValdrisGroundPos;",
+      );
+      shader.vertexShader = shader.vertexShader.replace(
+        "#include <project_vertex>",
+        `#include <project_vertex>
+         vValdrisGroundPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+      );
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <common>",
+        `#include <common>
+         varying vec3 vValdrisGroundPos;
+         float valdrisGroundHash(vec2 p) {
+           return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+         }
+         float valdrisGroundNoise(vec2 p) {
+           vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+           return mix(mix(valdrisGroundHash(i), valdrisGroundHash(i + vec2(1, 0)), f.x),
+                      mix(valdrisGroundHash(i + vec2(0, 1)), valdrisGroundHash(i + vec2(1, 1)), f.x), f.y);
+         }`,
+      );
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>
+         vec2 valdrisP = vValdrisGroundPos.xz;
+         float valdrisDist = length(vValdrisGroundPos - cameraPosition);
+         float valdrisFade = clamp(exp(-valdrisDist * 0.028), 0.0, 1.0);
+         float valdrisBroad = valdrisGroundNoise(valdrisP * 0.32);
+         float valdrisMid = valdrisGroundNoise(valdrisP * 1.7 + 31.7);
+         ${fineOctave}
+         ${speckle}
+         float valdrisDetail = (valdrisBroad - 0.5) * 0.24
+           + (valdrisMid - 0.5) * (0.10 + 0.12 * valdrisFade)
+           + (valdrisFine - 0.5) * 0.17 * valdrisFade
+           + valdrisPebble * valdrisFade;
+         diffuseColor.rgb *= 1.0 + valdrisDetail;
+         diffuseColor.rgb *= mix(vec3(0.955, 0.985, 1.06), vec3(1.07, 1.005, 0.915), valdrisBroad);`,
+      );
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <roughnessmap_fragment>",
+        `#include <roughnessmap_fragment>
+         roughnessFactor = clamp(roughnessFactor + (valdrisMid - 0.5) * 0.2 + (valdrisFine - 0.5) * 0.1 * valdrisFade, 0.05, 1.0);`,
+      );
+    };
+    material.customProgramCacheKey = () => `valdris-ground-${this.quality > 0 ? "full" : "light"}`;
+  }
+
   async init(onProgress?: (label: string) => void): Promise<void> {
     // Cede a thread entre as etapas pesadas: a tela de carregamento pinta o
     // progresso e o celular não congela num bloco síncrono só.
@@ -770,7 +836,7 @@ export class Renderer3D {
     const bumpTexture = new THREE.CanvasTexture(bumpCanvas);
     for (const texture of [normalTexture, roughnessTexture, bumpTexture]) {
       texture.colorSpace = THREE.NoColorSpace;
-      texture.anisotropy = Math.min(this.quality === 2 ? 8 : 4, this.renderer.capabilities.getMaxAnisotropy());
+      texture.anisotropy = Math.min(this.quality === 2 ? 8 : 6, this.renderer.capabilities.getMaxAnisotropy());
       texture.generateMipmaps = true;
       texture.minFilter = THREE.LinearMipmapLinearFilter;
       texture.magFilter = THREE.LinearFilter;
@@ -1020,18 +1086,20 @@ export class Renderer3D {
     g.restore();
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = Math.min(this.quality === 2 ? 12 : 6, this.renderer.capabilities.getMaxAnisotropy());
+    tex.anisotropy = Math.min(this.quality === 2 ? 12 : 8, this.renderer.capabilities.getMaxAnisotropy());
     tex.generateMipmaps = true;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.magFilter = THREE.LinearFilter;
     const detail = await this.makeGroundDetailMaps(c);
+    const groundMaterial = new THREE.MeshStandardMaterial({
+      map: tex, normalMap: detail.normal, normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: detail.roughness, bumpMap: detail.bump, bumpScale: 0.034,
+      roughness: 0.92, metalness: 0,
+    });
+    this.applyGroundDetail(groundMaterial);
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(WORLD_W * S, WORLD_H * S),
-      new THREE.MeshStandardMaterial({
-        map: tex, normalMap: detail.normal, normalScale: new THREE.Vector2(0.72, 0.72),
-        roughnessMap: detail.roughness, bumpMap: detail.bump, bumpScale: 0.028,
-        roughness: 0.92, metalness: 0,
-      }),
+      groundMaterial,
     );
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;

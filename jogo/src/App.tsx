@@ -913,17 +913,16 @@ export function App() {
                   <canvas ref={minimapRef} width={220} height={160} className="minimap" aria-label="Minimapa completo de Valdris" />
                   <p className="hud-region">{snap?.region ?? "Valdris"}</p>
                 </div>
+                {/* missão resumida, logo abaixo do minimapa */}
+                {objective && objective.stage !== "vitoria" && (
+                  <div className="hud-objective hud-objective-compact">
+                    <span className="hud-objective-kicker">MISSÃO</span>
+                    <p className="hud-objective-title">{objective.title}</p>
+                    {objective.hint && <p className="hud-objective-hint">{objective.hint}</p>}
+                  </div>
+                )}
               </section>
             </div>
-
-            {/* objetivo principal */}
-            {objective && objective.stage !== "vitoria" && (
-              <div className="hud-objective mx-auto mt-2 w-fit max-w-[min(560px,78vw)]">
-                <span className="hud-objective-kicker">JORNADA ATUAL</span>
-                <p className="font-title text-sm font-bold text-[#f3d97b]">{objective.title}</p>
-                {objective.hint && <p className="text-xs text-[#d6d0c3]">{objective.hint}</p>}
-              </div>
-            )}
 
             {/* encontro de chefe */}
             {snap?.bossHp !== null && snap?.bossHp !== undefined && (

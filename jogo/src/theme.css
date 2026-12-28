@@ -456,3 +456,61 @@ button:focus-visible { outline: 2px solid #f3d97b; outline-offset: 3px; }
   .hud-objective p { font-size:12px; line-height:1.25; }
   .hud-boss { max-width:88vw; }
 }
+
+/* HUD compacto: painel de vida enxuto e missão resumida sob o minimapa,
+   para o mundo respirar no celular (pedido do Luiz, 2026-12-27). */
+.hud-layout { padding-top:8px; }
+.hud-panel { width:min(318px,46vw); padding:7px 10px 6px; }
+.hud-level { width:34px; height:38px; flex-basis:34px; }
+.hud-level span { font-size:6px; }
+.hud-level strong { font-size:16px; }
+.hud-vitals { gap:2px; }
+.hud-meter { height:6px; }
+.hud-meter-label { font-size:7px; }
+.hud-meter-label strong { font-size:8px; }
+.hud-xp { height:3px; }
+.hud-xp-label { font-size:6px; }
+.hud-xp-label strong { font-size:7px; }
+.hud-resources { gap:9px; margin-top:5px; padding-top:4px; }
+.hud-resources .hud-stat { font-size:10px; }
+.hud-resources .hud-stat small { display:none; }
+.hud-side { min-width:0; gap:5px; }
+.inventory-trigger { min-height:26px; padding:4px 8px; font-size:8px; }
+.hud-map-panel { padding:4px; }
+.game-root .minimap { width:122px; height:87px; }
+.hud-region { max-width:122px; padding-top:3px; font-size:7px; }
+.hud-objective-compact {
+  width:132px; max-width:132px; padding:6px 8px 7px; text-align:left;
+  border-radius:2px 2px 8px 2px;
+}
+.hud-objective-compact .hud-objective-kicker { margin-bottom:2px; font-size:7px; letter-spacing:.22em; }
+.hud-objective-title {
+  font:700 11px/1.3 var(--font-title); color:#f3d97b; text-wrap:balance;
+  display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden;
+}
+.hud-objective-hint {
+  margin-top:2px; font-size:10px; line-height:1.3; color:#cfc9ba;
+  display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;
+}
+.hud-boss { max-width:min(440px,64vw); padding:5px 10px 7px; }
+.hud-boss p { font-size:13px; }
+@media (max-height:540px) and (orientation:landscape) {
+  .hud-layout { padding-top:6px; }
+  .hud-panel { width:min(292px,44vw); padding:6px 9px 5px; }
+  .hud-level { width:30px; height:34px; flex-basis:30px; }
+  .hud-level strong { font-size:14px; }
+  .game-root .minimap { width:104px; height:74px; }
+  .hud-region { max-width:104px; }
+  .hud-objective-compact { width:114px; max-width:114px; padding:5px 7px 6px; }
+  .hud-objective-title { font-size:10px; }
+  .hud-objective-hint { font-size:9px; -webkit-line-clamp:2; }
+  .inventory-trigger { min-height:23px; padding:3px 6px; }
+}
+@media (orientation:portrait) {
+  .hud-panel { width:calc(100vw - 150px); }
+  .game-root .minimap { width:94px; height:67px; }
+  .hud-region { max-width:94px; }
+  .hud-objective-compact { width:104px; max-width:104px; }
+  .hud-objective-title { font-size:10px; }
+  .hud-objective-hint { font-size:9px; }
+}
