@@ -670,6 +670,25 @@ export function runEngineQaSuite(): QaReport {
     return "suporte cura/protege; arma, armadura e poção craftáveis com materiais de mob/baú";
   });
 
+  check("Elite Vampírico: drena vida ao acertar e respeita o limite de HP", () => {
+    const save = newSave(); save.stage = "chave"; save.x = 1700; save.y = 2060;
+    const game = new Game(save, () => undefined);
+    const elite = game.enemies.find((e) => e.kind === "bruto")!;
+    game.enemies = [elite];
+    game.px = 1700; game.py = 2060;
+    elite.x = game.px + 80; elite.y = game.py;
+    elite.homeX = elite.x; elite.homeY = elite.y;
+    elite.state = "chase"; elite.attackCd = 0;
+    elite.elite = true;
+    elite.affixes = ["Vampírico"];
+    elite.hp = Math.round(elite.maxHp * 0.5);
+    const before = elite.hp;
+    for (let i = 0; i < 120; i++) game.update(1 / 60);
+    assert(elite.hp > before, "afixo Vampírico não recuperou vida ao acertar Kael");
+    assert(elite.hp <= elite.maxHp, "dreno ultrapassou a vida máxima do elite");
+    return `elite drenou ${elite.hp - before} HP e respeitou o teto de ${elite.maxHp}`;
+  });
+
   check("Game design: curva por região, segredo próximo, atalhos e fases do chefão", () => {
     for (const r of REGIONS) assert(!!REGION_LEVELS[r.name], `sem nível recomendado: ${r.name}`);
     assert(PATHS.length >= 18, `atalhos ausentes: ${PATHS.length} rotas`);
