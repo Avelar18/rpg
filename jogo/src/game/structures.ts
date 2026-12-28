@@ -112,9 +112,9 @@ function buildMaterials(applySurface: (m: THREE.MeshStandardMaterial) => void, t
       if (family) {
         m.map = load(family[0]!, true);
         m.normalMap = load(family[1]!, false);
-        m.normalScale = new THREE.Vector2(0.55, 0.55);
+        m.normalScale = new THREE.Vector2(0.38, 0.38);
         // A foto é clara; a cor do material tinge para o eclipse.
-        m.color.lerp(new THREE.Color(0xffffff), 0.42);
+        m.color.lerp(new THREE.Color(0xd8dce4), 0.3);
       }
     }
     applySurface(m);

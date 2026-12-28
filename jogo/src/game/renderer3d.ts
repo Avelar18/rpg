@@ -345,7 +345,7 @@ export class Renderer3D {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.info.autoReset = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.18;
+    this.renderer.toneMappingExposure = 1.13;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 400);
     // Bloom discreto nos realces emissivos: runas, eclipse, tochas e efeitos.
@@ -372,8 +372,8 @@ export class Renderer3D {
       this.composer.addPass(this.bloom);
       this.composer.addPass(new OutputPass());
     }
-    this.scene.fog = new THREE.FogExp2(0x252c3a, 0.0036);
-    this.scene.background = new THREE.Color(0x141a28);
+    this.scene.fog = new THREE.FogExp2(0x1d2433, 0.0039);
+    this.scene.background = new THREE.Color(0x0f141f);
 
     // Em aparelhos no perfil mínimo, evita o custo do mapa de ambiente.
     // Nos demais, gera o mapa PBR e libera o gerador temporário.
@@ -384,9 +384,9 @@ export class Renderer3D {
       pmrem.dispose();
     }
 
-    const hemi = new THREE.HemisphereLight(0xc4d2e8, 0x33302a, 1.38);
+    const hemi = new THREE.HemisphereLight(0xb9c8e2, 0x2b2822, 1.2);
     this.scene.add(hemi);
-    this.sun = new THREE.DirectionalLight(0xffdfb4, 2.45);
+    this.sun = new THREE.DirectionalLight(0xffd7a6, 2.75);
     this.sunShadowQuality();
     const sc = this.sun.shadow.camera;
     sc.left = -27; sc.right = 27; sc.top = 27; sc.bottom = -27;
@@ -395,10 +395,10 @@ export class Renderer3D {
     this.sun.shadow.normalBias = 0.03;
     this.scene.add(this.sun, this.sun.target);
     // Recorte frio e discreto no protagonista: separa a silhueta do cenário sem luz chapada.
-    this.playerFill = new THREE.PointLight(0xa8aef2, 1.7, 6.4, 2);
+    this.playerFill = new THREE.PointLight(0xa8aef2, 2.0, 6.4, 2);
     this.scene.add(this.playerFill);
     // Preenchimento frio violeta do eclipse, sem sombra.
-    const fill = new THREE.DirectionalLight(0x9b83ef, 0.38);
+    const fill = new THREE.DirectionalLight(0x9b83ef, 0.3);
     fill.position.set(30, 40, 20);
     this.scene.add(fill);
     for (let i = 0; i < 3; i++) {
@@ -434,6 +434,8 @@ export class Renderer3D {
     if (/pedra_clara|reboco/.test(name)) material.color.offsetHSL(0.015, -0.3, -0.2);
     else if (/telha/.test(name)) material.color.offsetHSL(0.01, -0.42, -0.14);
     else if (/^pedra(_v\d)?$/.test(name)) material.color.offsetHSL(0.015, -0.18, -0.11);
+    else if (/capa|manto/.test(name)) { material.color.offsetHSL(0, -0.42, -0.09); material.color.multiplyScalar(0.82); }
+    else if (/tecido|tunica|túnica|vestido|avental/.test(name)) material.color.offsetHSL(0, -0.16, -0.04);
     const style = /pedra|stone|rocha|rock|reboco|muro|osso|bone/.test(name) ? "stone"
       : /madeira|wood|casca|bark|musgo|moss|corda/.test(name) ? "organic"
       : /ferro|metal|aco|aço|prata|ouro|iron|steel/.test(name) ? "metal"
@@ -657,10 +659,10 @@ export class Renderer3D {
     if (pick[1]) {
       material.normalMap = this.threeTexture(pick[1] as string, false);
       material.normalMap.repeat.set(2, 2);
-      material.normalScale = new THREE.Vector2(0.55, 0.55);
+      material.normalScale = new THREE.Vector2(0.4, 0.4);
     }
     // Textura fotográfica clara demais para o eclipse: tinge para a paleta.
-    material.color.multiply(new THREE.Color(0x8f96a3));
+    material.color.multiply(new THREE.Color(0x7d8492));
     material.userData.valdrisTexApplied = true;
     material.needsUpdate = true;
   }
@@ -1052,10 +1054,10 @@ export class Renderer3D {
             pattern.setTransform(new DOMMatrix().scale(tile / img.naturalWidth, tile / img.naturalHeight));
             g.save();
             g.beginPath(); g.rect(r.x * px, r.y * py, r.w * px, r.h * py); g.clip();
-            g.globalAlpha = r.id === "catedral" ? 0.8 : 0.78;
+            g.globalAlpha = r.id === "catedral" ? 0.74 : 0.68;
             g.fillStyle = pattern;
             g.fillRect(r.x * px, r.y * py, r.w * px, r.h * py);
-            g.globalAlpha = 0.3;
+            g.globalAlpha = 0.4;
             g.fillStyle = r.ground;
             g.fillRect(r.x * px, r.y * py, r.w * px, r.h * py);
             g.restore();
@@ -1207,7 +1209,7 @@ export class Renderer3D {
           g.restore(); g.globalAlpha = 1;
         }
       }
-      g.fillStyle = "rgba(94,35,48,0.78)";
+      g.fillStyle = "rgba(72,29,41,0.82)";
       g.fillRect((DUNGEON.x - 52) * px, (DUNGEON.y - DUNGEON.h / 2 + 60) * py, 104 * px, (DUNGEON.h - 90) * py);
       g.strokeStyle = "rgba(216,190,120,0.5)"; g.lineWidth = 1.4;
       g.strokeRect((DUNGEON.x - 52) * px, (DUNGEON.y - DUNGEON.h / 2 + 60) * py, 104 * px, (DUNGEON.h - 90) * py);
@@ -1245,14 +1247,14 @@ export class Renderer3D {
             g.translate(x, y);
             g.rotate(ang);
             const wdt = 34 * px, hgt = 22 * py;
-            g.fillStyle = "rgba(10,12,17,0.75)";
+            g.fillStyle = "rgba(10,12,17,0.45)";
             g.fillRect(-wdt / 2, -hgt / 2, wdt, hgt);
             const tone = cobbleRnd();
-            g.fillStyle = tone > 0.66 ? "#6b727e" : tone > 0.33 ? "#59606b" : "#4b525d";
+            g.fillStyle = tone > 0.66 ? "#565d68" : tone > 0.33 ? "#4c525c" : "#424852";
             g.beginPath();
             g.ellipse(0, 0, wdt * 0.44, hgt * 0.42, 0, 0, Math.PI * 2);
             g.fill();
-            g.fillStyle = "rgba(232,236,244,0.22)";
+            g.fillStyle = "rgba(232,236,244,0.09)";
             g.beginPath();
             g.ellipse(-wdt * 0.12, -hgt * 0.16, wdt * 0.26, hgt * 0.16, -0.2, 0, Math.PI * 2);
             g.fill();
@@ -1503,8 +1505,8 @@ export class Renderer3D {
       map: this.threeTexture(cobbleDiff),
       normalMap: this.threeTexture(cobbleNor, false),
       roughnessMap: this.threeTexture(cobbleRough, false),
-      normalScale: new THREE.Vector2(0.7, 0.7),
-      color: 0x9aa0ad, roughness: 0.94, metalness: 0,
+      normalScale: new THREE.Vector2(0.4, 0.4),
+      color: 0x7c8492, roughness: 0.94, metalness: 0,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     });
     const positions: number[] = [];
@@ -1525,15 +1527,15 @@ export class Renderer3D {
           const ang = Math.atan2(b.y - a.y, b.x - a.x);
           const nx = -Math.sin(ang) * halfWidth / S;
           const ny = Math.cos(ang) * halfWidth / S;
-          const v0 = travelled / 150;
-          const v1 = (travelled + len / steps) / 150;
+          const v0 = travelled / 215;
+          const v1 = (travelled + len / steps) / 215;
           positions.push(
             wx(p0.x - nx), 0.032, wz(p0.y - ny),
             wx(p0.x + nx), 0.032, wz(p0.y + ny),
             wx(p1.x - nx), 0.032, wz(p1.y - ny),
             wx(p1.x + nx), 0.032, wz(p1.y + ny),
           );
-          uvs.push(0, v0, 1, v0, 0, v1, 1, v1);
+          uvs.push(0, v0, 0.8, v0, 0, v1, 0.8, v1);
           indices.push(vertex, vertex + 2, vertex + 1, vertex + 1, vertex + 2, vertex + 3);
           vertex += 4;
           travelled += len / steps;
@@ -1767,19 +1769,31 @@ export class Renderer3D {
       // cada casa respira no seu lote, sem colar na vizinha.
       const yard = new THREE.InstancedMesh(
         new THREE.CircleGeometry(1, 24),
-        new THREE.MeshStandardMaterial({ color: 0x44543e, roughness: 1 }),
+        new THREE.MeshStandardMaterial({ color: 0x2c3a28, roughness: 1 }),
         houseSpecs.length,
       );
+      const hedgeGeo = new THREE.SphereGeometry(1, 14, 10);
+      {
+        const pos = hedgeGeo.attributes.position as THREE.BufferAttribute;
+        const v = new THREE.Vector3();
+        for (let i = 0; i < pos.count; i++) {
+          v.fromBufferAttribute(pos, i);
+          const n = Math.sin(v.x * 6.3 + v.y * 4.1) * Math.cos(v.z * 5.7 - v.y * 3.4);
+          v.multiplyScalar(1 + n * 0.13);
+          pos.setXYZ(i, v.x, v.y, v.z);
+        }
+        hedgeGeo.computeVertexNormals();
+      }
       const hedge = new THREE.InstancedMesh(
-        new THREE.SphereGeometry(1, 12, 9),
-        new THREE.MeshStandardMaterial({ color: 0x39543c, roughness: 0.95 }),
+        hedgeGeo,
+        new THREE.MeshStandardMaterial({ color: 0x273d2a, roughness: 0.97 }),
         houseSpecs.length * 4,
       );
       const awning = new THREE.InstancedMesh(
         new THREE.BoxGeometry(1.7, 0.09, 0.95),
         new THREE.MeshStandardMaterial({
           map: this.threeTexture(roofDiff), normalMap: this.threeTexture(roofNor, false),
-          color: 0xa8aeb8, roughness: 0.9,
+          color: 0x8b8f96, roughness: 0.9,
         }),
         houseSpecs.length,
       );
@@ -1829,16 +1843,16 @@ export class Renderer3D {
       interface TreePart { geo: string; x: number; y: number; h: number; rx: number; ry: number; rz: number; sx: number; sy: number; sz: number; color: number }
       const parts: TreePart[] = [];
       const canopyByRegion: Record<string, number[]> = {
-        floresta: [0x2f4a34, 0x3a5a3c, 0x46543a],
-        cemiterio: [0x35473e, 0x42544a, 0x2e4038],
-        charco: [0x2e5240, 0x3a6450, 0x46685a],
-        vila: [0x3d5c3a, 0x4a6a42, 0x55663e],
-        planalto: [0x5a5c3c, 0x6a6242, 0x4c5438],
-        "ermos-leste": [0x66583c, 0x75643f, 0x594e36],
-        "costa-cinzas": [0x3c5258, 0x47626a, 0x354a52],
-        "terras-crepusculo": [0x4a3a63, 0x57456e, 0x3f3358],
-        "coroa-boreal": [0x2c4a44, 0x35554e, 0x2a423e],
-        catedral: [0x333d4a, 0x3d4756, 0x2c3542],
+        floresta: [0x223828, 0x2a422a, 0x33442b],
+        cemiterio: [0x2c3d34, 0x36463c, 0x25352d],
+        charco: [0x274636, 0x30543f, 0x3a5a48],
+        vila: [0x2a422a, 0x334c2f, 0x3c4c2e],
+        planalto: [0x4c4e33, 0x595438, 0x40462f],
+        "ermos-leste": [0x584a33, 0x645436, 0x4c4130],
+        "costa-cinzas": [0x32454b, 0x3b5257, 0x2c3f46],
+        "terras-crepusculo": [0x3f3254, 0x493b5c, 0x352b4a],
+        "coroa-boreal": [0x243f39, 0x2b4841, 0x223833],
+        catedral: [0x2b333f, 0x333c49, 0x252d38],
       };
       for (const tree of allTrees) {
         const region = regionAt(tree.x, tree.y).id;
@@ -1848,6 +1862,8 @@ export class Renderer3D {
         const dead = (region === "floresta" && hash < 52) || (region === "cemiterio" && hash < 62) || (region === "catedral" && hash < 70);
         const pine = !dead && (region === "coroa-boreal" ? hash < 78 : hash < 14);
         parts.push({ geo: "trunk", x: tree.x, y: tree.y, h: 0, rx: 0, ry: tree.rotY, rz: (hash % 7 - 3) * 0.012, sx: scale, sy: trunkH, sz: scale, color: dead ? 0x8a7a68 : 0xa08a72 });
+        // AO de contato: assenta a arvore no chao mesmo sem sombra do sol.
+        parts.push({ geo: "shadow", x: tree.x + 16, y: tree.y + 12, h: 0.04, rx: -Math.PI / 2, ry: 0, rz: tree.rotY, sx: 2.5 * scale, sy: 2.1 * scale, sz: 1, color: 0xffffff });
         // Raízes aparentes assentam a árvore no chão.
         for (let r = 0; r < 3; r++) {
           const a = tree.rotY + r * 2.1 + hash * 0.01;
@@ -1882,6 +1898,8 @@ export class Renderer3D {
             [-34, 16, trunkH + 0.62 * scale, 1.18],
             [36, -12, trunkH + 0.72 * scale, 1.24],
             [6, 34, trunkH + 0.5 * scale, 1.02],
+            [-16, -30, trunkH + 0.86 * scale, 0.92],
+            [24, 26, trunkH + 1.28 * scale, 0.84],
           ];
           blobs.forEach(([dx, dy, h, w], i) => {
             parts.push({ geo: "canopy", x: tree.x + dx * scale, y: tree.y + dy * scale, h, rx: 0, ry: tree.rotY + i, rz: 0, sx: w * scale, sy: w * droop * scale, sz: w * scale, color: greens[(hash + i) % greens.length]! });
@@ -1892,19 +1910,59 @@ export class Renderer3D {
       trunkGeo.translate(0, 0.5, 0);
       const branchGeo = new THREE.CylinderGeometry(0.045, 0.115, 1, 9);
       branchGeo.translate(0, 0.5, 0);
-      const canopyGeo = new THREE.SphereGeometry(1, 16, 12);
-      const coneGeo = new THREE.ConeGeometry(1, 1, 16);
+      const canopyGeo = new THREE.SphereGeometry(1, 18, 13);
+      {
+        // Deslocamento organico + gradiente de AO (base escura, topo vivo):
+        // a copa deixa de ser esfera lisa de desenho animado.
+        const pos = canopyGeo.attributes.position as THREE.BufferAttribute;
+        const colors = new Float32Array(pos.count * 3);
+        const v = new THREE.Vector3();
+        for (let i = 0; i < pos.count; i++) {
+          v.fromBufferAttribute(pos, i);
+          const n = Math.sin(v.x * 5.1 + v.y * 3.3) * Math.cos(v.z * 4.7 - v.y * 2.9)
+            + 0.55 * Math.sin(v.x * 9.3 - v.z * 7.1);
+          v.multiplyScalar(1 + n * 0.085);
+          if (v.y < -0.55) v.y = -0.55 - (v.y + 0.55) * 0.45;
+          pos.setXYZ(i, v.x, v.y, v.z);
+          const ao = 0.42 + 0.58 * THREE.MathUtils.smoothstep(v.y, -0.8, 0.95);
+          colors[i * 3] = ao * 0.96; colors[i * 3 + 1] = ao; colors[i * 3 + 2] = ao * 0.9;
+        }
+        canopyGeo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+        canopyGeo.computeVertexNormals();
+      }
+      const coneGeo = new THREE.ConeGeometry(1, 1, 18, 4);
+      {
+        const pos = coneGeo.attributes.position as THREE.BufferAttribute;
+        const colors = new Float32Array(pos.count * 3);
+        const v = new THREE.Vector3();
+        for (let i = 0; i < pos.count; i++) {
+          v.fromBufferAttribute(pos, i);
+          const ang = Math.atan2(v.z, v.x);
+          const droop = 1 + Math.sin(ang * 7 + v.y * 5.0) * 0.07 * (1 - v.y);
+          pos.setXYZ(i, v.x * droop, v.y - Math.abs(Math.sin(ang * 7)) * 0.05 * (1 - v.y), v.z * droop);
+          const ao = 0.5 + 0.5 * THREE.MathUtils.smoothstep(v.y, -0.5, 0.5);
+          colors[i * 3] = ao * 0.96; colors[i * 3 + 1] = ao; colors[i * 3 + 2] = ao * 0.92;
+        }
+        coneGeo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+        coneGeo.computeVertexNormals();
+      }
       coneGeo.translate(0, 0.5, 0);
+      const treeShadowGeo = new THREE.CircleGeometry(1, 22);
+      const treeShadowMat = new THREE.MeshBasicMaterial({
+        map: this.glowTexture("rgba(2,3,7,0.5)", "rgba(2,3,7,0)"),
+        transparent: true, depthWrite: false,
+      });
       const barkMat = new THREE.MeshStandardMaterial({
         map: this.threeTexture(barkDiff), normalMap: this.threeTexture(barkNor, false),
         normalScale: new THREE.Vector2(0.6, 0.6), roughness: 0.96,
       });
-      const leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94 });
+      const leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96, vertexColors: true });
       const geos: Record<string, { geo: THREE.BufferGeometry; mat: THREE.Material }> = {
         trunk: { geo: trunkGeo, mat: barkMat },
         branch: { geo: branchGeo, mat: barkMat },
         canopy: { geo: canopyGeo, mat: leafMat },
         cone: { geo: coneGeo, mat: leafMat },
+        shadow: { geo: treeShadowGeo, mat: treeShadowMat },
       };
       const chunks = new Map<string, TreePart[]>();
       for (const part of parts) {
@@ -1941,8 +1999,9 @@ export class Renderer3D {
           });
           mesh.instanceMatrix.needsUpdate = true;
           if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-          mesh.castShadow = this.quality === 2;
-          mesh.receiveShadow = true;
+          mesh.castShadow = this.quality === 2 && geoId !== "shadow";
+          mesh.receiveShadow = geoId !== "shadow";
+          if (geoId === "shadow") mesh.renderOrder = 1;
           mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, 3.4, cz), radius);
           this.scene.add(mesh);
           objects.push(mesh);
@@ -3189,7 +3248,7 @@ export class Renderer3D {
         figure.root.rotation.y = Math.atan2(Math.cos(state.angle), Math.sin(state.angle));
         figure.guardGear.visible = state.guard;
         figure.satchel.visible = !state.guard;
-        figure.cloakMat.color.setHSL(state.hue / 360, state.guard ? 0.42 : 0.34, state.guard ? 0.3 : 0.32);
+        figure.cloakMat.color.setHSL(state.hue / 360, state.guard ? 0.22 : 0.13, state.guard ? 0.24 : 0.23);
         const swing = state.moving ? Math.sin(state.walkPhase) * 0.62 : Math.sin(t * 1.6 + i * 1.7) * 0.05;
         figure.armL.rotation.x = swing;
         figure.armR.rotation.x = state.alert ? -1.15 + Math.sin(t * 9 + i) * 0.22 : -swing;
@@ -3238,14 +3297,14 @@ export class Renderer3D {
         for (const m of rig.mats) {
           if (e.kind !== "chefao") {
             m.emissive.setHex(tint);
-            m.emissiveIntensity = e.kind === "espectro" ? 0.36 : 0.14;
+            m.emissiveIntensity = e.kind === "espectro" ? 0.3 : 0.1;
             m.userData.baseEmissive = tint;
             m.userData.baseEmissiveI = m.emissiveIntensity;
           }
           if (e.kind === "espectro") { m.transparent = true; m.opacity = 0.8; }
         }
         const accentMat = new THREE.MeshStandardMaterial({
-          color: tint, emissive: tint, emissiveIntensity: 1.25, roughness: 0.32,
+          color: tint, emissive: tint, emissiveIntensity: 1.0, roughness: 0.32,
         });
         const accent = new THREE.Mesh(
           e.kind === "golem" || e.kind === "bruto"
