@@ -46,22 +46,22 @@ type MatId =
 
 function buildMaterials(applySurface: (m: THREE.MeshStandardMaterial) => void) {
   const defs: Record<MatId, { name: string; color: number; roughness: number; metalness?: number; emissive?: number; emissiveIntensity?: number; flat?: boolean }> = {
-    stonePale: { name: "pedra calcaria gasta", color: 0x767a86, roughness: 0.92 },
+    stonePale: { name: "pedra calcaria gasta", color: 0x5f646e, roughness: 0.92 },
     stoneMid: { name: "pedra cinzenta gasta", color: 0x4e515d, roughness: 0.95 },
     stoneDark: { name: "pedra escura gasta", color: 0x30333e, roughness: 0.97 },
     stoneWarm: { name: "pedra quente da vila", color: 0x66553f, roughness: 0.94 },
     mossStone: { name: "pedra com musgo", color: 0x49584c, roughness: 0.98 },
     basalt: { name: "pedra basalto", color: 0x34373f, roughness: 0.9, flat: true },
-    snowStone: { name: "pedra boreal fria", color: 0x7e8b99, roughness: 0.82 },
-    sandStone: { name: "pedra arenito", color: 0x74604a, roughness: 0.96 },
+    snowStone: { name: "pedra boreal fria", color: 0x6d7a88, roughness: 0.82 },
+    sandStone: { name: "pedra arenito", color: 0x655741, roughness: 0.96 },
     twilightStone: { name: "pedra crepuscular", color: 0x544b66, roughness: 0.93 },
     roofSlate: { name: "pedra ardósia do telhado", color: 0x252b3a, roughness: 0.85, metalness: 0.06 },
     timber: { name: "madeira escura gasta", color: 0x36271a, roughness: 0.9 },
     iron: { name: "ferro forjado", color: 0x23262e, roughness: 0.45, metalness: 0.85 },
     bronze: { name: "ferro bronze envelhecido", color: 0x6e5636, roughness: 0.38, metalness: 0.9 },
-    bone: { name: "osso antigo", color: 0xb8ab90, roughness: 0.6 },
-    snow: { name: "neve acumulada", color: 0xc3d2de, roughness: 0.65 },
-    sand: { name: "areia acumulada", color: 0x8a714e, roughness: 1 },
+    bone: { name: "osso antigo", color: 0x9a8c70, roughness: 0.6 },
+    snow: { name: "neve acumulada", color: 0xa9bccb, roughness: 0.65 },
+    sand: { name: "areia acumulada", color: 0x77644a, roughness: 1 },
     ashDrift: { name: "cinza acumulada", color: 0x565b61, roughness: 1 },
     moss: { name: "musgo e hera", color: 0x33452f, roughness: 1, flat: true },
     glassViolet: { name: "vitral violeta", color: 0x2a1650, roughness: 0.25, emissive: 0x7c4dff, emissiveIntensity: 1.55 },
@@ -1364,7 +1364,7 @@ export async function buildGothicStructures(
       // Desgaste: brilho e tom variam por instância (pedra gasta, sem textura).
       if (part.tinted) {
         const v = 0.72 + tintRnd() * 0.3;
-        color.setRGB(v, v * (0.97 + tintRnd() * 0.06), v * (0.94 + tintRnd() * 0.1));
+        color.setRGB(v * 0.98, v * (0.99 + tintRnd() * 0.03), v * (1.0 + tintRnd() * 0.05));
       } else {
         color.setRGB(1, 1, 1);
       }

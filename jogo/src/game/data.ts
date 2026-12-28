@@ -27,7 +27,7 @@ export const OBJECTIVES: Record<Stage, Objective> = {
   "falar-marta": {
     stage: "falar-marta",
     title: "Fale com Marta, a ferreira",
-    hint: "Ela sobreviveu na vila em ruínas, a noroeste da praça.",
+    hint: "Ela sobreviveu na vila, a noroeste da praça. Ivar vende poções na praça.",
     marker: { x: 840, y: 1880 },
   },
   chave: {
@@ -259,6 +259,21 @@ export const VICTORY_PAGES: StoryPage[] = [
     text: "Mas ao tocar o Coração, Kael ouve uma voz que não é a da irmã — é a dele mesmo, sussurrando de dentro da pedra. O Capítulo 2 começa na estrada de volta… (em breve)",
   },
 ];
+
+// Gancho narrativo ao entrar em cada região: liga o lugar à busca pela
+// Liora e aponta a próxima perna da jornada (banner de região no App).
+export const REGION_HOOKS: Record<string, string> = {
+  "Vila em Ruínas": "Marta ainda respira aqui. Ela sabe onde dorme a Chave de Osso.",
+  "Cemitério dos Sem-Nome": "Os mortos sem nome guardam a chave do portão. Um bruto vigia o mausoléu.",
+  "Floresta Morta": "Alguém pede socorro entre as árvores — e a floresta ouve tudo.",
+  "Catedral do Eclipse": "Malachar guarda o Coração de Cinzas. Liora canta no coro dele.",
+  "Charco das Lamentações": "As águas repetem vozes de quem entregou a sombra. Não responda.",
+  "Planalto dos Exilados": "Exilados como Kael deixaram marcas nas pedras: a estrada continua.",
+  "Coroa Boreal": "O frio daqui congela até a cinza. O Eclipse também alcança o norte.",
+  "Ermos do Leste": "Estradas velhas ligam vilas que o Eclipse apagou do mapa.",
+  "Costa das Cinzas": "O mar devolve cinza em vez de espuma. A volta para casa passa por aqui.",
+  "Terras do Crepúsculo": "Nem dia, nem noite: é aqui que as sombras roubadas esperam.",
+};
 
 export const DEFEAT_LINES = [
   "A noite de Valdris não perdoa. Mas Kael já caiu antes — e sempre se levantou.",

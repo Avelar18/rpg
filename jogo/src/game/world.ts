@@ -428,7 +428,7 @@ export const TORCHES: { x: number; y: number }[] = [
   { x: 590, y: 1980 },
   { x: 720, y: 1980 },
   { x: 880, y: 1920 },
-  { x: 650, y: 2220 },
+  { x: 545, y: 2195 }, // fora do eixo do spawn: não tampa o Kael ao nascer
   { x: 1400, y: 1990 },
   { x: 2050, y: 1990 },
   { x: 2780, y: 1960 },
@@ -581,7 +581,9 @@ export const ENEMY_SPAWNS: EnemySpawn[] = [
 export const NPCS = {
   marta: { x: 840, y: 1880, name: "Marta, a ferreira" },
   prisioneiro: { x: 1520, y: 545, name: "Prisioneiro" },
-  mercador: { x: 5400, y: 720, name: "Ivar, o andarilho" },
+  // Ivar acampa na praça da vila, a poucos passos do spawn: antes ele
+  // ficava na Coroa Boreal e ninguém achava a loja no começo do jogo.
+  mercador: { x: 980, y: 2210, name: "Ivar, o andarilho" },
 };
 
 export const KEY_POS = { x: 3050, y: 1745 };

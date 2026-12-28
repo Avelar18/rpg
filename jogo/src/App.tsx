@@ -16,6 +16,7 @@ import {
   BOSS_INTRO_PAGES,
   VICTORY_PAGES,
   DEFEAT_LINES,
+  REGION_HOOKS,
   newSave,
   rollUpgrades,
   type StoryPage,
@@ -70,7 +71,7 @@ export function App() {
   const [confirmNew, setConfirmNew] = useState(false);
   const [mutedUi, setMutedUi] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
-  const [regionBanner, setRegionBanner] = useState<string | null>(null);
+  const [regionBanner, setRegionBanner] = useState<{ name: string; hook: string } | null>(null);
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [rendererUi, setRendererUi] = useState<"loading" | "ready" | "failed">("loading");
   const [loadingLabel, setLoadingLabel] = useState("Erguendo Valdris em 3D…");
@@ -206,9 +207,9 @@ export function App() {
           showToast(e.text);
           break;
         case "region":
-          setRegionBanner(e.name);
+          setRegionBanner({ name: e.name, hook: REGION_HOOKS[e.name] ?? "" });
           window.clearTimeout(regionTimerRef.current);
-          regionTimerRef.current = window.setTimeout(() => setRegionBanner(null), 2600);
+          regionTimerRef.current = window.setTimeout(() => setRegionBanner(null), 4400);
           break;
         case "save":
           if (game) persist(game.save);
@@ -616,7 +617,7 @@ export function App() {
       game.paused = true;
       setDialogue({
         title: "Ivar, o andarilho",
-        pages: [{ speaker: "Ivar", text: "As estradas estão cheias de gente faminta e lâminas quebradas. Tenho alguns frascos que ainda não foram tocados pela corrupção. Trinta e cinco moedas cada." }],
+        pages: [{ speaker: "Ivar", text: "Acampei aqui na praça porque é onde os vivos ainda passam. Tenho frascos que o Eclipse não tocou — trinta e cinco moedas cada. E se trouxer pedra e essência, amolo sua lâmina." }],
         choices: [{ id: "pocao", title: "Comprar poção · 35 de ouro", desc: "Adiciona uma poção de cura à mochila." }, { id: "amolar", title: "Forjar lâmina · 5 pedras + 2 essências", desc: "Consome materiais e aumenta permanentemente o dano da espada." }, { id: "sair", title: "Deixar para depois", desc: "Guardar seus recursos." }],
         onChoice: (id) => {
           if (id === "pocao") {
@@ -888,6 +889,7 @@ export function App() {
           )}
 
           {/* HUD RPG: atributos, progressão e navegação */}
+          {rendererUi !== "loading" && (
           <div className="pointer-events-none absolute inset-x-0 top-0 pt-safe">
             <div className="hud-layout flex items-start justify-between gap-3 px-3 pt-3 sm:px-5">
               <section className="hud-panel hud-player min-w-0">
@@ -919,7 +921,7 @@ export function App() {
               <section className="hud-side pointer-events-auto flex shrink-0 flex-col items-end gap-2">
                 <button type="button" aria-label="Abrir inventário" className="inventory-trigger"
                   onClick={() => { setShowInventory(true); if (gameRef.current) gameRef.current.paused = true; }}>
-                  <Glyph name="key" /> <span>INVENTÁRIO</span> <kbd>I</kbd>
+                  <Glyph name="bag" /> <span>INVENTÁRIO</span> <kbd>I</kbd>
                 </button>
                 <div className="hud-map-panel">
                   <canvas ref={minimapRef} width={220} height={160} className="minimap" aria-label="Minimapa completo de Valdris" />
@@ -944,19 +946,25 @@ export function App() {
               </div>
             )}
           </div>
+          )}
 
           {/* banner de região */}
-          {regionBanner && (
-            <div className="pointer-events-none absolute inset-x-0 top-[30%] text-center">
+          {regionBanner && rendererUi !== "loading" && (
+            <div className="pointer-events-none absolute inset-x-0 top-[26%] px-6 text-center">
               <p className="font-display fade-up text-3xl text-[#e8e0cc] drop-shadow-[0_4px_16px_rgba(0,0,0,0.95)] sm:text-4xl">
-                {regionBanner}
+                {regionBanner.name}
               </p>
               <div className="mx-auto mt-2 h-px w-44 bg-gradient-to-r from-transparent via-[#c9a227] to-transparent" />
+              {regionBanner.hook && (
+                <p className="fade-up mx-auto mt-2 max-w-md text-sm italic text-[#d8d0c1] drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)]">
+                  {regionBanner.hook}
+                </p>
+              )}
             </div>
           )}
 
           {/* toast */}
-          {toast && (
+          {toast && rendererUi !== "loading" && (
             <div className="pointer-events-none absolute inset-x-0 bottom-44 flex justify-center px-4 sm:bottom-36">
               <p className="fade-up max-w-md rounded-md border border-[#c9a227]/50 bg-black/80 px-4 py-2.5 text-center text-sm text-[#f5f0e1]">
                 {toast}
@@ -965,7 +973,7 @@ export function App() {
           )}
 
           {/* botão de interação */}
-          {interact && !dialogue && !levelUpChoices && !defeated && !victory && (
+          {interact && rendererUi !== "loading" && !dialogue && !levelUpChoices && !defeated && !victory && (
             <div className="absolute inset-x-0 bottom-40 flex justify-center px-4 sm:bottom-32">
               <button
                 type="button"
@@ -978,6 +986,7 @@ export function App() {
           )}
 
           {/* controles */}
+          {rendererUi !== "loading" && (
           <div className="absolute inset-x-0 bottom-0 pb-safe">
             <div className="game-controls flex items-end justify-between px-3 pb-3 sm:px-5 sm:pb-5">
               {/* joystick */}
@@ -999,7 +1008,7 @@ export function App() {
                       : { left: "50%", top: "50%" }
                   }
                 >
-                  <Glyph name="sword" />
+                  <Glyph name="move" />
                 </div>
               </div>
 
@@ -1023,7 +1032,7 @@ export function App() {
                     className="btn-combat h-11 w-11 text-base"
                     onClick={togglePause}
                   >
-                    ⏸
+                    <Glyph name="pause" />
                   </button>
                 </div>
                 <button
@@ -1067,6 +1076,7 @@ export function App() {
               </div>
             </div>
           </div>
+          )}
         </div>
       )}
 
@@ -1197,9 +1207,9 @@ export function App() {
               <div><h3 className="inventory-heading">MOCHILA</h3><div className="mt-3 grid grid-cols-2 gap-3">
                 <div className="inventory-slot"><Glyph name="coin"/><b>{snap.gold}</b><span>Ouro</span></div>
                 <div className="inventory-slot"><Glyph name="potion"/><b>{snap.potions}</b><span>Poções de cura</span></div>
-                <div className="inventory-slot"><Glyph name="sword"/><b>{gameRef.current?.save.materials.madeira ?? 0}</b><span>Madeira antiga</span></div>
-                <div className="inventory-slot"><Glyph name="shield"/><b>{gameRef.current?.save.materials.pedra ?? 0}</b><span>Pedra</span></div>
-                <div className="inventory-slot"><Glyph name="flame"/><b>{gameRef.current?.save.materials.essencia ?? 0}</b><span>Essência do eclipse</span></div>
+                <div className="inventory-slot"><Glyph name="wood"/><b>{gameRef.current?.save.materials.madeira ?? 0}</b><span>Madeira antiga</span></div>
+                <div className="inventory-slot"><Glyph name="stone"/><b>{gameRef.current?.save.materials.pedra ?? 0}</b><span>Pedra</span></div>
+                <div className="inventory-slot"><Glyph name="essence"/><b>{gameRef.current?.save.materials.essencia ?? 0}</b><span>Essência do eclipse</span></div>
                 <div className="inventory-slot"><Glyph name="key"/><b>{snap.hasKey ? "1" : "0"}</b><span>Chave de Osso</span></div>
               </div><p className="mt-3 text-xs leading-relaxed text-[#aeb4c1]">Recursos são obtidos em baús e formam a base do sistema de fabricação. Itens de missão ficam separados da mochila.</p></div>
               <div><h3 className="inventory-heading">ATRIBUTOS</h3><div className="mt-3 space-y-2">
@@ -1323,7 +1333,12 @@ function Glyph({ name, className = "" }: { name: string; className?: string }) {
     coin: "M12 3.5c-4.7 0-8 3.7-8 8.5s3.3 8.5 8 8.5 8-3.7 8-8.5-3.3-8.5-8-8.5ZM9 9.2c.4-1 1.3-1.6 3-1.6 1.5 0 2.6.6 3 1.7M12 7.6v8.8m-3 0c.5 1 1.5 1.6 3 1.6 1.7 0 2.8-.7 3.1-1.8",
     potion: "M9 3h6m-5 0v5l-4.2 7.1A4.5 4.5 0 0 0 9.7 22h4.6a4.5 4.5 0 0 0 3.9-6.9L14 8V3M8 14h8",
     key: "M14.5 7.5a5 5 0 1 1-9.9 1 5 5 0 0 1 9.9-1ZM14 10l7 7m-3-3 2-2m-5-1 2-2",
-    interact: "M12 3v18M3 12h18M6 6l12 12m0-12L6 18",
+    interact: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v5m0 3.5h.01",
+    bag: "M6 8h12l1 13H5L6 8Zm3 0V6a3 3 0 0 1 6 0v2m-6 5h6",
+    wood: "M4 17c6 1 12-1 16-6l-3-3C13 13 8 15 4 14v3Zm0 0v3h13m-9-6 3 3m-6 0 3 3",
+    stone: "M5 19 3 12l5-6h8l5 6-2 7H5Zm3-7h8m-5-6 2 6-2 7",
+    essence: "M12 3l4 6-4 12L8 9l4-6Zm-4 6h8m-4 0v12",
+    pause: "M9 5v14M15 5v14",
     move: "M12 3v18m-4-4 4 4 4-4M8 7l4-4 4 4M3 12h18m-4-4 4 4-4 4",
     dash: "M13 2 4 14h7l-1 8 10-13h-7l1-7Z",
     eclipse: "M20 12a8 8 0 1 1-8-8 6.5 6.5 0 0 0 8 8Z",

@@ -196,6 +196,7 @@ export class Renderer3D {
   private flameMats: THREE.MeshStandardMaterial[] = [];
   private glowSprites: { sprite: THREE.Sprite; phase: number; base: number }[] = [];
   private kael: Rig | null = null;
+  private kaelShadow: THREE.Mesh | null = null;
   private marta: Rig | null = null;
   private trader: Rig | null = null;
   private prisioneiro: Rig | null = null;
@@ -291,7 +292,7 @@ export class Renderer3D {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.info.autoReset = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.26;
+    this.renderer.toneMappingExposure = 1.12;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 400);
     // Bloom discreto nos realces emissivos: runas, eclipse, tochas e efeitos.
@@ -330,9 +331,9 @@ export class Renderer3D {
       pmrem.dispose();
     }
 
-    const hemi = new THREE.HemisphereLight(0xc3d2e8, 0x33302a, 1.58);
+    const hemi = new THREE.HemisphereLight(0xb9c8e2, 0x2a2c30, 1.22);
     this.scene.add(hemi);
-    this.sun = new THREE.DirectionalLight(0xffd9a8, 2.65);
+    this.sun = new THREE.DirectionalLight(0xffe3c0, 2.2);
     this.sunShadowQuality();
     const sc = this.sun.shadow.camera;
     sc.left = -27; sc.right = 27; sc.top = 27; sc.bottom = -27;
@@ -344,11 +345,11 @@ export class Renderer3D {
     this.playerFill = new THREE.PointLight(0xa8aef2, 1.7, 6.4, 2);
     this.scene.add(this.playerFill);
     // Preenchimento frio violeta do eclipse, sem sombra.
-    const fill = new THREE.DirectionalLight(0x9b83ef, 0.68);
+    const fill = new THREE.DirectionalLight(0x9b83ef, 0.52);
     fill.position.set(30, 40, 20);
     this.scene.add(fill);
     for (let i = 0; i < 3; i++) {
-      const l = new THREE.PointLight(0xff8c3a, 0, 13, 1.8);
+      const l = new THREE.PointLight(0xff9a4d, 0, 13, 1.8);
       this.scene.add(l);
       this.torchLights.push(l);
     }
@@ -373,6 +374,13 @@ export class Renderer3D {
     const name = material.name.toLowerCase();
     const emissive = material.emissiveIntensity > 0.25 || /vitral|cristal|chama|glow|emissive/.test(name);
     if (emissive) return;
+    // Correção de cor dos props (playtest: obelisco rosa, telhado salmão,
+    // pedras brancas no celular): pedra clara/reboco/telha dos GLBs são
+    // claros e quentes demais sob o sol+tochas; escurece e dessatura na
+    // origem, sem tocar em personagens (nomes de tecido/pele não casam).
+    if (/pedra_clara|reboco/.test(name)) material.color.offsetHSL(0.015, -0.3, -0.2);
+    else if (/telha/.test(name)) material.color.offsetHSL(0.01, -0.42, -0.14);
+    else if (/^pedra(_v\d)?$/.test(name)) material.color.offsetHSL(0.015, -0.18, -0.11);
     const style = /pedra|stone|rocha|rock|reboco|muro|osso|bone/.test(name) ? "stone"
       : /madeira|wood|casca|bark|musgo|moss|corda/.test(name) ? "organic"
       : /ferro|metal|aco|aço|prata|ouro|iron|steel/.test(name) ? "metal"
@@ -443,11 +451,19 @@ export class Renderer3D {
    * não cintilar no horizonte.
    */
   private applyGroundDetail(material: THREE.MeshStandardMaterial) {
+    // Anti-tiling barato: a segunda amostra entra rotacionada (~37°) e em
+    // outra escala, quebrando a repetição sem hex/stochastic tiling (caro
+    // no celular) e sem triplanar (o chão é plano; triplanar é 3x o custo
+    // e só compensa em rocha inclinada).
     const fineOctave = this.quality > 0
-      ? `float valdrisFine = valdrisGroundNoise(valdrisP * 6.5);
-         float valdrisGrain = valdrisGroundNoise(valdrisP * 21.0 + 7.3);
+      ? `vec2 valdrisRot = mat2(0.8, -0.6, 0.6, 0.8) * valdrisP;
+         float valdrisFine = mix(valdrisGroundNoise(valdrisP * 6.5),
+           valdrisGroundNoise(valdrisRot * 8.9 + 19.4), 0.5);
+         float valdrisGrain = valdrisGroundNoise(valdrisRot * 23.0 + 7.3);
          float valdrisMicro = valdrisGroundNoise(valdrisP * 52.0 + 13.1);`
-      : `float valdrisFine = valdrisGroundNoise(valdrisP * 6.5);
+      : `vec2 valdrisRot = mat2(0.8, -0.6, 0.6, 0.8) * valdrisP;
+         float valdrisFine = mix(valdrisGroundNoise(valdrisP * 6.5),
+           valdrisGroundNoise(valdrisRot * 8.9 + 19.4), 0.5);
          float valdrisGrain = 0.5;
          float valdrisMicro = 0.5;`;
     const speckle = this.quality > 0
@@ -493,20 +509,37 @@ export class Renderer3D {
          vec2 valdrisP = vValdrisGroundPos.xz;
          float valdrisDist = length(vValdrisGroundPos - cameraPosition);
          float valdrisFade = clamp(exp(-valdrisDist * 0.028), 0.0, 1.0);
+         // Macro variation (far scale): manchas enormes e frias que quebram
+         // o marrom uniforme de longe; o detalhe fino (near scale) só vive
+         // perto da câmera e some com a distância para não cintilar.
+         float valdrisMacro = valdrisGroundNoise(valdrisP * 0.045 + 3.1);
          float valdrisBroad = valdrisGroundNoise(valdrisP * 0.32);
-         float valdrisMid = valdrisGroundNoise(valdrisP * 1.7 + 31.7);
+         float valdrisMid = mix(valdrisGroundNoise(valdrisP * 1.7 + 31.7),
+           valdrisGroundNoise(mat2(0.8, -0.6, 0.6, 0.8) * valdrisP * 2.3 + 11.2), 0.45);
          ${fineOctave}
          ${speckle}
-         float valdrisDetail = (valdrisBroad - 0.5) * 0.30
-           + (valdrisMid - 0.5) * (0.14 + 0.16 * valdrisFade)
-           + (valdrisFine - 0.5) * 0.24 * valdrisFade
-           + (valdrisGrain - 0.5) * 0.16 * valdrisFade
-           + (valdrisMicro - 0.5) * 0.09 * valdrisFade
+         // Height-blend simplificado: onde a "altura" procedural é alta, a
+         // cinza/pedra clara vence a terra escura com transição firme (não
+         // o borrão linear do splat comum); embaixo, AO de contato escurece
+         // as depressões e assenta o chão.
+         float valdrisHeightMix = smoothstep(0.42, 0.72,
+           valdrisBroad * 0.55 + valdrisMid * 0.45);
+         float valdrisDetail = (valdrisMacro - 0.5) * 0.20
+           + (valdrisBroad - 0.5) * 0.20
+           + (valdrisMid - 0.5) * (0.10 + 0.12 * valdrisFade)
+           + (valdrisFine - 0.5) * 0.17 * valdrisFade
+           + (valdrisGrain - 0.5) * 0.09 * valdrisFade
+           + (valdrisMicro - 0.5) * 0.045 * valdrisFade
            + valdrisPebble * valdrisFade
            - valdrisCrack * 0.20 * valdrisFade;
          diffuseColor.rgb *= 1.0 + valdrisDetail;
-         diffuseColor.rgb *= mix(vec3(0.94, 0.985, 1.07), vec3(1.09, 1.005, 0.90), valdrisBroad);
-         diffuseColor.rgb *= mix(vec3(1.0), vec3(1.10, 0.94, 0.78), valdrisLeaf * valdrisFade);
+         // Paleta dessaturada e fria por cima do albedo do bioma: cinza-azul
+         // nas depressões, pedra/cinza clara nos altos — sem o véu marrom.
+         diffuseColor.rgb *= mix(vec3(0.86, 0.92, 1.04), vec3(1.07, 1.05, 1.0), valdrisHeightMix);
+         diffuseColor.rgb *= mix(vec3(0.94, 0.97, 1.05), vec3(1.05, 1.01, 0.95), valdrisMacro);
+         diffuseColor.rgb *= mix(vec3(1.0), vec3(1.06, 0.97, 0.86), valdrisLeaf * valdrisFade * 0.7);
+         float valdrisContactAO = smoothstep(0.62, 0.18, valdrisFine) * 0.16 * valdrisFade;
+         diffuseColor.rgb *= 1.0 - valdrisContactAO;
          // Altura procedural p/ relevo na normal (pedra, grão e rachadura).
          float valdrisHeight = valdrisFine * 0.45 + valdrisGrain * 0.35
            + valdrisPebble * 1.4 - valdrisCrack * 0.8;`,
@@ -534,7 +567,7 @@ export class Renderer3D {
          }`,
       );
     };
-    material.customProgramCacheKey = () => `valdris-ground-v2-${this.quality > 0 ? "full" : "light"}`;
+    material.customProgramCacheKey = () => `valdris-ground-v3-${this.quality > 0 ? "full" : "light"}`;
   }
 
   async init(onProgress?: (label: string) => void): Promise<void> {
@@ -840,7 +873,7 @@ export class Renderer3D {
         const grain = hash(x, y);
         const fine = hash(x * 3 + 19, y * 3 + 7);
         // O albedo contribui com relevo amplo; grão fino impede aspecto plástico.
-        heightField[i] = luminance * 0.34 + grain * 0.42 + fine * 0.24;
+        heightField[i] = luminance * 0.55 + grain * 0.24 + fine * 0.13;
         // Neve e gelo: ligeiramente menos ásperos; húmus/vegetação: mais rugosos.
         const isCold = b > r * 1.06 && b > g * 0.98;
         const isOrganic = g > r * 1.08 && g > b * 0.82;
@@ -866,8 +899,8 @@ export class Renderer3D {
         const right = heightField[y * width + Math.min(width - 1, x + 1)] as number;
         const up = heightField[Math.max(0, y - 1) * width + x] as number;
         const down = heightField[Math.min(height - 1, y + 1) * width + x] as number;
-        const nx = clamp((left - right) * 3.4, -0.72, 0.72);
-        const ny = clamp((up - down) * 3.4, -0.72, 0.72);
+        const nx = clamp((left - right) * 2.3, -0.6, 0.6);
+        const ny = clamp((up - down) * 2.3, -0.6, 0.6);
         const nz = Math.sqrt(Math.max(0.08, 1 - nx * nx - ny * ny));
         normal.data[p] = Math.round((nx * 0.5 + 0.5) * 255);
         normal.data[p + 1] = Math.round((ny * 0.5 + 0.5) * 255);
@@ -883,7 +916,7 @@ export class Renderer3D {
     const bumpTexture = new THREE.CanvasTexture(bumpCanvas);
     for (const texture of [normalTexture, roughnessTexture, bumpTexture]) {
       texture.colorSpace = THREE.NoColorSpace;
-      texture.anisotropy = Math.min(this.quality === 2 ? 8 : 6, this.renderer.capabilities.getMaxAnisotropy());
+      texture.anisotropy = Math.min(this.quality === 2 ? 8 : 4, this.renderer.capabilities.getMaxAnisotropy());
       texture.generateMipmaps = true;
       texture.minFilter = THREE.LinearMipmapLinearFilter;
       texture.magFilter = THREE.LinearFilter;
@@ -1034,7 +1067,7 @@ export class Renderer3D {
     }
     // Estradas de terra/pedra.
     for (const path of PATHS) {
-      for (const [width, color] of [[142, "#211f20"], [124, "#302c29"], [92, "#3d3933"], [60, "#474138"]] as const) {
+      for (const [width, color] of [[142, "#191b20"], [124, "#26282e"], [92, "#33353b"], [60, "#3e4046"]] as const) {
         g.strokeStyle = color;
         g.lineWidth = width * px;
         g.lineCap = "round";
@@ -1048,14 +1081,14 @@ export class Renderer3D {
     // e passa a respeitar a matéria local (húmus, basalto, gelo, areia e cinza).
     const rnd = mulberry32(20261227);
     const groundPalettes: Record<string, readonly string[]> = {
-      floresta: ["rgba(8,18,12,0.32)", "rgba(102,126,75,0.25)", "rgba(139,111,75,0.2)", "rgba(183,174,132,0.11)"],
+      floresta: ["rgba(8,18,12,0.32)", "rgba(92,118,74,0.24)", "rgba(122,110,84,0.16)", "rgba(168,164,134,0.1)"],
       catedral: ["rgba(5,8,15,0.34)", "rgba(112,126,151,0.23)", "rgba(169,171,177,0.16)", "rgba(73,77,94,0.28)"],
-      vila: ["rgba(8,9,14,0.34)", "rgba(151,139,120,0.22)", "rgba(99,102,112,0.25)", "rgba(184,163,127,0.16)"],
+      vila: ["rgba(8,9,14,0.34)", "rgba(138,136,128,0.2)", "rgba(99,104,116,0.25)", "rgba(164,158,140,0.14)"],
       cemiterio: ["rgba(4,12,15,0.32)", "rgba(107,132,133,0.22)", "rgba(145,153,143,0.17)", "rgba(77,91,82,0.25)"],
       charco: ["rgba(4,17,15,0.36)", "rgba(89,124,105,0.22)", "rgba(139,151,112,0.14)", "rgba(39,71,68,0.28)"],
-      planalto: ["rgba(18,13,11,0.3)", "rgba(151,112,78,0.23)", "rgba(188,161,121,0.16)", "rgba(74,65,58,0.25)"],
+      planalto: ["rgba(16,14,13,0.3)", "rgba(138,116,92,0.2)", "rgba(172,154,128,0.14)", "rgba(74,70,66,0.25)"],
       "coroa-boreal": ["rgba(15,27,36,0.28)", "rgba(225,239,246,0.3)", "rgba(133,164,184,0.23)", "rgba(75,97,112,0.2)"],
-      "ermos-leste": ["rgba(17,13,11,0.3)", "rgba(183,146,101,0.24)", "rgba(210,185,139,0.18)", "rgba(100,78,59,0.23)"],
+      "ermos-leste": ["rgba(17,15,13,0.3)", "rgba(166,142,112,0.2)", "rgba(196,178,148,0.15)", "rgba(98,88,76,0.23)"],
       "costa-cinzas": ["rgba(12,18,24,0.31)", "rgba(169,184,189,0.23)", "rgba(119,133,145,0.25)", "rgba(151,118,94,0.18)"],
       "terras-crepusculo": ["rgba(19,12,27,0.31)", "rgba(157,119,181,0.22)", "rgba(102,82,126,0.26)", "rgba(191,145,103,0.17)"],
     };
@@ -1205,14 +1238,14 @@ export class Renderer3D {
     g.restore();
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = Math.min(this.quality === 2 ? 12 : 8, this.renderer.capabilities.getMaxAnisotropy());
+    tex.anisotropy = Math.min(this.quality === 2 ? 8 : this.quality === 1 ? 6 : 4, this.renderer.capabilities.getMaxAnisotropy());
     tex.generateMipmaps = true;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.magFilter = THREE.LinearFilter;
     const detail = await this.makeGroundDetailMaps(c);
     const groundMaterial = new THREE.MeshStandardMaterial({
-      map: tex, normalMap: detail.normal, normalScale: new THREE.Vector2(0.85, 0.85),
-      roughnessMap: detail.roughness, bumpMap: detail.bump, bumpScale: 0.034,
+      map: tex, normalMap: detail.normal, normalScale: new THREE.Vector2(0.6, 0.6),
+      roughnessMap: detail.roughness, bumpMap: detail.bump, bumpScale: 0.018,
       roughness: 0.92, metalness: 0,
     });
     this.applyGroundDetail(groundMaterial);
@@ -1429,7 +1462,7 @@ export class Renderer3D {
       { x: 7660, y: 5660, tint: 0xa88bc9 },
     ];
     const residentCloth = [
-      new THREE.MeshStandardMaterial({ color: 0x7d5940, roughness: 0.92 }),
+      new THREE.MeshStandardMaterial({ color: 0x5d4634, roughness: 0.92 }),
       new THREE.MeshStandardMaterial({ color: 0x465b70, roughness: 0.9 }),
       new THREE.MeshStandardMaterial({ color: 0x65506f, roughness: 0.92 }),
     ];
@@ -1468,7 +1501,7 @@ export class Renderer3D {
 
       // Silhueta própria de cada assentamento: cais mercantil, menires boreais e obeliscos rúnicos.
       if (townIndex === 0) {
-        const awning = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.12, 1.55), new THREE.MeshStandardMaterial({ color: 0x8b4932, roughness: 0.9 }));
+        const awning = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.12, 1.55), new THREE.MeshStandardMaterial({ color: 0x6b3a2b, roughness: 0.9 }));
         awning.position.set(wx(town.x - 3.1 * 40), 2.05, wz(town.y + 1.8 * 40));
         awning.castShadow = true; this.scene.add(awning);
         for (let crate = 0; crate < 3; crate++) {
@@ -1909,6 +1942,21 @@ export class Renderer3D {
 
   private async buildActors() {
     this.kael = this.makeRig("kael", true);
+    // Kael ~12% maior: no celular ele lia pequeno demais contra o cenário.
+    this.kael.root.scale.setScalar(1.12);
+    // Sombra de contato própria: no perfil leve (celular) não há sombra do
+    // sol, e sem ela o Kael flutua sobre o chão e some no fundo.
+    this.kaelShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.5, 1.5),
+      new THREE.MeshBasicMaterial({
+        map: this.glowTexture("rgba(2,3,7,0.66)", "rgba(2,3,7,0)"),
+        transparent: true, depthWrite: false,
+      }),
+    );
+    this.kaelShadow.rotation.x = -Math.PI / 2;
+    this.kaelShadow.position.y = 0.03;
+    this.kaelShadow.renderOrder = 1;
+    this.scene.add(this.kaelShadow);
     await this.yieldToBrowser();
     this.marta = this.makeRig("marta", false);
     this.marta.root.position.set(wx(NPCS.marta.x), 0, wz(NPCS.marta.y));
@@ -2343,6 +2391,7 @@ export class Renderer3D {
     else kael.deadT = 0;
     kael.root.rotation.x = -easeOut(kael.deadT) * Math.PI * 0.47;
     kael.root.position.set(px, -Math.max(0, kael.deadT - 0.75) * 0.6, pz);
+    if (this.kaelShadow) this.kaelShadow.position.set(px, 0.03, pz);
     if (this.playerFill) {
       this.playerFill.position.set(px - 0.9, 1.55, pz + 0.65);
       this.playerFill.intensity = game.dead ? 0.3 : 1.7 + (view.specialTimer > 0 ? 1.1 : 0) + (view.hurtFlash > 0 ? 0.7 : 0);
@@ -2681,7 +2730,9 @@ export class Renderer3D {
       }
       light.position.set(wx(torch.x), 3.4, wz(torch.y));
       const d = Math.hypot(torch.x - game.px, torch.y - game.py) * S;
-      light.intensity = d > 26 ? 0 : 30 + Math.sin(t * 11 + i * 2.4) * 5 + Math.sin(t * 23 + i) * 3;
+      // 30 lavava pedra/telha de rosa-salmão perto da praça; 17 mantém a
+      // poça quente da chama sem apagar a cor própria dos props.
+      light.intensity = d > 26 ? 0 : 17 + Math.sin(t * 11 + i * 2.4) * 3 + Math.sin(t * 23 + i) * 2;
     });
     for (const m of this.flameMats) m.emissiveIntensity = 2.1 + Math.sin(t * 12) * 0.45;
     for (const m of this.altarMats) m.emissiveIntensity = 1.5 + Math.sin(t * 2.3) * 0.65;

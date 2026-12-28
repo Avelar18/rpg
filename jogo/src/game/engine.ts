@@ -132,10 +132,14 @@ const ENEMY_BASE: Record<
   EnemyKind,
   { hp: number; speed: number; damage: number; xp: number; gold: number; radius: number }
 > = {
-  cultista: { hp: 46, speed: 148, damage: 11, xp: 20, gold: 9, radius: 20 },
-  arqueiro: { hp: 36, speed: 128, damage: 10, xp: 24, gold: 12, radius: 19 },
-  bruto: { hp: 190, speed: 82, damage: 24, xp: 60, gold: 45, radius: 34 },
-  chefao: { hp: 780, speed: 118, damage: 22, xp: 220, gold: 300, radius: 44 },
+  // Balanceamento (playtest 2026-12-28): o comum caía em 2-3 golpes e
+  // Malachar em ~12 s de spam no nível 1. Vida/dano sobem para o combo
+  // inteiro importar e o chefão exigir esquiva, sem virar esponja no
+  // nível esperado (3-5, com a lâmina da Marta).
+  cultista: { hp: 78, speed: 152, damage: 14, xp: 22, gold: 11, radius: 20 },
+  arqueiro: { hp: 62, speed: 132, damage: 13, xp: 26, gold: 14, radius: 19 },
+  bruto: { hp: 300, speed: 86, damage: 30, xp: 70, gold: 52, radius: 34 },
+  chefao: { hp: 1650, speed: 132, damage: 26, xp: 260, gold: 340, radius: 44 },
 };
 
 function dist(ax: number, ay: number, bx: number, by: number) {
@@ -280,7 +284,7 @@ export class Game {
       walkPhase: this.random() * 6,
       power,
       summonStage: 0,
-      specialTimer: 4,
+      specialTimer: kind === "chefao" ? 2.6 : 4,
     };
   }
 
@@ -853,12 +857,17 @@ export class Game {
     this.onEvent({ type: "sound", name: "die" });
     // loot
     const coins = e.kind === "chefao" ? 10 : 2 + Math.floor(this.random() * 3);
+    // A soma das moedas é exatamente o ouro do inimigo (antes o
+    // arredondamento por moeda comia parte do loot).
+    let goldLeft = Math.max(coins, e.gold);
     for (let i = 0; i < coins; i++) {
       const a = this.random() * Math.PI * 2;
+      const amount = i === coins - 1 ? goldLeft : Math.max(1, Math.round(goldLeft / (coins - i)));
+      goldLeft -= amount;
       this.drops.push({
         kind: "gold", x: e.x, y: e.y,
-        vx: Math.cos(a) * (60 + this.random() * 130), vy: Math.sin(a) * (60 + this.random() * 130),
-        amount: Math.max(1, Math.round(e.gold / coins)), life: 25,
+        vx: Math.cos(a) * (50 + this.random() * 100), vy: Math.sin(a) * (50 + this.random() * 100),
+        amount, life: 30,
       });
     }
     if (this.random() < 0.13 || e.kind === "bruto") {
@@ -1023,6 +1032,26 @@ export class Game {
         this.enemyChase(e, dt, dPlayer);
       }
 
+      // Corpo sólido: Kael não atravessa nem fica dentro do inimigo
+      // batendo sem risco. Comuns são empurrados; bruto/chefão empurram
+      // o Kael (peso), o que quebra o spam colado no Malachar.
+      if (!this.dead) {
+        const minBody = e.radius + 19;
+        if (dPlayer > 0.01 && dPlayer < minBody) {
+          const push = minBody - dPlayer;
+          const ux = (e.x - this.px) / dPlayer;
+          const uy = (e.y - this.py) / dPlayer;
+          if (e.kind === "chefao" || e.kind === "bruto") {
+            this.px -= ux * push * 0.75;
+            this.py -= uy * push * 0.75;
+            e.x += ux * push * 0.25;
+            e.y += uy * push * 0.25;
+          } else {
+            e.x += ux * push * 0.8;
+            e.y += uy * push * 0.8;
+          }
+        }
+      }
       // Separação consulta somente a célula atual e as oito vizinhas.
       const cx = Math.floor(e.x / mobCell);
       const cy = Math.floor(e.y / mobCell);
@@ -1096,7 +1125,7 @@ export class Game {
     e.specialTimer = (e.specialTimer ?? 4) - dt;
     if ((e.specialTimer ?? 0) <= 0 && dPlayer > 150) {
       // chuva de projéteis do eclipse em leque / radial
-      e.specialTimer = frac < 0.4 ? 3.4 : 4.6;
+      e.specialTimer = frac < 0.4 ? 2.8 : 3.6;
       e.state = "windup";
       e.timer = 0.7;
       e.chargeVx = 9999; // marca: ataque especial à distância
@@ -1113,7 +1142,7 @@ export class Game {
       }
     } else if (e.attackCd <= 0) {
       e.state = "windup";
-      e.timer = 0.5;
+      e.timer = e.hp / e.maxHp < 0.4 ? 0.4 : 0.5;
       e.chargeVx = 0;
       e.chargeVy = 0;
     }
@@ -1157,7 +1186,7 @@ export class Game {
           this.projectiles.push({
             x: e.x + Math.cos(a) * 40, y: e.y + Math.sin(a) * 40,
             vx: Math.cos(a) * 330, vy: Math.sin(a) * 330,
-            damage: 13, hostile: true, life: 2.2, kind: "eclipse",
+            damage: 16, hostile: true, life: 2.2, kind: "eclipse",
           });
         }
         this.onEvent({ type: "sound", name: "special" });
@@ -1171,16 +1200,17 @@ export class Game {
         this.burst(e.x, e.y, 26, "#a78bfa", 220);
         this.shake = Math.max(this.shake, 8);
         this.onEvent({ type: "sound", name: "slam" });
-        if (dist(e.x, e.y, this.px, this.py) < 120) this.hurtPlayer(24);
+        if (dist(e.x, e.y, this.px, this.py) < 135) this.hurtPlayer(34);
         e.chargeVx = 0;
         e.chargeVy = 0;
       } else {
         // golpe de espadão em arco
-        e.timer = 0.7;
-        e.attackCd = 1.5;
+        e.timer = 0.62;
+        e.attackCd = 1.3;
         this.ring(e.x, e.y, "#b91c1c");
         this.onEvent({ type: "sound", name: "swing" });
-        if (dPlayer < 165) this.hurtPlayer(e.damage);
+        // Fúria final: abaixo de 40% o espadão dói mais.
+        if (dPlayer < 190) this.hurtPlayer(e.damage * (e.hp / e.maxHp < 0.4 ? 1.3 : 1));
       }
     }
   }
@@ -1202,10 +1232,10 @@ export class Game {
     for (const d of this.drops) {
       d.life -= dt;
       const dd = dist(d.x, d.y, this.px, this.py);
-      if (dd < 150) {
+      if (dd < 250) {
         const a = Math.atan2(this.py - d.y, this.px - d.x);
-        d.vx += Math.cos(a) * 1400 * dt;
-        d.vy += Math.sin(a) * 1400 * dt;
+        d.vx += Math.cos(a) * 1900 * dt;
+        d.vy += Math.sin(a) * 1900 * dt;
       }
       // Atrito exponencial: preserva a resposta de 60 Hz sem depender do dt recebido.
       const drag = Math.pow(0.88, dt * 60);
@@ -1213,10 +1243,11 @@ export class Game {
       d.vy *= drag;
       d.x += d.vx * dt;
       d.y += d.vy * dt;
-      if (dd < 34) {
+      if (dd < 48) {
         d.life = 0;
         if (d.kind === "gold") {
           this.save.gold += d.amount;
+          this.floater(this.px + (this.random() - 0.5) * 30, this.py - 44, `+${d.amount} ouro`, "#f3d97b", 14);
           this.onEvent({ type: "sound", name: "coin" });
         } else {
           this.save.potions = Math.min(20, this.save.potions + 1);
