@@ -315,6 +315,8 @@ export function App() {
     if (screen !== "game") return;
     let raf = 0;
     let cancelled = false;
+    let initTimeout = 0;
+    let contextLostHandler: ((event: WebGLContextEvent) => void) | null = null;
     let last = performance.now();
     let accumulator = 0;
     const FIXED_STEP = 1 / 60;
@@ -367,14 +369,21 @@ export function App() {
             qa: runEngineQaSuite,
           };
           let settled = false;
-          const failTo2d = () => {
-            if (settled || cancelled) return;
-            settled = true;
+          let rendererDisposed = false;
+          const disposeRenderer = () => {
+            if (rendererDisposed) return;
+            rendererDisposed = true;
             renderer.dispose();
             if (rendererRef.current === renderer) {
               rendererRef.current = null;
               delete window.__THREE_GAME_DIAGNOSTICS__;
             }
+          };
+          const failTo2d = () => {
+            if (settled) return;
+            settled = true;
+            disposeRenderer();
+            if (cancelled) return;
             rendererStateRef.current = "failed";
             setRendererUi("failed");
             showToast("Modo gráfico leve ativado neste aparelho.");
@@ -384,37 +393,32 @@ export function App() {
           };
           // Se o 3D demorar demais ou o contexto WebGL cair (memória do
           // celular), o jogo continua no modo leve 2D em vez de travar.
-          const initTimeout = window.setTimeout(failTo2d, 30000);
-          canvas.addEventListener("webglcontextlost", (event) => {
+          initTimeout = window.setTimeout(failTo2d, 30000);
+          contextLostHandler = (event) => {
             event.preventDefault();
             window.clearTimeout(initTimeout);
+            initTimeout = 0;
             if (!settled) {
               failTo2d();
               return;
             }
             // Contexto caiu no meio da partida: segue no modo leve 2D.
+            disposeRenderer();
             if (cancelled) return;
-            renderer.dispose();
-            if (rendererRef.current === renderer) {
-              rendererRef.current = null;
-              delete window.__THREE_GAME_DIAGNOSTICS__;
-            }
             rendererStateRef.current = "failed";
             setRendererUi("failed");
             showToast("Modo gráfico leve ativado neste aparelho.");
-          }, { once: true });
+          };
+          canvas.addEventListener("webglcontextlost", contextLostHandler, { once: true });
           renderer
             .init((label) => setLoadingLabel(label))
             .then(() => {
               window.clearTimeout(initTimeout);
+              initTimeout = 0;
               if (settled) return;
               settled = true;
               if (cancelled) {
-                renderer.dispose();
-                if (rendererRef.current === renderer) {
-                  rendererRef.current = null;
-                  delete window.__THREE_GAME_DIAGNOSTICS__;
-                }
+                disposeRenderer();
                 return;
               }
               rendererStateRef.current = "ready";
@@ -428,6 +432,7 @@ export function App() {
             })
             .catch(() => {
               window.clearTimeout(initTimeout);
+              initTimeout = 0;
               failTo2d();
             });
         } catch {
@@ -493,7 +498,14 @@ export function App() {
       cancelAnimationFrame(raf);
       // Se os GLBs ainda estão carregando, o próprio then/catch descarta o
       // renderer ao terminar. Descartar no meio do init deixa recursos órfãos.
+      // Remova o listener sempre. Durante o init, mantenha o watchdog de 30 s:
+      // se a promessa de init nunca resolver, ele descarta o renderer cancelado.
+      const activeCanvas = canvasRef.current;
+      if (contextLostHandler && activeCanvas) {
+        activeCanvas.removeEventListener("webglcontextlost", contextLostHandler);
+      }
       if (rendererStateRef.current !== "loading") {
+        if (initTimeout) window.clearTimeout(initTimeout);
         rendererRef.current?.dispose();
         rendererRef.current = null;
       }

@@ -239,7 +239,7 @@ export class Renderer3D {
   private sortedTorches: typeof TORCHES = [];
   private qualityCap = 2;
   private floaters: { sprite: THREE.Sprite; text: string }[] = [];
-  private chunkCulling: { objects: THREE.Object3D[]; cx: number; cz: number }[] = [];
+  private chunkCulling: { objects: THREE.Object3D[]; cx: number; cz: number; radius: number }[] = [];
   private fpsAcc = 0;
   private fpsN = 0;
   private quality = 2; // 2 alto, 1 médio, 0 baixo
@@ -667,9 +667,11 @@ export class Renderer3D {
       qualityCap: this.qualityCap,
       pixelRatio: this.renderer.getPixelRatio(),
       performance: {
-        frameTimeMs: Number(this.renderFrameMs.toFixed(2)),
-        instantaneousFps: Number(this.renderFps.toFixed(1)),
-        smoothedFps: Number(this.smoothedFps.toFixed(1)),
+        // Tempo de CPU até a submissão do render; não representa conclusão da GPU.
+        cpuRenderSubmitMs: Number(this.renderFrameMs.toFixed(2)),
+        // FPS calculado pelo delta do requestAnimationFrame (ritmo de quadros).
+        framePacingFps: Number(this.renderFps.toFixed(1)),
+        smoothedFramePacingFps: Number(this.smoothedFps.toFixed(1)),
         qualityChanges: this.qualityChanges,
       },
       render: {
@@ -1328,7 +1330,7 @@ export class Renderer3D {
         this.scene.add(inst);
         objects.push(inst);
       }
-      this.chunkCulling.push({ objects, cx, cz });
+      this.chunkCulling.push({ objects, cx, cz, radius: chunkRadius });
     }
   }
 
@@ -2285,11 +2287,11 @@ export class Renderer3D {
     this.cullTimer -= dt;
     if (this.cullTimer <= 0) {
       this.cullTimer = 0.25;
-      const r2 = cullRadius * cullRadius;
       for (const chunk of this.chunkCulling) {
         const dx = chunk.cx - px;
         const dz = chunk.cz - pz;
-        const visible = dx * dx + dz * dz < r2;
+        const visibilityRadius = cullRadius + chunk.radius;
+        const visible = dx * dx + dz * dz < visibilityRadius * visibilityRadius;
         for (const o of chunk.objects) o.visible = visible;
       }
       // Brilhos distantes não desenham (eram dezenas de sprites aditivos

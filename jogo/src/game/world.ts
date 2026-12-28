@@ -4,7 +4,7 @@
 export const WORLD_W = 9840;
 export const WORLD_H = 7155;
 
-export type RegionId = "vila" | "cemiterio" | "floresta" | "catedral" | "estrada" | "charco" | "planalto" | "coroa-boreal" | "ermos-leste" | "costa-cinzas" | "terras-crepusculo";
+export type RegionId = "vila" | "cemiterio" | "floresta" | "catedral" | "charco" | "planalto" | "coroa-boreal" | "ermos-leste" | "costa-cinzas" | "terras-crepusculo";
 
 export interface Region {
   id: RegionId;
@@ -56,10 +56,27 @@ export const PUDDLES: { x: number; y: number; rx: number; ry: number }[] = [
 ];
 
 export function regionAt(x: number, y: number): Region {
+  // O mapa é totalmente coberto pelas regiões. Consultas externas podem,
+  // porém, trazer coordenadas fora dos limites ou valores não finitos.
+  // Projeta essas consultas para a borda mais próxima.
+  const safeX = Number.isFinite(x) ? Math.max(0, Math.min(WORLD_W - 1, x)) : 0;
+  const safeY = Number.isFinite(y) ? Math.max(0, Math.min(WORLD_H - 1, y)) : 0;
   for (const r of REGIONS) {
-    if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return r;
+    if (safeX >= r.x && safeX < r.x + r.w && safeY >= r.y && safeY < r.y + r.h) return r;
   }
-  return REGIONS[0] as Region;
+  // Defesa adicional caso uma futura edição crie um buraco no mosaico.
+  let nearest = REGIONS[0] as Region;
+  let nearestDistance = Infinity;
+  for (const r of REGIONS) {
+    const dx = safeX < r.x ? r.x - safeX : safeX >= r.x + r.w ? safeX - (r.x + r.w - 1) : 0;
+    const dy = safeY < r.y ? r.y - safeY : safeY >= r.y + r.h ? safeY - (r.y + r.h - 1) : 0;
+    const distance = dx * dx + dy * dy;
+    if (distance < nearestDistance) {
+      nearest = r;
+      nearestDistance = distance;
+    }
+  }
+  return nearest;
 }
 
 // Caminhos de terra/pedra ligando as regiões (polilinhas desenhadas no chão).

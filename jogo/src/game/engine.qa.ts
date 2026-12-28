@@ -1,6 +1,6 @@
 import { newSave } from "./data";
 import { Game } from "./engine";
-import { WORLD_H, WORLD_W } from "./world";
+import { REGIONS, regionAt, WORLD_H, WORLD_W } from "./world";
 
 export interface QaCheck {
   name: string;
@@ -172,6 +172,25 @@ export function runEngineQaSuite(): QaReport {
     assert(game.energy === 60, "energia não foi restaurada");
     assert(game.moveX === 0 && game.moveY === 0, "movimento antigo permaneceu ativo");
     return "vida, energia e controles restaurados";
+  });
+
+  check("Regiões cobrem todo o mapa", () => {
+    for (let y = 0; y < WORLD_H; y += 173) {
+      for (let x = 0; x < WORLD_W; x += 197) {
+        assert(REGIONS.includes(regionAt(x, y)), `região inválida em ${x}, ${y}`);
+      }
+    }
+    assert(REGIONS.length === 10, `esperadas 10 regiões, encontradas ${REGIONS.length}`);
+    return "grade de amostragem coberta pelas 10 regiões";
+  });
+
+  check("Consultas de região fora do mapa são limitadas à borda", () => {
+    assert(regionAt(-100, 500).id === regionAt(0, 500).id, "limite oeste inconsistente");
+    assert(regionAt(WORLD_W + 100, 500).id === regionAt(WORLD_W - 1, 500).id, "limite leste inconsistente");
+    assert(regionAt(500, -100).id === regionAt(500, 0).id, "limite norte inconsistente");
+    assert(regionAt(500, WORLD_H + 100).id === regionAt(500, WORLD_H - 1).id, "limite sul inconsistente");
+    assert(regionAt(Number.NaN, 500).id === regionAt(0, 500).id, "NaN não foi normalizado");
+    return "bordas e entradas não finitas tratadas";
   });
 
   const failures = checks.filter((item) => !item.passed).length;

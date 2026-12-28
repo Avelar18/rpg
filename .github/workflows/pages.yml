@@ -41,6 +41,9 @@ jobs:
       - name: Install dependencies
         working-directory: jogo
         run: npm install --no-audit --no-fund
+      - name: Automated engine QA
+        working-directory: jogo
+        run: npm run test
       - name: Typecheck and production build
         working-directory: jogo
         run: npm run build
