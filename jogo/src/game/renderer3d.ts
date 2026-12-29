@@ -53,17 +53,17 @@ import {
   type EnterableHouse,
 } from "./world";
 
-import casaUrl from "../../../modelos3d/ambientes/casa_ruinas.glb";
-import portaoUrl from "../../../modelos3d/ambientes/portao_catedral.glb";
-import fachadaUrl from "../../../modelos3d/ambientes/fachada_gotica.glb";
-import lapideRedondaUrl from "../../../modelos3d/ambientes/lapide_arredondada.glb";
-import lapideCruzUrl from "../../../modelos3d/ambientes/lapide_cruz.glb";
-import lapideObeliscoUrl from "../../../modelos3d/ambientes/lapide_obelisco.glb";
-import mausoleuUrl from "../../../modelos3d/ambientes/mausoleu.glb";
-import tochaUrl from "../../../modelos3d/ambientes/tocha.glb";
-import bauUrl from "../../../modelos3d/ambientes/bau_loot.glb";
-import altarUrl from "../../../modelos3d/ambientes/altar_coracao.glb";
-import rochasUrl from "../../../modelos3d/ambientes/rochas.glb";
+import casaUrl from "../assets/models/casa_ruinas.glb";
+import portaoUrl from "../assets/models/portao_catedral.glb";
+import fachadaUrl from "../assets/models/fachada_gotica.glb";
+import lapideRedondaUrl from "../assets/models/lapide_arredondada.glb";
+import lapideCruzUrl from "../assets/models/lapide_cruz.glb";
+import lapideObeliscoUrl from "../assets/models/lapide_obelisco.glb";
+import mausoleuUrl from "../assets/models/mausoleu.glb";
+import tochaUrl from "../assets/models/tocha.glb";
+import bauUrl from "../assets/models/bau_loot.glb";
+import altarUrl from "../assets/models/altar_coracao.glb";
+import rochasUrl from "../assets/models/rochas.glb";
 // Texturas PBR CC0 do Poly Haven (512px WebP, ver CREDITOS.md na raiz do
 // Space): chão por bioma, paralelepípedo, pedra, madeira, telha e casca.
 import forestDiff from "../assets/textures/forest-diff.webp";
@@ -4557,15 +4557,21 @@ export class Renderer3D {
         let tex = this.floaterTexCache.get(entry.text);
         if (!tex) {
           const c = document.createElement("canvas");
-          c.width = 256;
+          c.width = 384;
           c.height = 80;
           const g = c.getContext("2d") as CanvasRenderingContext2D;
-          g.font = "700 40px Spectral, Georgia, serif";
+          let fontPx = 40;
+          g.font = `700 ${fontPx}px Spectral, Georgia, serif`;
+          const measured = g.measureText(f.text).width;
+          if (measured > 360) {
+            fontPx = Math.max(22, Math.floor(fontPx * 360 / measured));
+            g.font = `700 ${fontPx}px Spectral, Georgia, serif`;
+          }
           g.textAlign = "center";
           g.shadowColor = "rgba(0,0,0,0.9)";
           g.shadowBlur = 7;
           g.fillStyle = f.color;
-          g.fillText(f.text, 128, 52);
+          g.fillText(f.text, 192, 52);
           tex = new THREE.CanvasTexture(c);
           if (this.floaterTexCache.size >= 96) {
             const oldest = this.floaterTexCache.keys().next().value as string;
@@ -4581,7 +4587,10 @@ export class Renderer3D {
       entry.sprite.position.set(wx(f.x), gy(f.x, f.y) + 2.5 + (1.1 - clamp(f.life, 0, 1.1)) * 0.7, wz(f.y));
       const pop = 1 + Math.max(0, f.life - 0.8) * 2.4; // nasce grande, assenta
       const s = clamp(f.size / 17, 0.75, 1.5) * pop;
-      entry.sprite.scale.set(2.3 * s, 0.72 * s, 1);
+      // Largura acompanha o texto: fala curta não vira faixa, número não estica.
+      const wide = clamp(0.55 + f.text.length * 0.09, 0.8, 2.1);
+      entry.sprite.scale.set(2.3 * s * wide, 0.72 * s, 1);
+      (entry.sprite.material as THREE.SpriteMaterial).opacity = clamp(f.life / 0.35, 0, 1);
     });
 
     // --- Luzes e clima

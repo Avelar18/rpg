@@ -466,7 +466,7 @@ export class Game {
       if (threat && threatScore < 760) {
         const assisting = threat === assistThreat;
         if (assisting && !guard.assisting) {
-          this.floater(guard.x, guard.y - 52, "Guarda: segura, Kael!", "#f3d97b", 15);
+          this.floater(guard.x, guard.y - 52, "Segura, Kael!", "#f3d97b", 15);
         }
         guard.assisting = assisting;
         guard.targetId = threat.id;
@@ -499,7 +499,7 @@ export class Game {
             threat.kx += Math.cos(a) * 330;
             threat.ky += Math.sin(a) * 330;
             if (threat.state === "idle") threat.state = "return";
-            this.floater(threat.x, threat.y - threat.radius - 18, "Guarda: recue!", "#f3d97b", 15);
+            this.floater(threat.x, threat.y - threat.radius - 18, "Recue!", "#f3d97b", 15);
             this.burst(threat.x, threat.y, 8, "#f3d97b", 170);
             this.onEvent({ type: "sound", name: "hit" });
             if (threat.hp <= 0 && threat.state !== "dead") {
@@ -655,7 +655,7 @@ export class Game {
     this.onEvent({
       type: "toast",
       text: item.slot === "weapon"
-        ? `${item.name} equipado — ${weaponStyleFor(item).attackName} · Especial: ${weaponStyleFor(item).specialName}.`
+        ? `${item.name} equipado · Especial: ${weaponStyleFor(item).specialName}`
         : `${item.name} equipado.`,
     });
     this.onEvent({ type: "save" });
@@ -812,7 +812,7 @@ export class Game {
       this.burst(chest.x, chest.y, 30, "#f3d97b", 190);
       this.floater(chest.x, chest.y - 40, `+${chest.gold} ouro · +${wood} madeira · +${stone} pedra`, "#f3d97b", 20);
       this.onEvent({ type: "sound", name: "chest" });
-      this.onEvent({ type: "toast", text: `${chest.label}: +${chest.gold} ouro, +${wood} madeira, +${stone} pedra${essence ? ` e +${essence} essência` : ""}.` });
+      this.onEvent({ type: "toast", text: `${chest.label}: +${chest.gold} ouro · +${wood} madeira · +${stone} pedra${essence ? ` · +${essence} essência` : ""}` });
       this.onEvent({ type: "save" });
       return true;
     }
@@ -820,21 +820,21 @@ export class Game {
       this.save.hasKey = true;
       this.burst(KEY_POS.x, KEY_POS.y, 30, "#e8e0cc", 170);
       this.onEvent({ type: "sound", name: "key" });
-      this.onEvent({ type: "toast", text: "Você pegou a Chave de Osso. O portão da catedral pode ser aberto." });
+      this.onEvent({ type: "toast", text: "Chave de Osso obtida. Abra o portão da catedral." });
       if (this.save.stage === "chave") this.setStage("floresta");
       this.onEvent({ type: "save" });
       return true;
     }
     if (t.kind === "portao") {
       if (!this.save.hasKey) {
-        this.onEvent({ type: "toast", text: "Trancado. A fechadura tem forma de osso — Marta falou da Chave de Osso no cemitério." });
+        this.onEvent({ type: "toast", text: "Trancado: falta a Chave de Osso (cemitério)." });
         return true;
       }
       this.save.gateOpen = true;
       this.shake = Math.max(this.shake, 6);
       this.burst(GATE.x, GATE.y, 40, "#9aa3b8", 220);
       this.onEvent({ type: "sound", name: "gate" });
-      this.onEvent({ type: "toast", text: "A Chave de Osso gira. O portão da Catedral do Eclipse se abre…" });
+      this.onEvent({ type: "toast", text: "O portão da Catedral do Eclipse se abre…" });
       if (this.save.stage === "portao" || this.save.stage === "floresta" || this.save.stage === "chave")
         this.setStage("chefao");
       this.onEvent({ type: "save" });
@@ -852,7 +852,7 @@ export class Game {
   afterMarta() {
     if (this.save.stage === "falar-marta") {
       this.setStage(this.save.hasKey ? "floresta" : "chave");
-      this.onEvent({ type: "toast", text: "Saia pelo portão leste: cultistas guardam a estrada. Mate, pegue o loot que cair e equipe no inventário." });
+      this.onEvent({ type: "toast", text: "Portão leste: cultistas na estrada. Pegue o loot!" });
     }
   }
   afterPrisioneiro(libertou: boolean) {
@@ -864,7 +864,7 @@ export class Game {
         e.state = "chase";
         this.enemies.push(e);
       }
-      this.onEvent({ type: "toast", text: "O selo quebra com um grito de ferro. Cultistas vêm pela floresta!" });
+      this.onEvent({ type: "toast", text: "O selo quebrou: cultistas na floresta!" });
     }
     if (this.save.stage === "floresta") this.setStage(this.save.hasKey ? "portao" : "chave");
   }
@@ -1077,7 +1077,7 @@ export class Game {
     const house = enterableHouseAt(this.px, this.py);
     if (house && house.id !== this.insideHouseId) {
       this.insideHouseId = house.id;
-      this.onEvent({ type: "toast", text: `${house.name} — o teto clareia para você se ver lá dentro.` });
+      this.onEvent({ type: "toast", text: house.name });
     } else if (!house) {
       this.insideHouseId = null;
     }
@@ -1552,7 +1552,6 @@ export class Game {
       this.impacts.push({ x: this.px, y: this.py, crit: true, kill: false, life: 0.6 });
       this.onEvent({ type: "sound", name: "levelup" });
       this.onEvent({ type: "levelup", level: this.save.level });
-      this.onEvent({ type: "toast", text: `Nível ${this.save.level}! Derrote mobs e equipe os itens que eles dropam para ficar mais forte.` });
       this.onEvent({ type: "save" });
     }
   }
@@ -1879,7 +1878,7 @@ export class Game {
     const stage = frac < 0.33 ? 2 : frac < 0.66 ? 1 : 0;
     if (stage > (e.summonStage ?? 0)) {
       e.summonStage = stage;
-      this.onEvent({ type: "toast", text: stage === 2 ? "Fase final: Malachar entra em fúria — esquive da área vermelha!" : "Fase 2: Malachar chama cultistas do Eclipse!" });
+      this.onEvent({ type: "toast", text: stage === 2 ? "Fase final: esquive da área vermelha!" : "Fase 2: cultistas do Eclipse!" });
       this.onEvent({ type: "sound", name: "boss" });
       for (let i = 0; i < 2; i++) {
         const a = this.random() * Math.PI * 2;
@@ -2133,8 +2132,20 @@ export class Game {
     }
   }
   private floater(x: number, y: number, text: string, color: string, size: number) {
-    this.floaters.push({ x, y, text, color, life: 0.95, size });
-    if (this.floaters.length > 40) this.floaters.shift();
+    // Mesmo texto no mesmo lugar: só renova a vida, não empilha cópia.
+    const dup = this.floaters.find((f) => f.text === text && Math.hypot(f.x - x, f.y - y) < 120);
+    if (dup) { dup.life = Math.max(dup.life, 0.95); return; }
+    // Texto longo (fala/aviso) não nasce sobre outro texto longo vizinho.
+    if (text.length > 10 && this.floaters.some((f) => f.text.length > 10 && Math.hypot(f.x - x, f.y - y) < 240)) return;
+    // Escada: quem nasce perto de outros sobe e desloca para o lado,
+    // em vez de cair exatamente em cima e virar borrão ilegível.
+    const near = this.floaters.filter((f) => Math.abs(f.x - x) < 150 && Math.abs(f.y - y) < 60).length;
+    const slot = near % 4;
+    const fx = x + (slot === 1 ? -52 : slot === 2 ? 52 : slot === 3 ? -26 : 0);
+    const fy = y - Math.min(near, 3) * 30;
+    this.floaters.push({ x: fx, y: fy, text, color, life: 0.95, size });
+    // Teto baixo: combate legível vale mais que todos os números.
+    if (this.floaters.length > 16) this.floaters.shift();
   }
 
   // ---- desenho -------------------------------------------------------------

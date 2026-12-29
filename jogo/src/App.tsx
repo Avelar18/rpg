@@ -46,6 +46,18 @@ declare global {
   }
 }
 
+/** Aviso lateral único (toast, dica, região, nível): fila de 1 por vez,
+ *  encostado na borda esquerda, some sozinho em 3–4 s com fade.
+ *  Nada informativo mora no centro da tela (pedido do Luiz). */
+interface Notice {
+  id: number;
+  kind: "info" | "tip" | "region" | "level";
+  kicker?: string;
+  text: string;
+  sub?: string;
+  leaving?: boolean;
+}
+
 interface Dialogue {
   title: string;
   pages: StoryPage[];
@@ -76,9 +88,7 @@ export function App() {
   const [showInventory, setShowInventory] = useState(false);
   const [confirmNew, setConfirmNew] = useState(false);
   const [mutedUi, setMutedUi] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
-  const [regionBanner, setRegionBanner] = useState<{ name: string; hook: string } | null>(null);
-  const [levelBanner, setLevelBanner] = useState<number | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [rendererUi, setRendererUi] = useState<"loading" | "ready" | "failed">("loading");
   const [loadingLabel, setLoadingLabel] = useState("Erguendo Valdris em 3D…");
@@ -144,19 +154,21 @@ export function App() {
   const inputAnchorRef = useRef<InputAnchor | null>(null);
   const [camYawUi, setCamYawUi] = useState(-Math.PI / 2);
   const [joyKnob, setJoyKnob] = useState<{ x: number; y: number } | null>(null);
-  const toastTimerRef = useRef<number>(0);
-  const regionTimerRef = useRef<number>(0);
-  const levelTimerRef = useRef<number>(0);
+  const noticeTimerRef = useRef<number>(0);
+  const noticeQueueRef = useRef<Notice[]>([]);
+  const noticeActiveRef = useRef<Notice | null>(null);
+  const noticeSeqRef = useRef(0);
+  const lastTutorialRef = useRef<{ id: string; at: number } | null>(null);
   const persistTimerRef = useRef<number>(0);
   const pendingSaveRef = useRef<SaveState | null>(null);
 
   const saveMutation = useMutation({
     mutationFn: (state: SaveState) => api.saveProgress({ state }),
     onSuccess: (result) => {
-      if (!result.ok) showToast("Não foi possível salvar o progresso neste dispositivo.");
+      if (!result.ok) showToast("Não foi possível salvar o progresso.");
       queryClient.invalidateQueries({ queryKey: ["save"] });
     },
-    onError: () => showToast("Falha ao salvar. Verifique o armazenamento do navegador."),
+    onError: () => showToast("Falha ao salvar o progresso."),
   });
   const resetMutation = useMutation({
     mutationFn: () => api.resetSave({}),
@@ -203,10 +215,57 @@ export function App() {
     }
   }, []);
 
+  // Fila lateral de avisos: 1 por vez, 3–4 s cada, fade na saída.
+  // Toast, dica tutorial, região e nível passam todos por aqui — nunca
+  // dois textos empilhados e nunca nada no centro tampando o Kael.
+  const advanceNoticeRef = useRef<() => void>(() => undefined);
+  const advanceNotice = useCallback(() => {
+    const next = noticeQueueRef.current.shift();
+    if (!next) {
+      noticeActiveRef.current = null;
+      setNotice(null);
+      return;
+    }
+    noticeActiveRef.current = next;
+    setNotice(next);
+    const ms = next.kind === "tip" ? 3400
+      : next.kind === "region" ? 3600
+      : next.kind === "level" ? 3000
+      : Math.min(4000, Math.max(3000, 2400 + next.text.length * 22));
+    window.clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = window.setTimeout(() => {
+      setNotice((cur) => (cur && cur.id === next.id ? { ...cur, leaving: true } : cur));
+      noticeTimerRef.current = window.setTimeout(() => {
+        noticeActiveRef.current = null;
+        advanceNoticeRef.current();
+      }, 380);
+    }, ms);
+  }, []);
+  advanceNoticeRef.current = advanceNotice;
+
+  const enqueueNotice = useCallback((n: Omit<Notice, "id" | "leaving">) => {
+    const key = `${n.kicker ?? ""}|${n.text}`;
+    const dup = [noticeActiveRef.current, ...noticeQueueRef.current]
+      .some((x) => x && `${x.kicker ?? ""}|${x.text}` === key);
+    if (dup) return;
+    noticeQueueRef.current.push({ ...n, id: ++noticeSeqRef.current });
+    // Fila curta: no máximo 3 esperando; aviso velho não vale a espera.
+    if (noticeQueueRef.current.length > 3) {
+      noticeQueueRef.current.splice(0, noticeQueueRef.current.length - 3);
+    }
+    if (!noticeActiveRef.current) advanceNotice();
+  }, [advanceNotice]);
+
   const showToast = useCallback((text: string) => {
-    setToast(text);
-    window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 4200);
+    enqueueNotice({ kind: "info", text });
+  }, [enqueueNotice]);
+
+  const clearNotices = useCallback(() => {
+    window.clearTimeout(noticeTimerRef.current);
+    noticeQueueRef.current = [];
+    noticeActiveRef.current = null;
+    lastTutorialRef.current = null;
+    setNotice(null);
   }, []);
 
   const handleEvent = useCallback(
@@ -220,17 +279,13 @@ export function App() {
           showToast(e.text);
           break;
         case "region":
-          setRegionBanner({ name: e.name, hook: REGION_HOOKS[e.name] ?? "" });
-          window.clearTimeout(regionTimerRef.current);
-          regionTimerRef.current = window.setTimeout(() => setRegionBanner(null), 4400);
+          enqueueNotice({ kind: "region", kicker: "REGIÃO", text: e.name, sub: REGION_HOOKS[e.name] || undefined });
           break;
         case "save":
           if (game) persist(game.save);
           break;
         case "levelup":
-          setLevelBanner(e.level);
-          window.clearTimeout(levelTimerRef.current);
-          levelTimerRef.current = window.setTimeout(() => setLevelBanner(null), 2400);
+          enqueueNotice({ kind: "level", kicker: "NÍVEL", text: `Nível ${e.level}!`, sub: "Parte da vida recuperada" });
           break;
         case "death":
           window.setTimeout(() => setDefeated(true), 900);
@@ -258,12 +313,13 @@ export function App() {
           break;
       }
     },
-    [persist, showToast],
+    [persist, showToast, enqueueNotice],
   );
   const handleEventRef = useRef(handleEvent);
   handleEventRef.current = handleEvent;
 
   const startGame = useCallback((save: SaveState) => {
+    clearNotices();
     requestLandscape();
     const game = new Game(structuredClone(save), (e) => handleEventRef.current(e));
     gameRef.current = game;
@@ -273,7 +329,7 @@ export function App() {
     setDialogue(null);
     setSnap(game.snapshot());
     setScreen("game");
-  }, [requestLandscape]);
+  }, [requestLandscape, clearNotices]);
 
   const beginIntro = useCallback(() => {
     const save = newSave();
@@ -288,7 +344,7 @@ export function App() {
         save.stage = "falar-marta";
         persist(save);
         startGame(save);
-        showToast("Você desperta na praça, em zona segura. Siga a seta dourada até Marta.");
+        showToast("Zona segura. Siga a seta até Marta.");
       },
     });
   }, [persist, startGame, showToast]);
@@ -318,6 +374,21 @@ export function App() {
     startGame(save);
     showToast(`Objetivo: ${OBJECTIVES[save.stage].title}`);
   }, [saveQuery.data, beginIntro, startGame, showToast]);
+
+  // Dica tutorial: entra na fila lateral uma única vez por dica e some
+  // sozinha — antes ela ficava fixa no centro até a condição mudar.
+  const tutorialSnap = snap?.tutorial ?? null;
+  useEffect(() => {
+    if (screen !== "game" || !tutorialSnap || dialogue || defeated || victory || showInventory || rendererUi === "loading") return;
+    const now = Date.now();
+    const last = lastTutorialRef.current;
+    const repeatMs = tutorialSnap.id === "pocao" ? 15000 : 90000;
+    if (last && last.id === tutorialSnap.id && now - last.at < repeatMs) return;
+    lastTutorialRef.current = { id: tutorialSnap.id, at: now };
+    enqueueNotice({ kind: "tip", kicker: tutorialSnap.action, text: tutorialSnap.text });
+    // snap.hp nas deps: reavalia o lembrete de poção enquanto a vida cai.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen, tutorialSnap?.id, tutorialSnap?.action, tutorialSnap?.text, snap?.hp, dialogue, defeated, victory, showInventory, rendererUi, enqueueNotice]);
 
   // ---- loop do jogo --------------------------------------------------------
   useEffect(() => {
@@ -703,7 +774,7 @@ export function App() {
           game.afterPrisioneiro(libertou);
           game.paused = false;
           persist(game.save);
-          if (!libertou) showToast("Você segue viagem. Os gritos ficam para trás… +120 de ouro.");
+          if (!libertou) showToast("+120 de ouro. Os gritos ficam para trás…");
         },
       });
       return;
@@ -1005,50 +1076,32 @@ export function App() {
           )}
 
           {snap?.lowHp && rendererUi !== "loading" && <div className="low-hp-vignette" aria-hidden="true" />}
-          {levelBanner !== null && rendererUi !== "loading" && (
-            <div className="pointer-events-none absolute inset-x-0 top-[17%] z-20 text-center" role="status">
-              <p className="level-banner font-display">NÍVEL {levelBanner}</p>
-              <p className="mt-1 text-xs tracking-[.25em] text-[#e8dcc0] drop-shadow-[0_2px_8px_rgba(0,0,0,.95)]">PARTE DA VIDA RECUPERADA · CONTINUE O LOOP</p>
-            </div>
-          )}
-          {snap?.tutorial && rendererUi !== "loading" && !dialogue && !defeated && !victory && !showInventory && (
-            <div className="pointer-events-none absolute inset-x-0 bottom-36 z-20 flex justify-center px-4 sm:bottom-32" role="status" aria-live="polite">
-              <p className="tutorial-chip"><b>{snap.tutorial.action}</b><span>{snap.tutorial.text}</span></p>
-            </div>
-          )}
-
-          {/* banner de região */}
-          {regionBanner && rendererUi !== "loading" && (
-            <div className="pointer-events-none absolute inset-x-0 top-[26%] px-6 text-center">
-              <p className="font-display fade-up text-3xl text-[#e8e0cc] drop-shadow-[0_4px_16px_rgba(0,0,0,0.95)] sm:text-4xl">
-                {regionBanner.name}
-              </p>
-              <div className="mx-auto mt-2 h-px w-44 bg-gradient-to-r from-transparent via-[#c9a227] to-transparent" />
-              {regionBanner.hook && (
-                <p className="fade-up mx-auto mt-2 max-w-md text-sm italic text-[#d8d0c1] drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)]">
-                  {regionBanner.hook}
-                </p>
-              )}
-            </div>
-          )}
-
-          {/* toast */}
-          {toast && rendererUi !== "loading" && (
-            <div className="pointer-events-none absolute bottom-44 left-3 z-20 max-w-[min(320px,52vw)] sm:bottom-36 sm:left-5">
-              <p role="status" aria-live="polite" className="fade-up rounded-md border border-[#c9a227]/50 bg-black/80 px-3 py-2 text-left text-[13px] leading-snug text-[#f5f0e1]">
-                {toast}
+          {/* Aviso lateral único: toast/dica/região/nível em fila, 1 por
+              vez, encostado na esquerda e com tempo limitado (3–4 s).
+              O centro da tela fica livre para o Kael e o combate. */}
+          {notice && rendererUi !== "loading" && (
+            <div className="hud-notice-wrap pointer-events-none absolute left-3 top-3 z-20 sm:left-5 sm:top-5">
+              <p
+                key={notice.id}
+                role="status"
+                aria-live="polite"
+                className={`hud-notice hud-notice-${notice.kind}${notice.leaving ? " hud-notice-leaving" : ""}`}
+              >
+                {notice.kicker && <b>{notice.kicker}</b>}
+                <span>{notice.text}</span>
+                {notice.sub && <small>{notice.sub}</small>}
               </p>
             </div>
           )}
 
           {/* botão de interação */}
           {interact && rendererUi !== "loading" && !dialogue && !defeated && !victory && !showInventory && (
-            <div className="pointer-events-none absolute inset-x-0 bottom-44 z-30 flex justify-center px-4 sm:bottom-36">
+            <div className="pointer-events-none absolute left-3 top-[44%] z-30 sm:left-5">
               <button
                 type="button"
                 aria-label={interact.label}
                 onClick={doInteract}
-                className="btn-gothic btn-gothic-primary fade-up pointer-events-auto flex min-h-14 touch-manipulation items-center gap-2 rounded-full px-6 py-3.5 text-base font-bold"
+                className="btn-gothic btn-gothic-primary fade-up pointer-events-auto flex min-h-12 max-w-[46vw] touch-manipulation items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold"
               >
                 <Glyph name="talk" /> <span>{interact.label}</span>
               </button>
@@ -1238,7 +1291,7 @@ export function App() {
                 onClick={() => {
                   setVictory(false);
                   if (gameRef.current) gameRef.current.paused = false;
-                  showToast("Mundo livre: explore, abra os baús restantes e fique mais forte.");
+                  showToast("Mundo livre: explore e fique mais forte.");
                 }}
                 className="btn-gothic btn-gothic-primary rounded-md px-5 py-4 text-lg font-bold"
               >
