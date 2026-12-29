@@ -466,7 +466,7 @@ export class Game {
       if (threat && threatScore < 760) {
         const assisting = threat === assistThreat;
         if (assisting && !guard.assisting) {
-          this.floater(guard.x, guard.y - 52, "Segura, Kael!", "#f3d97b", 15);
+          this.floater(guard.x, guard.y - 52, "Segura, Kael!", "#f3d97b", 13);
         }
         guard.assisting = assisting;
         guard.targetId = threat.id;
@@ -499,7 +499,7 @@ export class Game {
             threat.kx += Math.cos(a) * 330;
             threat.ky += Math.sin(a) * 330;
             if (threat.state === "idle") threat.state = "return";
-            this.floater(threat.x, threat.y - threat.radius - 18, "Recue!", "#f3d97b", 15);
+            this.floater(threat.x, threat.y - threat.radius - 18, "Recue!", "#f3d97b", 13);
             this.burst(threat.x, threat.y, 8, "#f3d97b", 170);
             this.onEvent({ type: "sound", name: "hit" });
             if (threat.hp <= 0 && threat.state !== "dead") {
@@ -810,7 +810,8 @@ export class Game {
       this.save.materials.pedra = Math.min(9999, this.save.materials.pedra + stone);
       this.save.materials.essencia = Math.min(9999, this.save.materials.essencia + essence);
       this.burst(chest.x, chest.y, 30, "#f3d97b", 190);
-      this.floater(chest.x, chest.y - 40, `+${chest.gold} ouro · +${wood} madeira · +${stone} pedra`, "#f3d97b", 20);
+      // Detalhe do baú vai no aviso lateral; no mundo, só o ouro, pequeno.
+      this.floater(chest.x, chest.y - 40, `+${chest.gold} ouro`, "#f3d97b", 15);
       this.onEvent({ type: "sound", name: "chest" });
       this.onEvent({ type: "toast", text: `${chest.label}: +${chest.gold} ouro · +${wood} madeira · +${stone} pedra${essence ? ` · +${essence} essência` : ""}` });
       this.onEvent({ type: "save" });
@@ -1140,7 +1141,7 @@ export class Game {
         this.shake = Math.max(this.shake, w.kind === "machado" || w.kind === "martelo" ? 13 : 7);
         this.impacts.push({ x: this.px, y: this.py, crit: true, kill: false, life: 0.45 });
         this.onEvent({ type: "sound", name: w.kind === "cajado" ? "staff" : w.kind === "adaga" ? "dagger" : w.kind === "lanca" ? "spear" : w.kind === "foice" ? "scythe" : w.kind === "machado" || w.kind === "martelo" || w.kind === "maca" ? "heavy" : "special" });
-        this.floater(this.px, this.py - 92, w.specialName, w.color, 21);
+        // Nome do especial já está no botão; nada de texto grande no centro.
         const alive = this.enemies.filter((e) => e.state !== "dead" && e.state !== "dormant");
         if (w.kind === "adaga") {
           // Dança das Sombras: surge atrás do alvo mais próximo e apunhala.
@@ -1210,7 +1211,7 @@ export class Game {
           if (w.kind === "foice" && hits > 0) {
             const heal = Math.round(s.maxHp * 0.08 + hits * 4);
             this.hp = Math.min(s.maxHp, this.hp + heal);
-            this.floater(this.px, this.py - 64, `+${heal} colheita`, "#c084fc", 17);
+            this.floater(this.px, this.py - 64, `+${heal} colheita`, "#c084fc", 14);
           }
           if (w.kind === "machado" || w.kind === "martelo") {
             this.burst(this.px, this.py, 42, "#d6c9a8", 360);
@@ -1218,7 +1219,7 @@ export class Game {
           }
         }
       } else if (this.energy < 50) {
-        this.floater(this.px, this.py - 46, "Energia insuficiente", "#a78bfa", 15);
+        this.floater(this.px, this.py - 46, "Sem energia", "#a78bfa", 13);
       }
     }
     this.specialTimer -= dt;
@@ -1230,11 +1231,11 @@ export class Game {
         this.save.potions -= 1;
         this.hp = Math.min(s.maxHp, this.hp + s.potionHeal);
         this.burst(this.px, this.py, 18, "#4ade80", 120);
-        this.floater(this.px, this.py - 46, `+${s.potionHeal}`, "#4ade80", 19);
+        this.floater(this.px, this.py - 46, `+${s.potionHeal}`, "#4ade80", 16);
         this.onEvent({ type: "sound", name: "potion" });
         this.onEvent({ type: "save" });
       } else if (this.save.potions <= 0) {
-        this.floater(this.px, this.py - 46, "Sem poções", "#f87171", 15);
+        this.floater(this.px, this.py - 46, "Sem poções", "#f87171", 13);
       }
     }
 
@@ -1422,7 +1423,7 @@ export class Game {
         && o.state !== "dead" && o.state !== "dormant" && dist(o.x, o.y, e.x, e.y) < 340);
       if (ward) {
         raw *= 0.72;
-        if (this.random() < 0.35) this.floater(e.x, e.y - e.radius - 30, "Selo do Eclipse", "#c4a5ff", 13);
+        // Selo do necromante se lê pelo anel/efeito, sem texto repetido.
       }
     }
     if (e.affixes.includes("Blindado")) raw *= 0.78;
@@ -1435,7 +1436,7 @@ export class Game {
     this.comboTimer = this.stats.comboWindow;
     this.energy = clamp(this.energy + 7, 0, 100);
     if (this.combo === 10 || this.combo === 25 || this.combo === 50) {
-      this.floater(this.px, this.py - 78, `Combo x${this.combo}!`, "#f3d97b", 24);
+      // Combo já tem contador pequeno na borda direita.
       this.ring(this.px, this.py, "#f3d97b");
       this.energy = clamp(this.energy + 8, 0, 100);
     }
@@ -1449,7 +1450,7 @@ export class Game {
     if (crit || finisher) this.shake = Math.max(this.shake, crit ? 6.5 : 5);
     this.impacts.push({ x: e.x, y: e.y, crit, kill: e.hp <= 0, life: 0.32 });
     if (this.impacts.length > 14) this.impacts.shift();
-    this.floater(e.x + (this.random() - 0.5) * 24, e.y - e.radius - 14, crit ? `${dmg}!` : `${dmg}`, crit ? "#fbbf24" : "#f5f0e1", crit ? 40 : 21);
+    this.floater(e.x + (this.random() - 0.5) * 24, e.y - e.radius - 14, crit ? `${dmg}!` : `${dmg}`, crit ? "#fbbf24" : "#f5f0e1", crit ? 26 : 16);
     // Sangue e faíscas em cone na direção do golpe (leitura do impacto).
     this.spray(e.x, e.y, angle, crit ? 18 : 10, "#b91c1c", 300, 0.85);
     this.spray(e.x, e.y - 12, angle, crit ? 12 : 6, "#ffe9a8", 430, 0.55);
@@ -1464,7 +1465,7 @@ export class Game {
       this.spray(e.x, e.y, 0, 26, "#fb923c", 520, 0.8);
       this.impacts.push({ x: e.x, y: e.y, crit: true, kill: true, life: 0.5 });
       if (dist(this.px, this.py, e.x, e.y) < 150) this.hurtPlayer(e.damage * 0.9, e.name);
-      this.floater(e.x, e.y - e.radius - 60, "EXPLODIU!", "#fb923c", 20);
+      // Explosão se lê pelo efeito; sem grito de texto no centro.
     }
     e.state = "dead";
     e.timer = 0.6;
@@ -1501,7 +1502,7 @@ export class Game {
     if (materialRoll < (e.kind === "chefao" || e.kind === "bruto" || e.kind === "golem" ? 1 : 0.34)) {
       const amount = e.kind === "chefao" ? 4 : 1;
       this.save.materials[material] = Math.min(9999, this.save.materials[material] + amount);
-      this.floater(e.x, e.y - e.radius - 48, `+${amount} ${material === "essencia" ? "essência" : material}`, "#d8c99f", 14);
+      this.floater(e.x, e.y - e.radius - 48, `+${amount} ${material === "essencia" ? "essência" : material}`, "#d8c99f", 13);
     }
     const dropChance = e.kind === "chefao" || e.kind === "bruto" || e.kind === "golem" ? 1
       : e.kind === "cavaleiro" || e.kind === "necromante" ? 0.72 : 0.52;
@@ -1530,7 +1531,7 @@ export class Game {
   }
 
   private gainXp(amount: number, x: number, y: number) {
-    this.floater(x, y - 52, `+${amount} XP`, "#93c5fd", 15);
+    this.floater(x, y - 52, `+${amount} XP`, "#93c5fd", 13);
     this.save.xp += amount;
     let need = xpForNext(this.save.level);
     let leveled = false;
@@ -1545,7 +1546,7 @@ export class Game {
       // e avisa. Quem deixa o Kael forte são os itens dropados.
       this.refreshStats(0.25);
       this.levelUpTimer = 2.4;
-      this.floater(this.px, this.py - 74, `Nível ${this.save.level}!`, "#f3d97b", 24);
+      // Nível novo vai no aviso lateral, não em texto grande sobre o Kael.
       this.ring(this.px, this.py, "#f3d97b");
       this.burst(this.px, this.py, 54, "#f3d97b", 300);
       this.burst(this.px, this.py, 30, "#a78bfa", 220);
@@ -1575,7 +1576,7 @@ export class Game {
       const restored = Math.min(healing, vampiric.maxHp - vampiric.hp);
       if (restored > 0) {
         vampiric.hp += restored;
-        this.floater(vampiric.x, vampiric.y - vampiric.radius - 34, `+${restored} dreno`, "#c084fc", 14);
+        this.floater(vampiric.x, vampiric.y - vampiric.radius - 34, `+${restored} dreno`, "#c084fc", 13);
         this.burst(vampiric.x, vampiric.y, 7, "#a855f7", 150);
       }
     }
@@ -1584,7 +1585,7 @@ export class Game {
     this.hitStop = Math.max(this.hitStop, 0.04);
     this.shake = Math.max(this.shake, 7);
     this.combo = 0;
-    this.floater(this.px, this.py - 50, `-${dmg}`, "#f87171", 20);
+    this.floater(this.px, this.py - 50, `-${dmg}`, "#f87171", 16);
     this.burst(this.px, this.py, 12, "#b91c1c", 200);
     this.onEvent({ type: "sound", name: "hurt" });
     if (this.hp <= 0) {
@@ -1627,7 +1628,7 @@ export class Game {
           if (ally) {
             const heal = Math.round(ally.maxHp * 0.1);
             ally.hp = Math.min(ally.maxHp, ally.hp + heal);
-            this.floater(ally.x, ally.y - ally.radius - 34, `+${heal} selo`, "#c4a5ff", 15);
+            this.floater(ally.x, ally.y - ally.radius - 34, `+${heal} selo`, "#c4a5ff", 13);
             this.burst(ally.x, ally.y, 16, "#a78bfa", 170);
             this.burst(e.x, e.y, 12, "#a78bfa", 150);
             e.supportTimer = 5;
@@ -2073,23 +2074,23 @@ export class Game {
         d.life = 0;
         if (d.kind === "gold") {
           this.save.gold += d.amount;
-          this.floater(this.px + (this.random() - 0.5) * 30, this.py - 44, `+${d.amount} ouro`, "#f3d97b", 14);
+          this.floater(this.px + (this.random() - 0.5) * 30, this.py - 44, `+${d.amount} ouro`, "#f3d97b", 13);
           this.onEvent({ type: "sound", name: "coin" });
         } else if (d.kind === "item" && d.item) {
           if (this.save.inventory.length < 60) {
             this.save.inventory.push(d.item);
             this.tutorialFlags.looted = true;
-            this.floater(this.px, this.py - 56, "+ item", RARITY_COLOR[d.item.rarity], 15);
+            this.floater(this.px, this.py - 56, "+ item", RARITY_COLOR[d.item.rarity], 14);
           } else {
             const value = itemSellValue(d.item);
             this.save.gold += value;
-            this.floater(this.px, this.py - 56, `Mochila cheia: +${value} ouro`, "#f3d97b", 15);
+            this.floater(this.px, this.py - 56, `+${value} ouro`, "#f3d97b", 14);
           }
           this.onEvent({ type: "sound", name: "key" });
           this.onEvent({ type: "save" });
         } else {
           this.save.potions = Math.min(20, this.save.potions + 1);
-          this.floater(this.px, this.py - 48, "+1 poção", "#4ade80", 16);
+          this.floater(this.px, this.py - 48, "+1 poção", "#4ade80", 14);
           this.onEvent({ type: "sound", name: "potion" });
           this.onEvent({ type: "save" });
         }
@@ -2132,20 +2133,25 @@ export class Game {
     }
   }
   private floater(x: number, y: number, text: string, color: string, size: number) {
+    // Texto flutuante é só número/fala curta, pequeno e rápido: informação
+    // de verdade vive no aviso lateral e no cartão do minimapa, nunca
+    // empilhada no centro tampando o Kael (pedido do Luiz).
+    const capped = Math.min(size, 20);
     // Mesmo texto no mesmo lugar: só renova a vida, não empilha cópia.
-    const dup = this.floaters.find((f) => f.text === text && Math.hypot(f.x - x, f.y - y) < 120);
-    if (dup) { dup.life = Math.max(dup.life, 0.95); return; }
-    // Texto longo (fala/aviso) não nasce sobre outro texto longo vizinho.
-    if (text.length > 10 && this.floaters.some((f) => f.text.length > 10 && Math.hypot(f.x - x, f.y - y) < 240)) return;
+    const dup = this.floaters.find((f) => f.text === text && Math.hypot(f.x - x, f.y - y) < 160);
+    if (dup) { dup.life = Math.max(dup.life, 0.8); return; }
+    // No máximo um texto longo por vez na tela inteira.
+    if (text.length > 14 && this.floaters.some((f) => f.text.length > 14)) return;
+    if (text.length > 10 && this.floaters.some((f) => f.text.length > 10 && Math.hypot(f.x - x, f.y - y) < 300)) return;
     // Escada: quem nasce perto de outros sobe e desloca para o lado,
     // em vez de cair exatamente em cima e virar borrão ilegível.
     const near = this.floaters.filter((f) => Math.abs(f.x - x) < 150 && Math.abs(f.y - y) < 60).length;
     const slot = near % 4;
     const fx = x + (slot === 1 ? -52 : slot === 2 ? 52 : slot === 3 ? -26 : 0);
     const fy = y - Math.min(near, 3) * 30;
-    this.floaters.push({ x: fx, y: fy, text, color, life: 0.95, size });
+    this.floaters.push({ x: fx, y: fy, text, color, life: 0.8, size: capped });
     // Teto baixo: combate legível vale mais que todos os números.
-    if (this.floaters.length > 16) this.floaters.shift();
+    if (this.floaters.length > 10) this.floaters.shift();
   }
 
   // ---- desenho -------------------------------------------------------------

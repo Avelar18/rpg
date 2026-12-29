@@ -35,6 +35,10 @@ import { playSound, setMuted } from "./game/sfx";
 import keyart from "./assets/keyart.webp";
 
 type Screen = "menu" | "story" | "game";
+
+/** Marca visível da versão: menu e pausa mostram, para o Luiz confirmar
+ *  no celular que o bundle novo (avisos fora do centro) já chegou. */
+const BUILD_TAG = "Versão 56 · avisos fora do centro";
 type Snapshot = ReturnType<Game["snapshot"]>;
 
 declare global {
@@ -930,7 +934,7 @@ export function App() {
                 <span className="menu-action-detail">Controles, combate e habilidades.</span>
               </button>
               <div className="mt-1 flex items-center justify-between border-t border-[#c7a957]/20 pt-3 text-[10px] tracking-wider text-[#9da2ae]">
-                <span>PC · WASD + ARRASTAR O MOUSE</span><span>TOQUE · JOYSTICK + ARRASTAR A TELA</span>
+                <span>{BUILD_TAG}</span><span>TOQUE · JOYSTICK + ARRASTAR A TELA</span>
               </div>
             </section>
           </div>
@@ -1069,8 +1073,8 @@ export function App() {
           )}
 
           {snap && snap.combo >= 5 && rendererUi !== "loading" && (
-            <div className="pointer-events-none absolute right-4 top-[38%] text-right" aria-hidden="true">
-              <p className="font-display text-4xl text-[#f3d97b] drop-shadow-[0_3px_12px_rgba(0,0,0,0.95)]">{snap.combo}×</p>
+            <div className="pointer-events-none absolute right-3 top-[34%] text-right" aria-hidden="true">
+              <p className="font-display text-2xl text-[#f3d97b] drop-shadow-[0_3px_12px_rgba(0,0,0,0.95)]">{snap.combo}×</p>
               <p className="font-title text-[10px] tracking-[.3em] text-[#e8dcc0] drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]">COMBO</p>
             </div>
           )}
@@ -1080,7 +1084,7 @@ export function App() {
               vez, encostado na esquerda e com tempo limitado (3–4 s).
               O centro da tela fica livre para o Kael e o combate. */}
           {notice && rendererUi !== "loading" && (
-            <div className="hud-notice-wrap pointer-events-none absolute left-3 top-3 z-20 sm:left-5 sm:top-5">
+            <div className="hud-notice-wrap pointer-events-none absolute left-2 top-2 z-20 sm:left-3 sm:top-3">
               <p
                 key={notice.id}
                 role="status"
@@ -1325,6 +1329,7 @@ export function App() {
             <p className="mt-1 text-center text-sm text-[#9aa3b8]">
               {snap?.region} · Nível {snap?.level} · Progresso salvo automaticamente
             </p>
+            <p className="mt-1 text-center text-[11px] tracking-wide text-[#8a7a4a]">{BUILD_TAG}</p>
             <div className="mt-5 flex flex-col gap-3">
               <button type="button" onClick={togglePause} className="btn-gothic btn-gothic-primary rounded-md px-5 py-3.5 font-bold">
                 Continuar jogando
@@ -1688,7 +1693,7 @@ function DialogueOverlay({
   const current = dialogue.pages[Math.min(page, total - 1)];
 
   return (
-    <div className="absolute inset-0 z-20 flex items-end justify-center bg-black/45 px-3 pb-safe sm:items-center sm:px-4">
+    <div className="absolute inset-0 z-20 flex items-end justify-center bg-black/45 px-3 pb-safe sm:px-4">
       <div className="fade-up mb-4 w-full max-w-xl rounded-lg border border-[#c9a227]/55 bg-[#0d1019]/95 p-5 shadow-[0_18px_50px_rgba(0,0,0,0.8)] sm:mb-0">
         <p className="font-title text-center text-sm tracking-[0.2em] text-[#c9a227]">{dialogue.title.toUpperCase()}</p>
         <div className="mx-auto mt-2 h-px w-32 bg-gradient-to-r from-transparent via-[#c9a227] to-transparent" />

@@ -683,10 +683,14 @@ export function runEngineQaSuite(): QaReport {
     elite.affixes = ["Vampírico"];
     elite.hp = Math.round(elite.maxHp * 0.5);
     const before = elite.hp;
-    for (let i = 0; i < 120; i++) game.update(1 / 60);
-    assert(elite.hp > before, "afixo Vampírico não recuperou vida ao acertar Kael");
-    assert(elite.hp <= elite.maxHp, "dreno ultrapassou a vida máxima do elite");
-    return `elite drenou ${elite.hp - before} HP e respeitou o teto de ${elite.maxHp}`;
+    // Pico de HP durante a janela: depois do dreno, guardas da vila podem
+    // ferir o elite e mascarar a cura se só olharmos o HP final. (Sem
+    // isto o QA do CI falhava e o Pages nunca publicava o bundle novo.)
+    let peak = before;
+    for (let i = 0; i < 120; i++) { game.update(1 / 60); peak = Math.max(peak, elite.hp); }
+    assert(peak > before, "afixo Vampírico não recuperou vida ao acertar Kael");
+    assert(peak <= elite.maxHp, "dreno ultrapassou a vida máxima do elite");
+    return `elite drenou ${peak - before} HP e respeitou o teto de ${elite.maxHp}`;
   });
 
   check("Game design: curva por região, segredo próximo, atalhos e fases do chefão", () => {

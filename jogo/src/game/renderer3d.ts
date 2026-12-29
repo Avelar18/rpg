@@ -4584,12 +4584,12 @@ export class Renderer3D {
         mat.map = tex;
         mat.needsUpdate = true;
       }
-      entry.sprite.position.set(wx(f.x), gy(f.x, f.y) + 2.5 + (1.1 - clamp(f.life, 0, 1.1)) * 0.7, wz(f.y));
-      const pop = 1 + Math.max(0, f.life - 0.8) * 2.4; // nasce grande, assenta
-      const s = clamp(f.size / 17, 0.75, 1.5) * pop;
-      // Largura acompanha o texto: fala curta não vira faixa, número não estica.
-      const wide = clamp(0.55 + f.text.length * 0.09, 0.8, 2.1);
-      entry.sprite.scale.set(2.3 * s * wide, 0.72 * s, 1);
+      entry.sprite.position.set(wx(f.x), gy(f.x, f.y) + 2.35 + (0.8 - clamp(f.life, 0, 0.8)) * 0.55, wz(f.y));
+      const pop = 1 + Math.max(0, f.life - 0.65) * 1.1; // nasce um pouco maior, assenta
+      const s = clamp(f.size / 24, 0.55, 0.95) * pop;
+      // Sprite pequeno de propósito: número/fala curta sem tampar o centro.
+      const wide = clamp(0.5 + f.text.length * 0.06, 0.7, 1.35);
+      entry.sprite.scale.set(1.7 * s * wide, 0.52 * s, 1);
       (entry.sprite.material as THREE.SpriteMaterial).opacity = clamp(f.life / 0.35, 0, 1);
     });
 
