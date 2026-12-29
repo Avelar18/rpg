@@ -53,17 +53,17 @@ import {
   type EnterableHouse,
 } from "./world";
 
-import casaUrl from "../assets/models/casa_ruinas.glb";
-import portaoUrl from "../assets/models/portao_catedral.glb";
-import fachadaUrl from "../assets/models/fachada_gotica.glb";
-import lapideRedondaUrl from "../assets/models/lapide_arredondada.glb";
-import lapideCruzUrl from "../assets/models/lapide_cruz.glb";
-import lapideObeliscoUrl from "../assets/models/lapide_obelisco.glb";
-import mausoleuUrl from "../assets/models/mausoleu.glb";
-import tochaUrl from "../assets/models/tocha.glb";
-import bauUrl from "../assets/models/bau_loot.glb";
-import altarUrl from "../assets/models/altar_coracao.glb";
-import rochasUrl from "../assets/models/rochas.glb";
+import casaUrl from "../../../modelos3d/ambientes/casa_ruinas.glb";
+import portaoUrl from "../../../modelos3d/ambientes/portao_catedral.glb";
+import fachadaUrl from "../../../modelos3d/ambientes/fachada_gotica.glb";
+import lapideRedondaUrl from "../../../modelos3d/ambientes/lapide_arredondada.glb";
+import lapideCruzUrl from "../../../modelos3d/ambientes/lapide_cruz.glb";
+import lapideObeliscoUrl from "../../../modelos3d/ambientes/lapide_obelisco.glb";
+import mausoleuUrl from "../../../modelos3d/ambientes/mausoleu.glb";
+import tochaUrl from "../../../modelos3d/ambientes/tocha.glb";
+import bauUrl from "../../../modelos3d/ambientes/bau_loot.glb";
+import altarUrl from "../../../modelos3d/ambientes/altar_coracao.glb";
+import rochasUrl from "../../../modelos3d/ambientes/rochas.glb";
 // Texturas PBR CC0 do Poly Haven (512px WebP, ver CREDITOS.md na raiz do
 // Space): chão por bioma, paralelepípedo, pedra, madeira, telha e casca.
 import forestDiff from "../assets/textures/forest-diff.webp";
