@@ -4329,16 +4329,7 @@ export class Renderer3D {
         this.scene.add(bg, fg);
         rig.barBg = bg;
         rig.barFg = fg;
-        // Nível pequeno acima do mob.
-        const levelTex = this.textTexture(`Nv. ${e.level}`, "#e8e0cc");
-        const levelSprite = new THREE.Sprite(new THREE.SpriteMaterial({
-          map: levelTex, transparent: true, depthTest: false,
-        }));
-        levelSprite.scale.set(0.72, 0.24, 1);
-        levelSprite.renderOrder = 22;
-        levelSprite.userData.h = h + 0.24;
-        this.scene.add(levelSprite);
-        rig.levelSprite = levelSprite;
+        // Sem rótulo de nível sobre o mob: nome/nível/vida vão no cartão do minimapa.
         // Anel octogonal no chão na cor do tipo: ler a ameaça de longe.
         const tint = ENEMY_TINT[e.kind];
         const ring = new THREE.Mesh(
@@ -4398,13 +4389,6 @@ export class Renderer3D {
           rig.barBg.position.set(ex, gy(e.x, e.y) + h, ez);
           rig.barFg.position.set(ex - 0.575, gy(e.x, e.y) + h, ez);
           rig.barFg.scale.x = 1.15 * clamp(e.hp / e.maxHp, 0, 1);
-        }
-      }
-      if (rig.levelSprite) {
-        const showLevel = visible && e.state !== "dead" && distP < 34;
-        rig.levelSprite.visible = showLevel;
-        if (showLevel) {
-          rig.levelSprite.position.set(ex, gy(e.x, e.y) + (rig.levelSprite.userData.h as number), ez);
         }
       }
       if (!visible) continue;

@@ -936,9 +936,40 @@ export function App() {
                   onClick={() => { setShowInventory(true); if (gameRef.current) gameRef.current.paused = true; }}>
                   <Glyph name="bag" /> <span>INVENTÁRIO</span> <span className="inventory-gold"><Glyph name="coin" /> {snap?.gold ?? 0}</span> <kbd>I</kbd>
                 </button>
-                <div className="hud-map-panel">
-                  <canvas ref={minimapRef} width={220} height={160} className="minimap" aria-label="Minimapa completo de Valdris" />
-                  <p className="hud-region">{snap?.region ?? "Valdris"}{snap?.regionLevel ? ` · ${snap.regionLevel}` : ""}{snap?.safeZone ? " · zona segura" : ""}</p>
+                <div className="flex items-start gap-2">
+                  {/* Cartão resumido ao lado do minimapa: mob alvo e loot
+                      próximo. Nada de info de mob/item no centro da tela;
+                      some sozinho quando não há alvo nem loot perto. */}
+                  {(snap?.target || snap?.nearLoot) && (
+                    <div className="hud-target-card" role="status" aria-label="Alvo e loot próximo">
+                      {snap?.target && (
+                        <div className={snap.target.boss ? "hud-target-boss" : snap.target.elite ? "hud-target-elite" : ""}>
+                          <p className="hud-target-name">
+                            {snap.target.elite || snap.target.boss ? "◆ " : ""}{snap.target.name}
+                            <span> Nv. {snap.target.level}{snap.target.phase ? ` · F${snap.target.phase}` : ""}</span>
+                          </p>
+                          {snap.target.affixes.length > 0 && (
+                            <p className="hud-target-affix">{snap.target.affixes.join(" · ")}</p>
+                          )}
+                          <div className="hud-target-meter" aria-hidden="true">
+                            <span style={{ width: `${Math.max(0, Math.min(100, snap.target.hpFrac * 100))}%` }} />
+                          </div>
+                          <p className="hud-target-hp">{snap.target.hp}/{snap.target.maxHp}</p>
+                        </div>
+                      )}
+                      {snap?.nearLoot && (
+                        <p className="hud-loot-line" style={{ color: RARITY_COLOR[snap.nearLoot.rarity] }}>
+                          <span aria-hidden="true">{snap.nearLoot.delta > 0 ? "▲" : snap.nearLoot.delta < 0 ? "▼" : "="}</span>{" "}
+                          {snap.nearLoot.name}
+                          <span className="hud-loot-meta"> {RARITY_LABEL[snap.nearLoot.rarity]} · {SLOT_LABEL[snap.nearLoot.slot]} Nv. {snap.nearLoot.level}{snap.nearLoot.delta !== 0 ? ` (${snap.nearLoot.delta > 0 ? "+" : ""}${snap.nearLoot.delta})` : ""}</span>
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  <div className="hud-map-panel">
+                    <canvas ref={minimapRef} width={220} height={160} className="minimap" aria-label="Minimapa completo de Valdris" />
+                    <p className="hud-region">{snap?.region ?? "Valdris"}{snap?.regionLevel ? ` · ${snap.regionLevel}` : ""}{snap?.safeZone ? " · zona segura" : ""}</p>
+                  </div>
                 </div>
                 {/* missão resumida, logo abaixo do minimapa */}
                 {objective && objective.stage !== "vitoria" && (
@@ -963,19 +994,6 @@ export function App() {
               </section>
             </div>
 
-            {/* encontro de chefe */}
-            {snap?.bossHp !== null && snap?.bossHp !== undefined && (
-              <div className="hud-boss mx-auto mt-2 w-[min(560px,78vw)]">
-                <p className="font-display text-center text-base text-[#e9d5ff]">Malachar, o Arauto do Eclipse{snap.bossPhase ? ` · Fase ${snap.bossPhase}` : ""}</p>
-                <div className="hud-meter hud-boss-meter"><span style={{ width: `${Math.max(0, Math.min(100, snap.bossHp * 100))}%` }} /></div>
-              </div>
-            )}
-            {snap?.elite && (
-              <div className="hud-boss hud-elite mx-auto mt-2 w-[min(460px,72vw)]" role="status">
-                <p className="text-center font-title text-[13px] tracking-wide text-[#ffd98a]">◆ {snap.elite.name} · Nv. {snap.elite.level}{snap.elite.affixes.length ? ` — ${snap.elite.affixes.join(" · ")}` : ""}</p>
-                <div className="hud-meter hud-elite-meter"><span style={{ width: `${Math.max(0, Math.min(100, snap.elite.hpFrac * 100))}%` }} /></div>
-              </div>
-            )}
           </div>
           )}
 
@@ -1016,8 +1034,8 @@ export function App() {
 
           {/* toast */}
           {toast && rendererUi !== "loading" && (
-            <div className="pointer-events-none absolute inset-x-0 bottom-44 flex justify-center px-4 sm:bottom-36">
-              <p role="status" aria-live="polite" className="fade-up max-w-md rounded-md border border-[#c9a227]/50 bg-black/80 px-4 py-2.5 text-center text-sm text-[#f5f0e1]">
+            <div className="pointer-events-none absolute bottom-44 left-3 z-20 max-w-[min(320px,52vw)] sm:bottom-36 sm:left-5">
+              <p role="status" aria-live="polite" className="fade-up rounded-md border border-[#c9a227]/50 bg-black/80 px-3 py-2 text-left text-[13px] leading-snug text-[#f5f0e1]">
                 {toast}
               </p>
             </div>

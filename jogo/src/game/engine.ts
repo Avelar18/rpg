@@ -2,7 +2,7 @@
 // A apresentação é 3D (renderer3d.ts); o desenho canvas 2D abaixo é o
 // fallback se o WebGL não estiver disponível.
 import type { Item, SaveState } from "../save";
-import { computeStats, xpForNext, OBJECTIVES, REGION_LEVELS, rollItem, itemSellValue, RARITY_COLOR, RARITY_LABEL, weaponStyleFor, type Stats } from "./data";
+import { computeStats, xpForNext, OBJECTIVES, REGION_LEVELS, rollItem, itemSellValue, itemPower, RARITY_COLOR, weaponStyleFor, type Stats } from "./data";
 import {
   WORLD_W,
   WORLD_H,
@@ -929,14 +929,43 @@ export class Game {
       dashCdFrac: Math.max(0, Math.min(1, this.dashCd / Math.max(0.01, this.stats.dashCooldown))),
       dashCdSec: Math.max(0, this.dashCd),
       specialFrac: Math.max(0, Math.min(1, this.energy / 40)),
-      elite: (() => {
-        let best: Enemy | null = null; let bd = 560;
+      // Alvo resumido p/ o cartão ao lado do minimapa (nada no centro):
+      // mob engajado mais perto; sem engajado, o mais perto chegando.
+      target: (() => {
+        let best: Enemy | null = null; let bd = 720;
         for (const e of this.enemies) {
-          if (!e.elite || e.state === "dead" || e.state === "idle") continue;
+          if (e.state === "dead" || e.state === "dormant") continue;
+          const engaged = e.state !== "idle" || e.hp < e.maxHp;
           const d = dist(this.px, this.py, e.x, e.y);
-          if (d < bd) { bd = d; best = e; }
+          if (d < bd && (engaged || d < 380)) { bd = d; best = e; }
         }
-        return best ? { name: best.name, affixes: best.affixes, hpFrac: Math.max(0, best.hp / best.maxHp), level: best.level } : null;
+        if (!best) return null;
+        const boss = best.kind === "chefao";
+        return {
+          name: boss ? "Malachar, o Arauto do Eclipse" : best.name,
+          level: best.level, elite: best.elite, boss,
+          affixes: best.affixes,
+          hpFrac: Math.max(0, best.hp / best.maxHp),
+          hp: Math.max(0, Math.ceil(best.hp)), maxHp: best.maxHp,
+          phase: boss ? (best.hp / best.maxHp < 0.33 ? 3 : best.hp / best.maxHp < 0.66 ? 2 : 1) : null,
+        };
+      })(),
+      // Loot de item mais perto, resumido p/ o mesmo cartão: nome,
+      // raridade e ▲▼ de poder contra a peça equipada do mesmo slot.
+      nearLoot: (() => {
+        let best: Drop | null = null; let bd = 560;
+        for (const d of this.drops) {
+          if (d.kind !== "item" || !d.item) continue;
+          const dd = dist(this.px, this.py, d.x, d.y);
+          if (dd < bd) { bd = dd; best = d; }
+        }
+        if (!best?.item) return null;
+        const equipped = this.save.equipment[best.item.slot];
+        return {
+          name: best.item.name, rarity: best.item.rarity, slot: best.item.slot,
+          level: best.item.level,
+          delta: Math.round(itemPower(best.item) - (equipped ? itemPower(equipped) : 0)),
+        };
       })(),
       hasKey: this.save.hasKey,
       kills: this.save.kills,
@@ -1487,7 +1516,7 @@ export class Game {
         kind: "item", item, x: e.x, y: e.y,
         vx: Math.cos(a) * 90, vy: Math.sin(a) * 90 - 40, amount: 1, life: 45,
       });
-      this.floater(e.x, e.y - e.radius - 34, `${RARITY_LABEL[item.rarity]}: ${item.name}`, RARITY_COLOR[item.rarity], 16);
+      // Sem nome do item flutuando no centro: o cartão do minimapa resume.
     } else {
       this.killsSinceItem += 1;
     }
@@ -2051,8 +2080,7 @@ export class Game {
           if (this.save.inventory.length < 60) {
             this.save.inventory.push(d.item);
             this.tutorialFlags.looted = true;
-            this.floater(this.px, this.py - 56, `${d.item.name} na mochila`, RARITY_COLOR[d.item.rarity], 16);
-            this.onEvent({ type: "toast", text: `Item dropado: ${d.item.name} (${RARITY_LABEL[d.item.rarity]}). Abra o inventário para equipar.` });
+            this.floater(this.px, this.py - 56, "+ item", RARITY_COLOR[d.item.rarity], 15);
           } else {
             const value = itemSellValue(d.item);
             this.save.gold += value;
