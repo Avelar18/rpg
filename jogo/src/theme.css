@@ -837,3 +837,148 @@ button:focus-visible { outline: 2px solid #f3d97b; outline-offset: 3px; }
   .hud-target-name { font-size:10px; }
   .hud-loot-line { font-size:10px; }
 }
+
+/* Botões de combate refeitos (pedido do Luiz, screenshot 53): medalhões
+   opacos de pedra escura com moldura dourada escura em anel duplo — o
+   orbe não vaza mais por trás. Ícone próprio grande por habilidade/arma,
+   placa de nome legível, cooldown com véu + número, toque confortável.
+   Mesma linguagem dos orbes (anel dourado, vidro escuro, brilho no topo). */
+.btn-combat {
+  isolation: isolate;
+  overflow: visible;
+  border: 2px solid #6e5620;
+  background:
+    radial-gradient(circle at 50% 30%, rgba(255,232,170,.16), transparent 46%),
+    radial-gradient(circle at 50% 118%, rgba(0,0,0,.85), transparent 62%),
+    linear-gradient(165deg, #2b2f3a 0%, #161a24 52%, #0a0d15 100%);
+  box-shadow:
+    0 10px 24px rgba(0,0,0,.68),
+    inset 0 0 0 2px rgba(0,0,0,.75),
+    inset 0 0 0 3.5px rgba(201,162,39,.5),
+    inset 0 2px 3px rgba(255,240,200,.28),
+    inset 0 -10px 16px rgba(0,0,0,.72);
+  padding: 7px 4px 6px;
+  gap: 2px;
+  transition: transform .08s ease, filter .12s ease;
+}
+.btn-combat::before {
+  inset: 6px;
+  border: 1px solid rgba(232,206,138,.34);
+  box-shadow: inset 0 0 12px rgba(0,0,0,.65);
+  z-index: 0;
+}
+.btn-combat > * { position: relative; z-index: 1; }
+.btn-combat svg {
+  width: 1.9em; height: 1.9em;
+  color: #f6dc8d;
+  stroke-width: 1.7;
+  filter: drop-shadow(0 2px 3px rgba(0,0,0,.9)) drop-shadow(0 0 7px rgba(201,162,39,.35));
+}
+.btn-combat:active {
+  transform: scale(.94);
+  background:
+    radial-gradient(circle at 50% 34%, rgba(255,214,110,.5), transparent 58%),
+    linear-gradient(165deg, #4a3a14, #241a05 70%);
+}
+.btn-attack {
+  border-color: #8a6d2f;
+  background:
+    radial-gradient(circle at 50% 28%, rgba(255,222,140,.24), transparent 48%),
+    radial-gradient(circle at 50% 120%, rgba(0,0,0,.88), transparent 62%),
+    linear-gradient(165deg, #38301e 0%, #1d1a12 54%, #0c0a06 100%);
+  box-shadow:
+    0 12px 28px rgba(0,0,0,.72),
+    inset 0 0 0 2px rgba(0,0,0,.8),
+    inset 0 0 0 4px rgba(216,190,125,.62),
+    inset 0 2px 4px rgba(255,240,200,.34),
+    inset 0 -12px 18px rgba(0,0,0,.75);
+}
+.btn-attack svg { width: 1.55em; height: 1.55em; color: #ffe9a8; }
+.btn-special {
+  background:
+    radial-gradient(circle at 50% 28%, rgba(196,165,255,.26), transparent 50%),
+    radial-gradient(circle at 50% 120%, rgba(0,0,0,.88), transparent 62%),
+    linear-gradient(165deg, #2c2440 0%, #171226 54%, #0a0716 100%);
+}
+.btn-special svg.special-glyph { color: #d6bcff; filter: drop-shadow(0 2px 3px rgba(0,0,0,.9)) drop-shadow(0 0 8px rgba(139,92,246,.55)); }
+.btn-dash {
+  background:
+    radial-gradient(circle at 50% 28%, rgba(165,216,255,.2), transparent 50%),
+    radial-gradient(circle at 50% 120%, rgba(0,0,0,.88), transparent 62%),
+    linear-gradient(165deg, #22303c 0%, #121c26 54%, #070d14 100%);
+}
+.btn-dash svg { color: #bfe3ff; filter: drop-shadow(0 2px 3px rgba(0,0,0,.9)) drop-shadow(0 0 7px rgba(96,165,250,.4)); }
+.btn-potion {
+  background:
+    radial-gradient(circle at 50% 28%, rgba(255,150,130,.22), transparent 50%),
+    radial-gradient(circle at 50% 120%, rgba(0,0,0,.88), transparent 62%),
+    linear-gradient(165deg, #38211e 0%, #201110 54%, #100706 100%);
+}
+.btn-potion svg { color: #ffb59d; filter: drop-shadow(0 2px 3px rgba(0,0,0,.9)) drop-shadow(0 0 7px rgba(220,38,38,.4)); }
+.btn-pause svg { width: 1.5em; height: 1.5em; color: #e8dfc8; }
+/* Placa de nome: faixa escura com fio dourado, leitura imediata. */
+.combat-label {
+  font: 700 9.5px var(--font-title);
+  letter-spacing: .16em;
+  color: #f7ecd2;
+  line-height: 1;
+  padding: 2.5px 7px 2px 9px;
+  border: 1px solid rgba(201,162,39,.45);
+  border-radius: 2px;
+  background: linear-gradient(180deg, rgba(24,18,6,.92), rgba(8,6,2,.94));
+  box-shadow: 0 2px 6px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,240,200,.18);
+  text-shadow: 0 1px 2px #000;
+  white-space: nowrap;
+}
+.combat-label-main { font-size: 11.5px; padding: 3px 9px 2.5px 11px; }
+.combat-sub { font-size: 8.5px; color: #e3d3a4; text-shadow: 0 1px 3px #000; }
+.btn-special .combat-sub { display: none; }
+/* Contagem da poção: selo dourado no canto do medalhão. */
+.combat-badge {
+  position: absolute; top: -4px; right: -4px; z-index: 3;
+  min-width: 20px; height: 20px; padding: 0 5px;
+  display: grid; place-items: center;
+  border-radius: 9999px;
+  border: 1.5px solid #8a6d2f;
+  background: radial-gradient(circle at 38% 30%, #4a3a14, #171204 72%);
+  color: #ffe9a8;
+  font: 700 11px var(--font-title);
+  box-shadow: 0 4px 10px rgba(0,0,0,.65), inset 0 1px 0 rgba(255,240,200,.3);
+}
+/* Cooldown legível: véu escuro varrendo + número grande no centro. */
+.btn-combat.is-cooling svg, .btn-combat.is-cooling .combat-label { filter: saturate(.35) brightness(.72); }
+.cd-sweep {
+  z-index: 2;
+  box-shadow: inset 0 0 0 2px rgba(0,0,0,.35);
+}
+.cd-num {
+  position: absolute; inset: 0; z-index: 3;
+  display: grid; place-items: center;
+  font: 700 19px var(--font-title);
+  color: #fff7e0;
+  text-shadow: 0 2px 6px #000, 0 0 12px rgba(0,0,0,.8);
+  pointer-events: none;
+}
+.special-ready { border-color: rgba(196,165,255,.95) !important; }
+.joystick-base {
+  border: 2px solid rgba(138,109,47,.75);
+  background:
+    radial-gradient(circle at 50% 30%, rgba(255,232,170,.1), transparent 48%),
+    radial-gradient(circle, rgba(13,16,24,.66) 0 44%, rgba(8,10,16,.86) 74%, rgba(4,5,9,.94));
+  box-shadow: inset 0 0 0 2px rgba(0,0,0,.7), inset 0 0 24px rgba(0,0,0,.7), 0 10px 24px rgba(0,0,0,.55);
+}
+.joystick-knob {
+  border: 2px solid #8a6d2f;
+  background:
+    radial-gradient(circle at 38% 28%, rgba(255,232,170,.3), transparent 52%),
+    linear-gradient(165deg, #333947, #12151f 72%);
+  box-shadow: 0 8px 20px rgba(0,0,0,.65), inset 0 0 0 2px rgba(0,0,0,.7), inset 0 1px 0 rgba(255,240,200,.32);
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .combat-label { font-size: 8.5px; }
+  .combat-label-main { font-size: 10px; }
+}
+
+.combat-label { letter-spacing:.1em; padding:2.5px 5px 2px 6px; }
+.combat-badge-energy { border-color:rgba(196,165,255,.8); color:#e9ddff;
+  background:radial-gradient(circle at 38% 30%, #3b2a63, #140b2b 72%); }

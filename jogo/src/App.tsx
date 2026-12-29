@@ -1095,19 +1095,19 @@ export function App() {
                   <button
                     type="button"
                     aria-label="Usar poção de cura"
-                    className={`btn-combat h-12 w-12 text-base ${snap?.lowHp && (snap?.potions ?? 0) > 0 ? "potion-alert" : ""}`}
+                    className={`btn-combat btn-potion h-14 w-14 text-base ${snap?.lowHp && (snap?.potions ?? 0) > 0 ? "potion-alert" : ""}`}
                     onPointerDown={(e) => {
                       e.preventDefault();
                       gameRef.current?.queuePotion();
                     }}
                   >
                     <Glyph name="potion" />
-                    <span className="combat-label">POÇÃO · {snap?.potions ?? 0}</span>
+                    <span className="combat-label">POÇÃO</span><span className="combat-badge" aria-hidden="true">{snap?.potions ?? 0}</span>
                   </button>
                   <button
                     type="button"
                     aria-label="Pausar o jogo"
-                    className="btn-combat h-11 w-11 text-base"
+                    className="btn-combat btn-pause h-12 w-12 text-base"
                     onClick={togglePause}
                   >
                     <Glyph name="pause" />
@@ -1116,33 +1116,33 @@ export function App() {
                 <button
                   type="button"
                   aria-label="Dash (esquiva rápida)"
-                  className={`btn-combat h-14 w-14 text-xl ${snap && !snap.dashReady ? "opacity-45" : ""}`}
+                  className={`btn-combat btn-dash h-16 w-16 text-xl ${snap && !snap.dashReady ? "is-cooling" : ""}`}
                   onPointerDown={(e) => {
                     e.preventDefault();
                     gameRef.current?.queueDash();
                   }}
                 >
                   <Glyph name="dash" />
-                  <span className="combat-label">ESQUIVA{snap && snap.dashCdSec > 0.05 ? ` ${snap.dashCdSec.toFixed(1)}` : ""}</span>{snap && snap.dashCdFrac > 0.02 && <span className="cd-sweep" style={{ background: `conic-gradient(rgba(0,0,0,.72) ${snap.dashCdFrac * 360}deg, transparent 0deg)` }} aria-hidden="true" />}
+                  <span className="combat-label">ESQUIVA</span>{snap && snap.dashCdSec > 0.05 && <span className="cd-num" aria-hidden="true">{snap.dashCdSec.toFixed(1)}</span>}{snap && snap.dashCdFrac > 0.02 && <span className="cd-sweep" style={{ background: `conic-gradient(rgba(0,0,0,.72) ${snap.dashCdFrac * 360}deg, transparent 0deg)` }} aria-hidden="true" />}
                 </button>
                 <div className="flex flex-col items-center gap-2.5">
                   <button
                     type="button"
                     aria-label={`Ataque especial ${snap?.specialName ?? "Giro do Eclipse"}`}
-                    className={`btn-combat h-14 w-14 text-xl ${snap?.specialReady ? "special-ready" : "opacity-70"}`}
+                    className={`btn-combat btn-special h-16 w-16 text-xl ${snap?.specialReady ? "special-ready" : "is-cooling"}`}
                     onPointerDown={(e) => {
                       e.preventDefault();
                       gameRef.current?.queueSpecial();
                     }}
                   >
                     <Glyph name="eclipse" className="special-glyph" />
-                    <span className="combat-label">ESPECIAL {snap ? Math.min(40, snap.energy) : 0}/40</span>{snap && snap.specialFrac < 1 && <span className="cd-sweep" style={{ background: `conic-gradient(rgba(0,0,0,.72) ${(1 - snap.specialFrac) * 360}deg, transparent 0deg)` }} aria-hidden="true" />}
+                    <span className="combat-label">ESPECIAL</span><span className="combat-badge combat-badge-energy" aria-hidden="true">{snap ? Math.min(40, snap.energy) : 0}</span>{snap && snap.specialFrac < 1 && <span className="cd-sweep" style={{ background: `conic-gradient(rgba(0,0,0,.72) ${(1 - snap.specialFrac) * 360}deg, transparent 0deg)` }} aria-hidden="true" />}
                     <span className="combat-sub">{snap?.specialName ?? "Giro do Eclipse"}</span>
                   </button>
                   <button
                     type="button"
                     aria-label={`Atacar — ${snap?.attackName ?? "Cortes do Exílio"}`}
-                    className="btn-combat h-20 w-20 text-3xl"
+                    className="btn-combat btn-attack h-[88px] w-[88px] text-3xl"
                     onPointerDown={(e) => {
                       e.preventDefault();
                       gameRef.current?.queueAttack();
