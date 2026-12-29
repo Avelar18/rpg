@@ -1,6 +1,8 @@
 @import url('https://fonts.googleapis.com/css2?family=Cinzel+Decorative:wght@700;900&family=Cinzel:wght@500;600;700&family=Spectral:ital,wght@0,400;0,600;1,400&display=swap');
 @import "tailwindcss";
-@import "tailwindcss-safe-area";
+/* Safe-area sem pacote externo (standalone): pt-safe/pb-safe próprios. */
+@utility pt-safe { padding-top: env(safe-area-inset-top); }
+@utility pb-safe { padding-bottom: env(safe-area-inset-bottom); }
 
 @theme {
   --text-xs: 12px;
